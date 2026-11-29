@@ -5,6 +5,7 @@ using System.Security.Claims;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Features.Items.DTOs;
 using RobotMissionMS.Business.Features.Items.Services;
+using RobotMissionMS.Api.Contracts;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -14,13 +15,13 @@ namespace RobotMissionMS.Api.Controllers;
 public sealed class ItemsController(IItemCatalogService itemCatalogService) : ControllerBase
 {
     [HttpGet]
-    [ProducesResponseType(typeof(IReadOnlyList<ItemResponse>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<ItemResponse>>> GetItems([FromQuery] ItemListQuery query,
+    [ProducesResponseType(typeof(FrontendItemsResponse), StatusCodes.Status200OK)]
+    public async Task<ActionResult<FrontendItemsResponse>> GetItems([FromQuery] ItemListQuery query,
         CancellationToken cancellationToken)
     {
         var result = await itemCatalogService.GetItemsAsync(query, cancellationToken);
         return result.IsSuccess
-            ? Ok(result.Response)
+            ? Ok(result.Response!.ToFrontendItems())
             : Problem(type: "ITEMS_INVALID_QUERY", title: "The item query is invalid.", statusCode: StatusCodes.Status400BadRequest);
     }
 

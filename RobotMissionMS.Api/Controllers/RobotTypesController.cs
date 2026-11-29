@@ -4,6 +4,7 @@ using System.IdentityModel.Tokens.Jwt;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Features.Robots.DTOs;
 using RobotMissionMS.Business.Features.Robots.Services;
+using RobotMissionMS.Api.Contracts;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -17,13 +18,13 @@ public sealed class RobotTypesController(IRobotTypeService robotTypeService) : C
     /// Accessible by every authenticated role: Operator, Supervisor, Administrator.
     /// </summary>
     [HttpGet]
-    [ProducesResponseType(typeof(IReadOnlyList<RobotTypeResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(FrontendRobotTypesResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<ActionResult<IReadOnlyList<RobotTypeResponse>>> GetRobotTypes(
+    public async Task<ActionResult<FrontendRobotTypesResponse>> GetRobotTypes(
         CancellationToken cancellationToken)
     {
         var result = await robotTypeService.GetAllAsync(cancellationToken);
-        return Ok(result);
+        return Ok(result.ToFrontendRobotTypes());
     }
 
     /// <summary>

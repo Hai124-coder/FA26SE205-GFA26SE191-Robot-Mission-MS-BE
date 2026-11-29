@@ -6,6 +6,7 @@ using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Features.Robots.DTOs;
 using RobotMissionMS.Business.Features.Robots.Services;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
+using RobotMissionMS.Api.Contracts;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -22,11 +23,11 @@ public sealed class RobotsController(
     /// Supports optional filters: floor, type, state, isConnected.
     /// </summary>
     [HttpGet]
-    [ProducesResponseType(typeof(IReadOnlyList<RobotListItemResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(FrontendRobotsResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<IReadOnlyList<RobotListItemResponse>>> GetRobots(
+    public async Task<ActionResult<FrontendRobotsResponse>> GetRobots(
         [FromQuery] RobotListQuery query,
         CancellationToken cancellationToken)
     {
@@ -36,7 +37,7 @@ public sealed class RobotsController(
 
         var result = await robotService.GetRobotsAsync(query, operatorFloor, cancellationToken);
         if (result.IsSuccess)
-            return Ok(result.Response!);
+            return Ok(new FrontendRobotsResponse(result.Response!.Select(robot => robot.ToFrontendRobot()).ToList(), []));
 
         return result.Error switch
         {

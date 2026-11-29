@@ -146,8 +146,8 @@ Because this project phase does not modify Frontend, each screen must render cor
 
 ## 10. Implementation order and gates
 
-1. **P0 auth + user compatibility.** Gate: all login/password/logout paths work against Backend with mock disabled.
-2. **P0 live/catalogue compatibility.** Gate: Live Map loads actual floor, map, robots and events without JSX `undefined` errors.
+1. **P0 auth + user compatibility.** Implemented in the API compatibility layer; Gate: all login/password/logout paths work against Backend with mock disabled.
+2. **P0 live/catalogue compatibility.** Implemented for the listed GET endpoints; Gate: Live Map loads actual floor, map, robots and events without JSX `undefined` errors. Route geometry, room rectangles, charging-port counts, active-trip routes and human markers require corresponding telemetry/map data before they can match the mock's visual richness.
 3. **P1 request/import/queue.** Gate: create request, import draft/commit and task commands work.
 4. **P1 dispatch/trips/incidents.** Gate: operator can draft/release a plan and inspect active trips/incidents.
 5. **Development fixtures.** Add `dev/state`, `dev/scenarios`, `imports/sample` only behind Development environment checks.

@@ -6,32 +6,48 @@ using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Floors.DTOs;
 using RobotMissionMS.Business.Features.Floors.Services;
+using RobotMissionMS.Business.Features.Locations.DTOs;
+using RobotMissionMS.Business.Features.Locations.Services;
+using RobotMissionMS.Api.Contracts;
 
 namespace RobotMissionMS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/floors")]
 [Authorize]
-public sealed class FloorsController(IFloorService floorService) : ControllerBase
+public sealed class FloorsController(IFloorService floorService, ILocationService locationService) : ControllerBase
 {
     [HttpGet]
-    [ProducesResponseType(typeof(PagedResponse<FloorResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(FrontendFloorsResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<ActionResult<PagedResponse<FloorResponse>>> GetFloors([FromQuery] FloorListQuery query, CancellationToken cancellationToken)
+    public async Task<ActionResult<FrontendFloorsResponse>> GetFloors([FromQuery] FloorListQuery query, CancellationToken cancellationToken)
     {
         var result = await floorService.GetFloorsAsync(query, cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : Problem(type: "FLOORS_INVALID_QUERY", statusCode: 400);
+        return result.IsSuccess ? Ok(result.Response!.Items.ToFrontendFloors()) : Problem(type: "FLOORS_INVALID_QUERY", statusCode: 400);
     }
 
     [HttpGet("{floorCode}/map")]
-    [ProducesResponseType(typeof(FloorMapResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(FrontendMapResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<FloorMapResponse>> GetPublishedMap(string floorCode, CancellationToken cancellationToken)
+    public async Task<ActionResult<FrontendMapResponse>> GetPublishedMap(string floorCode, CancellationToken cancellationToken)
     {
         var result = await floorService.GetPublishedMapAsync(floorCode, cancellationToken);
         if (result.IsSuccess)
-            return Ok(result.Response!);
+        {
+            var map = result.Response!;
+            var operatorFloor = User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;
+            var locations = await locationService.GetLocationsAsync(new LocationListQuery { Floor = floorCode, PageSize = 100 }, operatorFloor, cancellationToken);
+            if (!locations.IsSuccess) return Problem(type: "LOCATIONS_INVALID_QUERY", statusCode: 400);
+            var nodes = map.Nodes.ToDictionary(node => node.Code, StringComparer.OrdinalIgnoreCase);
+            var projected = locations.Response!.Items.Select(location =>
+            {
+                nodes.TryGetValue(location.MapNodeCode, out var node);
+                return location.ToFrontendLocation(node?.X, node?.Y);
+            }).ToList();
+            return Ok(new FrontendMapResponse(new FrontendMapFloor(map.FloorCode, map.FloorName),
+                [map.WidthM > 0 ? map.WidthM : 1000, map.HeightM > 0 ? map.HeightM : 440], map.HeightM / 2, projected));
+        }
 
         return result.Error switch
         {

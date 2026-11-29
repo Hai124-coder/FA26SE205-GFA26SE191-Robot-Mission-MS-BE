@@ -5,6 +5,7 @@ using System.Security.Claims;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Features.MissionTypes.DTOs;
 using RobotMissionMS.Business.Features.MissionTypes.Services;
+using RobotMissionMS.Api.Contracts;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -14,9 +15,9 @@ namespace RobotMissionMS.Api.Controllers;
 public sealed class MissionTypesController(IMissionTypeService missionTypeService) : ControllerBase
 {
     [HttpGet]
-    [ProducesResponseType(typeof(IReadOnlyList<MissionTypeResponse>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<MissionTypeResponse>>> GetMissionTypes(CancellationToken cancellationToken) =>
-        Ok(await missionTypeService.GetMissionTypesAsync(cancellationToken));
+    [ProducesResponseType(typeof(FrontendMissionTypesResponse), StatusCodes.Status200OK)]
+    public async Task<ActionResult<FrontendMissionTypesResponse>> GetMissionTypes(CancellationToken cancellationToken) =>
+        Ok((await missionTypeService.GetMissionTypesAsync(cancellationToken)).ToFrontendMissionTypes());
 
     [HttpPut("{type}")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]

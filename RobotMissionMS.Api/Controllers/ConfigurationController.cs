@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Features.Configuration.DTOs;
 using RobotMissionMS.Business.Features.Configuration.Services;
+using RobotMissionMS.Api.Contracts;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -14,9 +15,9 @@ namespace RobotMissionMS.Api.Controllers;
 public sealed class ConfigurationController(IConfigurationService configurationService) : ControllerBase
 {
     [HttpGet]
-    [ProducesResponseType(typeof(ConfigurationResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<ConfigurationResponse>> GetConfiguration(CancellationToken cancellationToken) =>
-        Ok(await configurationService.GetAsync(cancellationToken));
+    [ProducesResponseType(typeof(FrontendConfig), StatusCodes.Status200OK)]
+    public async Task<ActionResult<FrontendConfig>> GetConfiguration(CancellationToken cancellationToken) =>
+        Ok((await configurationService.GetAsync(cancellationToken)).ToFrontendConfig());
 
     [HttpPut]
     [Authorize(Policy = AuthPolicies.AdminOnly)]

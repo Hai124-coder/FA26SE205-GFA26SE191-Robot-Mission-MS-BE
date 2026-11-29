@@ -6,6 +6,7 @@ using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Locations.DTOs;
 using RobotMissionMS.Business.Features.Locations.Services;
+using RobotMissionMS.Api.Contracts;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -15,10 +16,10 @@ namespace RobotMissionMS.Api.Controllers;
 public sealed class LocationsController(ILocationService locationService) : ControllerBase
 {
     [HttpGet]
-    [ProducesResponseType(typeof(PagedResponse<LocationResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(FrontendLocationsResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<ActionResult<PagedResponse<LocationResponse>>> GetLocations([FromQuery] LocationListQuery query,
+    public async Task<ActionResult<FrontendLocationsResponse>> GetLocations([FromQuery] LocationListQuery query,
         CancellationToken cancellationToken)
     {
         var operatorFloor = User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;
@@ -27,7 +28,7 @@ public sealed class LocationsController(ILocationService locationService) : Cont
 
         var result = await locationService.GetLocationsAsync(query, operatorFloor, cancellationToken);
         if (result.IsSuccess)
-            return Ok(result.Response!);
+            return Ok(new FrontendLocationsResponse(result.Response!.Items.Select(location => location.ToFrontendLocation()).ToList()));
 
         return result.Error switch
         {
