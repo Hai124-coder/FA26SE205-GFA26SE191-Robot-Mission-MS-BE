@@ -12,7 +12,8 @@ public sealed class IncidentReadService(RobotMissionDbContext db) : IIncidentRea
 {
     public async Task<IncidentListResult> GetIncidentsAsync(IncidentListQuery query, string? operatorFloor, CancellationToken cancellationToken = default)
     {
-        if (!Valid(query) || !TryEnums(query.Status, out IReadOnlyList<AlertStatus>? statuses) || !TryEnums(query.Category, out IReadOnlyList<AlertCategory>? categories))
+        var status = string.IsNullOrWhiteSpace(query.Status) && string.Equals(query.Filter, "open", StringComparison.OrdinalIgnoreCase) ? "Open,Acknowledged" : query.Status;
+        if (!Valid(query) || !TryEnums(status, out IReadOnlyList<AlertStatus>? statuses) || !TryEnums(query.Category, out IReadOnlyList<AlertCategory>? categories))
             return IncidentListResult.Failure(IncidentReadError.InvalidQuery);
         var floor = operatorFloor ?? Text(query.Floor);
         var alerts = Filter(db.Alerts.AsNoTracking(), query.Type, query.RobotId, query.From, query.To, floor, statuses, categories);

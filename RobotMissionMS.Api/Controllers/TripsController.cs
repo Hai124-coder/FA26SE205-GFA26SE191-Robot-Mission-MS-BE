@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using RobotMissionMS.Api.Authorization;
+using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Plans.DTOs;
 using RobotMissionMS.Business.Features.Plans.Services;
@@ -14,11 +15,11 @@ namespace RobotMissionMS.Api.Controllers;
 public sealed class TripsController(IPlanReadService plans) : ControllerBase
 {
     [HttpGet]
-    public async Task<ActionResult<PagedResponse<TripListItemResponse>>> List([FromQuery] TripListQuery query, CancellationToken cancellationToken)
+    public async Task<ActionResult<object>> List([FromQuery] TripListQuery query, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor()) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: 409);
         var result = await plans.GetTripsAsync(query, OperatorFloor(), cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : Failure(result.Error!.Value);
+        return result.IsSuccess ? Ok(result.Response!.ToFrontendTrips()) : Failure(result.Error!.Value);
     }
 
     [HttpGet("{id:guid}")]

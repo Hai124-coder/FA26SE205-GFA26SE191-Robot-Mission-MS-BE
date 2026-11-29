@@ -149,7 +149,7 @@ Because this project phase does not modify Frontend, each screen must render cor
 1. **P0 auth + user compatibility.** Implemented in the API compatibility layer; Gate: all login/password/logout paths work against Backend with mock disabled.
 2. **P0 live/catalogue compatibility.** Implemented for the listed GET endpoints; Gate: Live Map loads actual floor, map, robots and events without JSX `undefined` errors. Route geometry, room rectangles, charging-port counts, active-trip routes and human markers require corresponding telemetry/map data before they can match the mock's visual richness.
 3. **P1 request/import/queue.** Compatibility responses and public mission-code routing are implemented. Gate remaining: exercise create request, import draft/commit and task commands against the configured database.
-4. **P1 dispatch/trips/incidents.** Gate: operator can draft/release a plan and inspect active trips/incidents.
+4. **P1 dispatch/trips/incidents.** Implemented compatibility projections for the current FE screens, including public mission/robot-code routing and server-side fallback for the FE's absent `If-Match` header. Gate remaining: exercise draft/reassign/release and incident actions against the configured database through HTTP.
 5. **Development fixtures.** Add `dev/state`, `dev/scenarios`, `imports/sample` only behind Development environment checks.
 6. **Type-B screens / realtime client.** Separate later work; not a prerequisite for type-A compatibility.
 

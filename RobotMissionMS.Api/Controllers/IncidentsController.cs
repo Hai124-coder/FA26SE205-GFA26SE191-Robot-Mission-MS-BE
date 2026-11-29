@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Api.Authorization;
+using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Business.Features.Incidents.DTOs;
 using RobotMissionMS.Business.Features.Incidents.Services;
 
@@ -15,11 +16,11 @@ public sealed class IncidentsController(IIncidentCommandService commands, IIncid
 {
     [HttpGet]
     [ProducesResponseType(typeof(RobotMissionMS.Business.Common.DTOs.PagedResponse<IncidentListItemResponse>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<RobotMissionMS.Business.Common.DTOs.PagedResponse<IncidentListItemResponse>>> List([FromQuery] IncidentListQuery query, CancellationToken cancellationToken)
+    public async Task<ActionResult<object>> List([FromQuery] IncidentListQuery query, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor()) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: StatusCodes.Status409Conflict);
         var result = await incidents.GetIncidentsAsync(query, OperatorFloor(), cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : ReadFailure(result.Error!.Value);
+        return result.IsSuccess ? Ok(result.Response!.ToFrontendIncidents(query.Filter)) : ReadFailure(result.Error!.Value);
     }
 
     [HttpGet("stats")]
@@ -33,11 +34,11 @@ public sealed class IncidentsController(IIncidentCommandService commands, IIncid
 
     [HttpGet("{id:guid}")]
     [ProducesResponseType(typeof(IncidentDetailResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IncidentDetailResponse>> Get(Guid id, CancellationToken cancellationToken)
+    public async Task<ActionResult<object>> Get(Guid id, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor()) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: StatusCodes.Status409Conflict);
         var result = await incidents.GetIncidentAsync(id, OperatorFloor(), cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : ReadFailure(result.Error!.Value);
+        return result.IsSuccess ? Ok(result.Response!.ToFrontendIncident()) : ReadFailure(result.Error!.Value);
     }
 
     /// <summary>Performs one permitted action on an active incident.</summary>

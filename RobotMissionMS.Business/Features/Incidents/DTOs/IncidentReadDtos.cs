@@ -7,6 +7,7 @@ public sealed class IncidentListQuery
     [Range(1, int.MaxValue)] public int Page { get; init; } = 1;
     [Range(1, 100)] public int PageSize { get; init; } = 20;
     [StringLength(100)] public string? Status { get; init; }
+    [StringLength(20)] public string? Filter { get; init; }
     [StringLength(100)] public string? Category { get; init; }
     [StringLength(50)] public string? Type { get; init; }
     public Guid? RobotId { get; init; }
