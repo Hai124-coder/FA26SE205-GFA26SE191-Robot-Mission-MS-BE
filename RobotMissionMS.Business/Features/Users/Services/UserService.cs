@@ -45,6 +45,20 @@ public sealed class UserService(IUserRepository repository, IPasswordService pas
         return ResetUserPasswordResult.Success(ToResponse(user, mustChangePassword: true, hasOpenResetRequest: false, tempPassword: temporaryPassword));
     }
 
+    public async Task<DeleteUserResult> DeleteUserAsync(Guid deletedByUserId, Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (deletedByUserId == Guid.Empty || userId == Guid.Empty) return DeleteUserResult.Failure(DeleteUserError.InvalidRequest);
+        if (deletedByUserId == userId) return DeleteUserResult.Failure(DeleteUserError.CannotDeleteSelf);
+        var now = TruncateToMicroseconds(clock.GetUtcNow().ToUniversalTime());
+        var result = await repository.DeactivateForDeletionAsync(userId, deletedByUserId, now.UtcDateTime, cancellationToken);
+        return result.IsSuccess ? DeleteUserResult.Success() : result.Error switch
+        {
+            UserDeleteDataError.UserNotFound => DeleteUserResult.Failure(DeleteUserError.UserNotFound),
+            UserDeleteDataError.LastActiveAdmin => DeleteUserResult.Failure(DeleteUserError.LastActiveAdmin),
+            _ => throw new InvalidOperationException("User repository returned an invalid deletion result.")
+        };
+    }
+
     public async Task<UpdateUserStatusResult> UpdateUserStatusAsync(Guid updatedByUserId, Guid userId,
         UpdateUserStatusRequest request, CancellationToken cancellationToken = default)
     {

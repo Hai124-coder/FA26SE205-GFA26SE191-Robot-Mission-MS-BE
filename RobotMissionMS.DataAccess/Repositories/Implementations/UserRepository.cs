@@ -223,4 +223,27 @@ public sealed class UserRepository(RobotMissionDbContext db) : IUserRepository
         await transaction.CommitAsync(cancellationToken);
         return UserPasswordResetDataResult.Success();
     }
+
+    public async Task<UserDeleteDataResult> DeactivateForDeletionAsync(Guid userId, Guid deletedByUserId, DateTime occurredAtUtc, CancellationToken cancellationToken = default)
+    {
+        if (occurredAtUtc.Kind != DateTimeKind.Utc) throw new ArgumentException("The timestamp must be UTC.", nameof(occurredAtUtc));
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var user = await db.Users.Include(value => value.Role).SingleOrDefaultAsync(value => value.Id == userId, cancellationToken);
+        if (user is null) return UserDeleteDataResult.Failure(UserDeleteDataError.UserNotFound);
+        if (user.IsActive && string.Equals(user.Role.Name, "ADMIN", StringComparison.OrdinalIgnoreCase))
+        {
+            var activeAdmins = await db.Users.CountAsync(value => value.IsActive && value.Role.Name == "ADMIN", cancellationToken);
+            if (activeAdmins <= 1) return UserDeleteDataResult.Failure(UserDeleteDataError.LastActiveAdmin);
+        }
+        user.IsActive = false;
+        await db.RefreshTokens.Where(token => token.UserId == userId && token.RevokedAt == null)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(token => token.RevokedAt, occurredAtUtc), cancellationToken);
+        await db.PasswordResetRequests.Where(request => request.UserId == userId && request.Status == RobotMissionMS.DataAccess.Enums.PasswordResetRequestStatus.Open)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(request => request.Status, RobotMissionMS.DataAccess.Enums.PasswordResetRequestStatus.Cancelled)
+                .SetProperty(request => request.ProcessedAt, occurredAtUtc).SetProperty(request => request.ProcessedByUserId, deletedByUserId), cancellationToken);
+        db.ActivityLogs.Add(new ActivityLog { UserId = deletedByUserId, Timestamp = occurredAtUtc, Action = "USER_DELETED", TargetObject = $"User:{userId:D}" });
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return UserDeleteDataResult.Success();
+    }
 }

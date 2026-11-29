@@ -63,6 +63,13 @@ public interface IUserRepository
         Guid resetByUserId,
         DateTime occurredAtUtc,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Revokes the account without removing its audit history.</summary>
+    Task<UserDeleteDataResult> DeactivateForDeletionAsync(
+        Guid userId,
+        Guid deletedByUserId,
+        DateTime occurredAtUtc,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record UserListPage(IReadOnlyList<UserListRow> Items, int Total);
@@ -151,6 +158,16 @@ public sealed class UserStatusUpdateDataResult
 public enum UserPasswordResetDataError
 {
     UserNotFound
+}
+
+public enum UserDeleteDataError { UserNotFound, LastActiveAdmin }
+public sealed class UserDeleteDataResult
+{
+    private UserDeleteDataResult(UserDeleteDataError? error) => Error = error;
+    public UserDeleteDataError? Error { get; }
+    public bool IsSuccess => Error is null;
+    public static UserDeleteDataResult Success() => new(null);
+    public static UserDeleteDataResult Failure(UserDeleteDataError error) => new(error);
 }
 
 public sealed class UserPasswordResetDataResult

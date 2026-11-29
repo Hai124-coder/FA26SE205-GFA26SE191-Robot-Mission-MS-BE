@@ -9,15 +9,20 @@ public sealed record FrontendUserCount(string Role, int Total, int Active, int L
 public sealed record FrontendPermission(string Role, IReadOnlyList<string> Items);
 public sealed record FrontendUsersResponse(IReadOnlyList<FrontendUser> Items, IReadOnlyList<FrontendUserCount> Counts,
     IReadOnlyList<FrontendPermission> Permissions, int Total);
+public sealed record FrontendUserMutation(FrontendUser User, bool Changed);
+public sealed record FrontendUserPassword(FrontendUser User, string TempPassword);
 
 public static class FrontendUserContractMapper
 {
     public static FrontendUsersResponse ToFrontendUsers(this PagedResponse<UserListItemResponse> page,
         IReadOnlyList<FrontendUserCount> counts, Guid? currentUserId) => new(
-        page.Items.Select(user => new FrontendUser(user.Id.ToString("D"), user.Username, user.FullName, user.Role,
-            user.Floor, user.Floor, user.IsActive, user.MustChangePassword, user.HasOpenResetRequest,
-            Clock(user.LastLoginAt), currentUserId == user.Id, false, null)).ToList(),
+        page.Items.Select(user => user.ToFrontendUser(currentUserId)).ToList(),
         counts, Permissions, page.Total);
+
+    public static FrontendUser ToFrontendUser(this UserListItemResponse user, Guid? currentUserId) => new(
+        user.Id.ToString("D"), user.Username, user.FullName, user.Role, user.Floor, user.Floor,
+        user.IsActive, user.MustChangePassword, user.HasOpenResetRequest, Clock(user.LastLoginAt),
+        currentUserId == user.Id, false, null);
 
     private static readonly IReadOnlyList<FrontendPermission> Permissions =
     [

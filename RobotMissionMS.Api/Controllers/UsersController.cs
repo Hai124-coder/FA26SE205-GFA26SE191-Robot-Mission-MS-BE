@@ -21,7 +21,7 @@ public sealed class UsersController(IUserService userService, RobotMissionDbCont
     [ProducesResponseType(typeof(UserListItemResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<UserListItemResponse>> ResetUserPassword(
+    public async Task<ActionResult<FrontendUserPassword>> ResetUserPassword(
         Guid id,
         CancellationToken cancellationToken)
     {
@@ -31,7 +31,10 @@ public sealed class UsersController(IUserService userService, RobotMissionDbCont
 
         var result = await userService.ResetUserPasswordAsync(resetByUserId, id, new ResetUserPasswordRequest(), cancellationToken);
         if (result.IsSuccess)
-            return Ok(result.Response!);
+        {
+            var response = result.Response!;
+            return Ok(new FrontendUserPassword(response.ToFrontendUser(resetByUserId), response.TempPassword!));
+        }
 
         return result.Error switch
         {
@@ -52,7 +55,7 @@ public sealed class UsersController(IUserService userService, RobotMissionDbCont
     [ProducesResponseType(typeof(UserListItemResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<UserListItemResponse>> UpdateUserStatus(
+    public async Task<ActionResult<FrontendUserMutation>> UpdateUserStatus(
         Guid id,
         [FromBody] UpdateUserStatusRequest request,
         CancellationToken cancellationToken)
@@ -63,7 +66,7 @@ public sealed class UsersController(IUserService userService, RobotMissionDbCont
 
         var result = await userService.UpdateUserStatusAsync(updatedByUserId, id, request, cancellationToken);
         if (result.IsSuccess)
-            return Ok(result.Response!);
+            return Ok(new FrontendUserMutation(result.Response!.ToFrontendUser(updatedByUserId), true));
 
         return result.Error switch
         {
@@ -83,7 +86,7 @@ public sealed class UsersController(IUserService userService, RobotMissionDbCont
     [ProducesResponseType(typeof(UserListItemResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<UserListItemResponse>> UpdateUser(
+    public async Task<ActionResult<FrontendUserMutation>> UpdateUser(
         Guid id,
         [FromBody] UpdateUserRequest request,
         CancellationToken cancellationToken)
@@ -94,7 +97,7 @@ public sealed class UsersController(IUserService userService, RobotMissionDbCont
 
         var result = await userService.UpdateUserAsync(updatedByUserId, id, request, cancellationToken);
         if (result.IsSuccess)
-            return Ok(result.Response!);
+            return Ok(new FrontendUserMutation(result.Response!.ToFrontendUser(updatedByUserId), true));
 
         return result.Error switch
         {
@@ -122,7 +125,7 @@ public sealed class UsersController(IUserService userService, RobotMissionDbCont
     [ProducesResponseType(typeof(UserListItemResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<UserListItemResponse>> CreateUser(
+    public async Task<ActionResult<FrontendUserPassword>> CreateUser(
         [FromBody] CreateUserRequest request,
         CancellationToken cancellationToken)
     {
@@ -133,7 +136,8 @@ public sealed class UsersController(IUserService userService, RobotMissionDbCont
         var result = await userService.CreateUserAsync(createdByUserId, request, cancellationToken);
         if (result.IsSuccess)
         {
-            return Created($"/api/v1/users/{result.Response!.Id:D}", result.Response);
+            return Created($"/api/v1/users/{result.Response!.Id:D}",
+                new FrontendUserPassword(result.Response.ToFrontendUser(createdByUserId), result.Response.TempPassword!));
         }
 
         return result.Error switch
@@ -155,6 +159,22 @@ public sealed class UsersController(IUserService userService, RobotMissionDbCont
             CreateUserError.FloorNotFound => Problem(type: "FLOORS_NOT_FOUND", title: "The floor was not found.", statusCode: 400),
             CreateUserError.FloorInactive => Problem(type: "FLOORS_INACTIVE", title: "The floor is inactive.", statusCode: 409),
             _ => throw new InvalidOperationException("User service returned an invalid create result.")
+        };
+    }
+
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> DeleteUser(Guid id, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var deletedByUserId)) return Unauthorized();
+        var result = await userService.DeleteUserAsync(deletedByUserId, id, cancellationToken);
+        if (result.IsSuccess) return Ok(new { ok = true });
+        return result.Error switch
+        {
+            DeleteUserError.InvalidRequest => Problem(type: "USERS_INVALID_DELETE_REQUEST", statusCode: 400),
+            DeleteUserError.UserNotFound => Problem(type: "USERS_NOT_FOUND", statusCode: 404),
+            DeleteUserError.CannotDeleteSelf => Problem(type: "ADMIN_CANNOT_DELETE_SELF", statusCode: 400),
+            DeleteUserError.LastActiveAdmin => Problem(type: "ADMIN_FIXED", statusCode: 409),
+            _ => throw new InvalidOperationException("User service returned an invalid deletion result.")
         };
     }
 

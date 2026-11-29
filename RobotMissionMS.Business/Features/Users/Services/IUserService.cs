@@ -14,4 +14,5 @@ public interface IUserService
         UpdateUserStatusRequest request, CancellationToken cancellationToken = default);
     Task<ResetUserPasswordResult> ResetUserPasswordAsync(Guid resetByUserId, Guid userId,
         ResetUserPasswordRequest request, CancellationToken cancellationToken = default);
+    Task<DeleteUserResult> DeleteUserAsync(Guid deletedByUserId, Guid userId, CancellationToken cancellationToken = default);
 }
