@@ -50,6 +50,14 @@ public sealed class PasswordRulesResponse
 
 public static class FrontendAuthContractMapper
 {
+    public static readonly IReadOnlyList<string> PasswordRules =
+    [
+        "Ít nhất 8 ký tự.",
+        "Có ít nhất một chữ cái và một chữ số.",
+        "Không trùng tên đăng nhập.",
+        "Không trùng mật khẩu hiện tại."
+    ];
+
     public static FrontendUserResponse ToFrontendUser(this AuthUserResponse user, string? floorName = null)
     {
         ArgumentNullException.ThrowIfNull(user);
@@ -66,4 +74,15 @@ public static class FrontendAuthContractMapper
 
     public static FrontendUserResponse ToFrontendUser(this CurrentUserResponse user, string? floorName = null)
         => ToFrontendUser((AuthUserResponse)user, floorName);
+
+    public static FrontendAuthSessionResponse ToFrontendSession(this AuthResponse response, string? floorName = null) => new()
+    {
+        AccessToken = response.AccessToken,
+        AccessTokenExpiresAt = response.AccessTokenExpiresAt,
+        RefreshToken = response.RefreshToken,
+        RefreshTokenExpiresAt = response.RefreshTokenExpiresAt,
+        User = response.User.ToFrontendUser(floorName),
+        MustChangePassword = response.MustChangePassword,
+        FirstLoginReason = response.FirstLoginReason
+    };
 }

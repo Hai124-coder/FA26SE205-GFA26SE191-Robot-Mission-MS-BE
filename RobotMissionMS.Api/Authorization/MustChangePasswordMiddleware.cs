@@ -5,7 +5,7 @@ namespace RobotMissionMS.Api.Authorization;
 
 public sealed class MustChangePasswordMiddleware(RequestDelegate next)
 {
-    private static readonly PathString[] AllowedPaths = ["/api/v1/auth/change-password", "/api/v1/auth/me", "/api/v1/auth/logout"];
+    private static readonly PathString[] AllowedPaths = ["/api/v1/auth/change-password", "/api/v1/auth/me", "/api/v1/auth/logout", "/api/v1/auth/password-rules"];
 
     public async Task InvokeAsync(HttpContext context)
     {

@@ -13,4 +13,10 @@ public sealed class AuthResponse
     public required AuthUserResponse User { get; init; }
 
     public required bool MustChangePassword { get; init; }
+
+    /// <summary>
+    /// Compatibility hint for clients that must explain why a password change
+    /// is required. It is only populated while MustChangePassword is true.
+    /// </summary>
+    public string? FirstLoginReason { get; init; }
 }

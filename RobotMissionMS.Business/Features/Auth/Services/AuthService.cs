@@ -63,6 +63,9 @@ public sealed class AuthService(
         var familyId = Guid.NewGuid();
         var refresh = refreshTokens.Generate();
         var access = accessTokens.Issue(user, familyId);
+        var firstLoginReason = user.MustChangePassword
+            ? await PasswordChangeReasonAsync(user.Id, cancellationToken)
+            : null;
         var response = new AuthResponse
         {
             AccessToken = access.Token,
@@ -77,7 +80,8 @@ public sealed class AuthService(
                 Role = user.Role.Name,
                 Floor = user.Zone?.Code
             },
-            MustChangePassword = user.MustChangePassword
+            MustChangePassword = user.MustChangePassword,
+            FirstLoginReason = firstLoginReason
         };
 
         repository.AddRefreshToken(new RefreshToken
@@ -222,6 +226,26 @@ public sealed class AuthService(
         return LogoutResult.Success();
     }
 
+    public async Task<LogoutResult> LogoutCurrentSessionAsync(Guid userId, Guid familyId, CancellationToken cancellationToken = default)
+    {
+        if (userId == Guid.Empty || familyId == Guid.Empty)
+            return LogoutResult.Failure(LogoutError.InvalidRequest);
+
+        await using var transaction = await repository.BeginTransactionAsync(cancellationToken);
+        var user = await repository.LockUserAsync(userId, cancellationToken);
+        if (user is null)
+            return LogoutResult.Success();
+
+        var now = clock.GetUtcNow().ToUniversalTime().UtcDateTime;
+        if (await repository.RevokeFamilyAsync(user.Id, familyId, now, cancellationToken) > 0)
+        {
+            repository.AddLogoutActivity(user.Id, familyId, now);
+            await repository.SaveChangesAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return LogoutResult.Success();
+    }
+
     public async Task<CurrentUserResponse?> GetCurrentUserAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         if (userId == Guid.Empty)
@@ -285,4 +309,11 @@ public sealed class AuthService(
     }
 
     private static bool IsStrongPassword(string password, string username) => password.Length >= 8 && password.Any(char.IsLetter) && password.Any(char.IsDigit) && !string.Equals(password, username, StringComparison.OrdinalIgnoreCase);
+
+    private async Task<string> PasswordChangeReasonAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var hasCompletedReset = await db.PasswordResetRequests.AsNoTracking()
+            .AnyAsync(value => value.UserId == userId && value.Status == PasswordResetRequestStatus.Done, cancellationToken);
+        return hasCompletedReset ? "RESET" : "NEW";
+    }
 }
