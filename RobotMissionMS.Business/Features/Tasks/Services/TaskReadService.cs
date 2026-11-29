@@ -29,8 +29,8 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
         var settings = await db.SystemSettings.AsNoTracking().Where(setting => QueuePriority.Keys.Contains(setting.Key))
             .ToDictionaryAsync(setting => setting.Key, setting => setting.Value, StringComparer.Ordinal, cancellationToken);
         if (!QueuePriority.TryRead(settings, out var config)) return TaskQueueResult.Failure(TaskReadError.InvalidQuery);
-        var statuses = new[] { MissionStatus.Pending, MissionStatus.Rescheduled };
-        var missions = db.Missions.AsNoTracking().Include(m => m.Zone).Include(m => m.MissionType).Include(m => m.ToLocation)
+        var statuses = new[] { MissionStatus.Pending, MissionStatus.Rescheduled, MissionStatus.Assigned, MissionStatus.InProgress, MissionStatus.DeliveryFailed };
+        var missions = db.Missions.AsNoTracking().Include(m => m.Zone).Include(m => m.MissionType).Include(m => m.ToLocation).Include(m => m.Trip).ThenInclude(trip => trip!.Robot)
             .Where(m => statuses.Contains(m.Status));
         if (floor is not null) missions = missions.Where(m => m.Zone.Code == floor);
         if (Normalize(query.Type) is { } type) missions = missions.Where(m => m.MissionType.Code == type);
@@ -100,7 +100,9 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
         var waitPoints = Math.Min(config.MaxWaitBonus, (int)Math.Floor(waitedMinutes / config.WaitStepMinutes));
         var redeliveryPoints = mission.Status == MissionStatus.Rescheduled ? config.RedeliveryBonus : 0;
         return new TaskQueueItemResponse { Id = mission.Id, MissionCode = mission.MissionCode, RequestCode = mission.RequestCode, Floor = mission.Zone.Code, MissionType = mission.MissionType.Code,
-            Department = mission.ToLocation?.Code, Status = Code(mission.Status), Priority = Code(mission.Priority), CreatedAt = new DateTimeOffset(mission.CreatedAt), DeadlineAt = Offset(mission.DeadlineAt),
+            MissionTypeName = mission.MissionType.Name, Department = mission.ToLocation?.Code, DepartmentName = mission.ToLocation?.Name,
+            ItemCode = mission.ItemCodeSnapshot, ItemName = mission.ItemNameSnapshot, Unit = mission.UnitSnapshot, Quantity = mission.Quantity, WeightKg = mission.WeightKgSnapshot,
+            Status = Code(mission.Status), Priority = Code(mission.Priority), CreatedAt = new DateTimeOffset(mission.CreatedAt), DeadlineAt = Offset(mission.DeadlineAt),
             IsOverdue = mission.DeadlineAt is { } value && value < now, PriorityPoints = priorityPoints, DeadlinePoints = deadlinePoints, WaitPoints = waitPoints, RedeliveryPoints = redeliveryPoints,
             PriorityScore = QueuePriority.Score(mission, config, now) };
     }

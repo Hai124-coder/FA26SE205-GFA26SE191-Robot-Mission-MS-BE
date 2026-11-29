@@ -22,7 +22,7 @@ public sealed class ImportsController(IImportTemplateService templateService) : 
             return Problem(type: "IMPORT_STATUS_INVALID", statusCode: 400);
         if (from.HasValue && to.HasValue && from > to)
             return Problem(type: "IMPORT_DATE_RANGE_INVALID", statusCode: 400);
-        try { return Ok(await templateService.ListAsync(User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null, status, from, to, cancellationToken)); }
+        try { return Ok((await templateService.ListAsync(User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null, status, from, to, cancellationToken)).ToFrontendHistory()); }
         catch (InvalidOperationException exception) when (exception.Message is "IMPORT_STATUS_INVALID" or "IMPORT_DATE_RANGE_INVALID") { return Problem(type: exception.Message, statusCode: 400); }
     }
     [HttpGet("template")]
@@ -46,7 +46,7 @@ public sealed class ImportsController(IImportTemplateService templateService) : 
     {
         if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) || User.FindFirstValue("rmms:floor") is not { } floor) return Unauthorized();
         if (upload.File is null || upload.File.Length == 0) return Problem(type: "IMPORT_FILE_INVALID", statusCode: 400);
-        try { return Ok(await templateService.ImportAsync(userId, floor, upload.File, cancellationToken)); }
+        try { return Ok((await templateService.ImportAsync(userId, floor, upload.File, cancellationToken)).ToFrontendDraft()); }
         catch (InvalidOperationException e) when (e.Message == "FLOORS_INACTIVE") { return Problem(type: e.Message, statusCode: 403); }
         catch (InvalidOperationException e) when (e.Message == "IMPORT_FILE_TOO_LARGE") { return Problem(type: e.Message, statusCode: 413); }
         catch (InvalidOperationException e) when (e.Message.StartsWith("IMPORT_")) { return Problem(type: e.Message, statusCode: 400); }
@@ -57,7 +57,7 @@ public sealed class ImportsController(IImportTemplateService templateService) : 
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken)
-    { var result = await templateService.GetAsync(id, User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null, cancellationToken); return result is null ? NotFound() : Ok(result); }
+    { var result = await templateService.GetAsync(id, User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null, cancellationToken); return result is null ? NotFound() : Ok(result.ToFrontendDraft()); }
     [HttpDelete("{id:guid}")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -71,5 +71,5 @@ public sealed class ImportsController(IImportTemplateService templateService) : 
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Commit(Guid id, CancellationToken cancellationToken)
-    { if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) || User.FindFirstValue("rmms:floor") is not { } floor) return Unauthorized(); try { return Ok(await templateService.CommitAsync(id, userId, floor, cancellationToken)); } catch (InvalidOperationException e) { return e.Message switch { "IMPORT_NOT_FOUND" => NotFound(), "IMPORT_FORBIDDEN" or "FLOORS_INACTIVE" => Problem(type: "IMPORT_FORBIDDEN", statusCode: 403), "IMPORT_ALREADY_COMMITTED" or "IMPORT_STALE" or "REQUEST_CODE_DUPLICATE" => Problem(type: e.Message, statusCode: 409), _ => Problem(type: "IMPORT_INVALID", statusCode: 400) }; } }
+    { if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) || User.FindFirstValue("rmms:floor") is not { } floor) return Unauthorized(); try { return Ok((await templateService.CommitAsync(id, userId, floor, cancellationToken)).ToFrontendCommit()); } catch (InvalidOperationException e) { return e.Message switch { "IMPORT_NOT_FOUND" => NotFound(), "IMPORT_FORBIDDEN" or "FLOORS_INACTIVE" => Problem(type: "IMPORT_FORBIDDEN", statusCode: 403), "IMPORT_ALREADY_COMMITTED" or "IMPORT_STALE" or "REQUEST_CODE_DUPLICATE" => Problem(type: e.Message, statusCode: 409), _ => Problem(type: "IMPORT_INVALID", statusCode: 400) }; } }
 }

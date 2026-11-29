@@ -22,6 +22,7 @@ public sealed class TaskQueueQuery
 {
     [StringLength(50)] public string? Floor { get; init; }
     [StringLength(50)] public string? Type { get; init; }
+    [StringLength(50)] public string? Filter { get; init; }
 }
 
 public sealed class TaskQueueItemResponse
@@ -31,7 +32,14 @@ public sealed class TaskQueueItemResponse
     public string? RequestCode { get; init; }
     public required string Floor { get; init; }
     public required string MissionType { get; init; }
+    public required string MissionTypeName { get; init; }
     public string? Department { get; init; }
+    public string? DepartmentName { get; init; }
+    public string? ItemCode { get; init; }
+    public string? ItemName { get; init; }
+    public string? Unit { get; init; }
+    public int? Quantity { get; init; }
+    public decimal? WeightKg { get; init; }
     public required string Status { get; init; }
     public required string Priority { get; init; }
     public DateTimeOffset CreatedAt { get; init; }

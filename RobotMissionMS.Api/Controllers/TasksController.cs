@@ -6,20 +6,44 @@ using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Tasks.DTOs;
 using RobotMissionMS.Business.Features.Tasks.Services;
+using RobotMissionMS.Api.Contracts;
+using RobotMissionMS.DataAccess.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace RobotMissionMS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/tasks")]
 [Authorize(Policy = AuthPolicies.OperationsRead)]
-public sealed class TasksController(ITaskReadService tasks, ITaskCommandService commands) : ControllerBase
+public sealed class TasksController(ITaskReadService tasks, ITaskCommandService commands, RobotMissionDbContext db) : ControllerBase
 {
     [HttpGet("queue")]
-    public async Task<ActionResult<IReadOnlyList<TaskQueueItemResponse>>> Queue([FromQuery] TaskQueueQuery query, CancellationToken cancellationToken)
+    public async Task<ActionResult<FrontendTaskQueue>> Queue([FromQuery] TaskQueueQuery query, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor()) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: 409);
         var result = await tasks.GetQueueAsync(query, OperatorFloor(), cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : ReadFailure(result.Error!.Value);
+        if (!result.IsSuccess) return ReadFailure(result.Error!.Value);
+        var now = DateTimeOffset.UtcNow;
+        var rows = result.Response!.Select(task => task.ToFrontendTask(now)).ToList();
+        var selected = query.Filter?.Trim().ToLowerInvariant() switch
+        {
+            "wait" => rows.Where(task => task.Status is "PENDING" or "RESCHEDULED").ToList(),
+            "run" => rows.Where(task => task.Status is "ASSIGNED" or "IN_PROGRESS").ToList(),
+            "fail" => rows.Where(task => task.Status == "DELIVERY_FAILED").ToList(),
+            _ => rows
+        };
+        var filters = new[]
+        {
+            new FrontendQueueFilter("all", "Tất cả", rows.Count),
+            new FrontendQueueFilter("wait", "Chờ điều phối", rows.Count(task => task.Status is "PENDING" or "RESCHEDULED")),
+            new FrontendQueueFilter("run", "Đang thực hiện", rows.Count(task => task.Status is "ASSIGNED" or "IN_PROGRESS")),
+            new FrontendQueueFilter("fail", "Giao không thành công", rows.Count(task => task.Status == "DELIVERY_FAILED"))
+        };
+        var oldest = rows.Count == 0 ? 0 : rows.Max(task => task.WaitedSeconds);
+        return Ok(new FrontendTaskQueue(query.Filter?.Trim().ToLowerInvariant() ?? "all", filters, selected,
+            new FrontendQueueStats(rows.Count(task => task.Status is "PENDING" or "RESCHEDULED"), oldest,
+                rows.Count(task => task.Status is "ASSIGNED" or "IN_PROGRESS"), rows.Count(task => task.Late),
+                rows.Count(task => task.Status == "DELIVERY_FAILED")), rows.Count(task => task.Status is "PENDING" or "RESCHEDULED")));
     }
 
     [HttpGet]
@@ -30,12 +54,14 @@ public sealed class TasksController(ITaskReadService tasks, ITaskCommandService 
         return result.IsSuccess ? Ok(result.Response) : ReadFailure(result.Error!.Value);
     }
 
-    [HttpGet("{id:guid}")]
-    public async Task<ActionResult<TaskDetailResponse>> Get(Guid id, CancellationToken cancellationToken)
+    [HttpGet("{id}")]
+    public async Task<ActionResult<FrontendTask>> Get(string id, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor()) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: 409);
-        var result = await tasks.GetTaskAsync(id, OperatorFloor(), cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : ReadFailure(result.Error!.Value);
+        var missionId = await ResolveMissionIdAsync(id, cancellationToken);
+        if (missionId is null) return Problem(type: "TASK_NOT_FOUND", statusCode: 404);
+        var result = await tasks.GetTaskAsync(missionId.Value, OperatorFloor(), cancellationToken);
+        return result.IsSuccess ? Ok(result.Response!.ToFrontendTask(DateTimeOffset.UtcNow)) : ReadFailure(result.Error!.Value);
     }
 
     [HttpGet("{id:guid}/timeline")]
@@ -46,30 +72,38 @@ public sealed class TasksController(ITaskReadService tasks, ITaskCommandService 
         return result.IsSuccess ? Ok(result.Response) : ReadFailure(result.Error!.Value);
     }
 
-    [HttpPut("{id:guid}")]
+    [HttpPut("{id}")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
-    public async Task<ActionResult<TaskActionResponse>> Update(Guid id, [FromBody] UpdateTaskRequest request, CancellationToken cancellationToken)
-        => await Command(id, (userId, floor) => commands.UpdateAsync(id, userId, floor, request, cancellationToken));
+    public async Task<ActionResult<FrontendTaskAction>> Update(string id, [FromBody] UpdateTaskRequest request, CancellationToken cancellationToken)
+        => await Command(id, (missionId, userId, floor) => commands.UpdateAsync(missionId, userId, floor, request, cancellationToken));
 
-    [HttpPost("{id:guid}/cancel")]
+    [HttpPost("{id}/cancel")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
-    public async Task<ActionResult<TaskActionResponse>> Cancel(Guid id, [FromBody] CancelTaskRequest request, CancellationToken cancellationToken)
-        => await Command(id, (userId, floor) => commands.CancelAsync(id, userId, floor, request, cancellationToken));
+    public async Task<ActionResult<FrontendTaskAction>> Cancel(string id, [FromBody] CancelTaskRequest request, CancellationToken cancellationToken)
+        => await Command(id, (missionId, userId, floor) => commands.CancelAsync(missionId, userId, floor, request, cancellationToken));
 
-    [HttpPost("{id:guid}/redeliver")]
+    [HttpPost("{id}/redeliver")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
-    public async Task<ActionResult<TaskActionResponse>> Redeliver(Guid id, CancellationToken cancellationToken)
-        => await Command(id, (userId, floor) => commands.RedeliverAsync(id, userId, floor, cancellationToken));
+    public async Task<ActionResult<FrontendTaskAction>> Redeliver(string id, CancellationToken cancellationToken)
+        => await Command(id, (missionId, userId, floor) => commands.RedeliverAsync(missionId, userId, floor, cancellationToken));
 
     private string? OperatorFloor() => User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;
     private bool OperatorWithoutFloor() => User.IsInRole("OPERATOR") && string.IsNullOrWhiteSpace(OperatorFloor());
-    private async Task<ActionResult<TaskActionResponse>> Command(Guid id, Func<Guid, string, Task<TaskCommandResult>> execute)
+    private async Task<ActionResult<FrontendTaskAction>> Command(string id, Func<Guid, Guid, string, Task<TaskCommandResult>> execute)
     {
         if (OperatorWithoutFloor()) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: 409);
         if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) || OperatorFloor() is not { } floor) return Unauthorized();
-        var result = await execute(userId, floor);
-        return result.IsSuccess ? Ok(result.Response) : CommandFailure(result.Error!.Value);
+        var missionId = await ResolveMissionIdAsync(id, HttpContext.RequestAborted);
+        if (missionId is null) return Problem(type: "TASK_NOT_FOUND", statusCode: 404);
+        var result = await execute(missionId.Value, userId, floor);
+        if (!result.IsSuccess) return CommandFailure(result.Error!.Value);
+        var updated = await tasks.GetTaskAsync(missionId.Value, floor, HttpContext.RequestAborted);
+        if (!updated.IsSuccess) return ReadFailure(updated.Error!.Value);
+        return Ok(new FrontendTaskAction(updated.Response!.ToFrontendTask(DateTimeOffset.UtcNow), true));
     }
+    private Task<Guid?> ResolveMissionIdAsync(string id, CancellationToken cancellationToken) => Guid.TryParse(id, out var guid)
+        ? Task.FromResult<Guid?>(guid)
+        : db.Missions.AsNoTracking().Where(mission => mission.MissionCode == id).Select(mission => (Guid?)mission.Id).SingleOrDefaultAsync(cancellationToken);
     private ActionResult ReadFailure(TaskReadError error) => error switch
     {
         TaskReadError.InvalidQuery => Problem(type: "TASKS_INVALID_QUERY", statusCode: 400),

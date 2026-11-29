@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Features.Requests.DTOs;
 using RobotMissionMS.Business.Features.Requests.Services;
+using RobotMissionMS.Api.Contracts;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -15,16 +16,16 @@ public sealed class RequestsController(IRequestPreviewService requestPreviewServ
 {
     [HttpPost("preview")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
-    [ProducesResponseType(typeof(RequestPreviewResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(FrontendRequestPreview), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<RequestPreviewResponse>> Preview([FromBody] RequestPreviewRequest request,
+    public async Task<ActionResult<FrontendRequestPreview>> Preview([FromBody] RequestPreviewRequest request,
         CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId)) return Unauthorized();
         var result = await requestPreviewService.PreviewAsync(userId, request, cancellationToken);
-        if (result.IsSuccess) return Ok(result.Response);
+        if (result.IsSuccess) return Ok(result.Response!.ToFrontendPreview());
         return result.Error switch
         {
             RequestPreviewError.InvalidRequest => Problem(type: "REQUESTS_INVALID_PREVIEW", title: "The preview request is invalid.", statusCode: 400),
@@ -47,30 +48,30 @@ public sealed class RequestsController(IRequestPreviewService requestPreviewServ
 
     [HttpPost]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
-    [ProducesResponseType(typeof(RequestDetailResponse), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(FrontendRequestDetail), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<RequestDetailResponse>> Create([FromBody] RequestPreviewRequest request,
+    public async Task<ActionResult<FrontendRequestDetail>> Create([FromBody] RequestPreviewRequest request,
         CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId)) return Unauthorized();
         var result = await requestService.CreateAsync(userId, request, cancellationToken);
-        if (result.IsSuccess) return Created($"/api/v1/requests/{result.Response!.RequestCode}", result.Response);
+        if (result.IsSuccess) return Created($"/api/v1/requests/{result.Response!.RequestCode}", result.Response.ToFrontendRequest());
         return PreviewFailure(result.Error!.Value);
     }
 
     [HttpGet("{requestCode}")]
     [Authorize(Policy = AuthPolicies.OperationsRead)]
-    [ProducesResponseType(typeof(RequestDetailResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(FrontendRequestDetail), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<RequestDetailResponse>> Get(string requestCode, CancellationToken cancellationToken)
+    public async Task<ActionResult<FrontendRequestDetail>> Get(string requestCode, CancellationToken cancellationToken)
     {
         var isOperator = User.IsInRole("OPERATOR");
         var result = await requestService.GetByCodeAsync(requestCode, isOperator, User.FindFirstValue("rmms:floor"), cancellationToken);
-        if (result.IsSuccess) return Ok(result.Response);
+        if (result.IsSuccess) return Ok(result.Response!.ToFrontendRequest());
         return result.Error switch
         {
             RequestReadError.InvalidRequestCode => Problem(type: "REQUESTS_INVALID_CODE", title: "The request code is invalid.", statusCode: 400),
