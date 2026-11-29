@@ -1,18 +1,21 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using RobotMissionMS.Api.Authorization;
+using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Users.DTOs;
 using RobotMissionMS.Business.Features.Users.Services;
+using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/users")]
 [Authorize(Policy = AuthPolicies.AdminOnly)]
-public sealed class UsersController(IUserService userService) : ControllerBase
+public sealed class UsersController(IUserService userService, RobotMissionDbContext db) : ControllerBase
 {
     [HttpPost("{id:guid}/reset-password")]
     [ProducesResponseType(typeof(UserListItemResponse), StatusCodes.Status200OK)]
@@ -160,13 +163,23 @@ public sealed class UsersController(IUserService userService) : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public async Task<ActionResult<PagedResponse<UserListItemResponse>>> GetUsers(
+    public async Task<ActionResult<FrontendUsersResponse>> GetUsers(
         [FromQuery] UserListQuery query,
         CancellationToken cancellationToken)
     {
         var result = await userService.GetUsersAsync(query, cancellationToken);
         if (result.IsSuccess)
-            return Ok(result.Response!);
+        {
+            var summaries = await db.Users.AsNoTracking().Select(user => new { user.Role.Name, user.IsActive }).ToListAsync(cancellationToken);
+            var roles = new[] { "ADMIN", "OPERATOR", "SUPERVISOR" };
+            var counts = roles.Select(role =>
+            {
+                var users = summaries.Where(user => string.Equals(user.Name, role, StringComparison.OrdinalIgnoreCase)).ToList();
+                return new FrontendUserCount(role, users.Count, users.Count(user => user.IsActive), users.Count(user => !user.IsActive));
+            }).ToList();
+            var currentUserId = Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var id) ? id : (Guid?)null;
+            return Ok(result.Response!.ToFrontendUsers(counts, currentUserId));
+        }
 
         return result.Error switch
         {

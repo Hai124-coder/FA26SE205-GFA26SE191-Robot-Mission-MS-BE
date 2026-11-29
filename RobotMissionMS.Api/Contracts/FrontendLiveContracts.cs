@@ -36,6 +36,8 @@ public sealed record FrontendConfig(int LowBat, int StopProd, int Heartbeat, int
 
 public static class FrontendLiveContractMapper
 {
+    public const double MapViewWidth = 1000;
+    public const double MapViewHeight = 440;
     private static readonly IReadOnlyDictionary<string, string> PriorityLabels = new Dictionary<string, string>
     {
         ["NORMAL"] = "Thường", ["HIGH"] = "Cao", ["URGENT"] = "Khẩn"
@@ -68,14 +70,20 @@ public static class FrontendLiveContractMapper
         config.SchedulerDistanceBeta, PriorityLabels);
 
     public static FrontendRobot ToFrontendRobot(this RobotListItemResponse robot)
+        => robot.ToFrontendRobot(MapViewWidth, MapViewHeight);
+
+    public static FrontendRobot ToFrontendRobot(this RobotListItemResponse robot, double mapWidthMeters, double mapHeightMeters)
     {
         var display = DisplayState(robot.State, robot.IsConnected);
         var (label, tone) = StatePresentation(display);
         return new FrontendRobot(robot.RobotCode, robot.Type, robot.TypeName, Color(robot.Type), robot.Floor,
-            string.Empty, string.Empty, 0, robot.Battery, robot.Battery < 20, robot.CurrentX ?? 0, robot.CurrentY ?? 0,
+            string.Empty, string.Empty, 0, robot.Battery, robot.Battery < 20, ScaleX(robot.CurrentX ?? 0, mapWidthMeters), ScaleY(robot.CurrentY ?? 0, mapHeightMeters),
             robot.State, robot.IsConnected, display, label, tone, display == "suspended", null, false,
             robot.ActiveTripCode, Activity(robot, label), null, null, null);
     }
+
+    public static double ScaleX(double value, double mapWidthMeters) => mapWidthMeters > 0 ? value * MapViewWidth / mapWidthMeters : value;
+    public static double ScaleY(double value, double mapHeightMeters) => mapHeightMeters > 0 ? value * MapViewHeight / mapHeightMeters : value;
 
     private static string SlotSize(RobotTypeResponse type) => type.SlotLengthCm is { } length && type.SlotWidthCm is { } width && type.SlotHeightCm is { } height
         ? $"{length} × {width} × {height} cm" : string.Empty;

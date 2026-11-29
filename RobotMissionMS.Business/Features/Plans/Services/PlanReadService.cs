@@ -85,7 +85,7 @@ public sealed class PlanReadService(RobotMissionDbContext db) : IPlanReadService
         .Include(value => value.Trips).ThenInclude(value => value.Robot).ThenInclude(value => value.RobotType)
         .Include(value => value.Trips).ThenInclude(value => value.PickupLocation)
         .Include(value => value.Trips).ThenInclude(value => value.Stops).ThenInclude(value => value.Location)
-        .Include(value => value.Tasks).ThenInclude(value => value.Mission)
+        .Include(value => value.Tasks).ThenInclude(value => value.Mission).ThenInclude(value => value.ToLocation)
         .Include(value => value.Tasks).ThenInclude(value => value.PlanTrip).ThenInclude(value => value!.Robot)
         .Include(value => value.Tasks).ThenInclude(value => value.DeliveryPlanStop);
 
@@ -96,7 +96,7 @@ public sealed class PlanReadService(RobotMissionDbContext db) : IPlanReadService
         EstimatedDistanceM = plan.EstimatedDistanceM, BaselineDistanceM = plan.BaselineDistanceM, EstimatedDurationSec = plan.EstimatedDurationSec, BaselineDurationSec = plan.BaselineDurationSec,
         Trips = plan.Trips.OrderBy(value => value.Seq).Select(value => new PlanTripResponse { Id = value.Id, Sequence = value.Seq, RobotId = value.RobotId, RobotCode = value.Robot.RobotCode, RobotType = value.Robot.RobotType.TypeCode, PickupLocation = value.PickupLocation?.Code, EstimatedStartAt = Offset(value.EstimatedStartAt), EstimatedEndAt = Offset(value.EstimatedEndAt), EstimatedDistanceM = value.EstimatedDistanceM,
             Stops = value.Stops.OrderBy(stop => stop.Seq).Select(stop => new PlanStopResponse { Id = stop.Id, Sequence = stop.Seq, Location = stop.Location.Code, Action = Code(stop.Action), EstimatedArrivedAt = Offset(stop.EstimatedArrivedAt), EstimatedDepartedAt = Offset(stop.EstimatedDepartedAt), CumulativeDistanceM = stop.CumulativeDistanceM }).ToList() }).ToList(),
-        Tasks = plan.Tasks.OrderBy(value => value.Status).ThenByDescending(value => value.Priority).ThenBy(value => value.Mission.MissionCode).Select(value => new PlanTaskResponse { Id = value.Id, MissionId = value.MissionId, MissionCode = value.Mission.MissionCode, Status = Code(value.Status), Priority = Code(value.Priority), RobotCode = value.PlanTrip?.Robot.RobotCode, SlotNo = value.SlotNo, DeliveryStopSequence = value.DeliveryPlanStop?.Seq, EstimatedDeliveryAt = Offset(value.EstimatedDeliveryAt), WaitReason = value.WaitReason, LateReason = value.LateReason }).ToList()
+        Tasks = plan.Tasks.OrderBy(value => value.Status).ThenByDescending(value => value.Priority).ThenBy(value => value.Mission.MissionCode).Select(value => new PlanTaskResponse { Id = value.Id, MissionId = value.MissionId, MissionCode = value.Mission.MissionCode, Status = Code(value.Status), Priority = Code(value.Priority), DepartmentName = value.Mission.ToLocation?.Name, DeadlineAt = Offset(value.Mission.DeadlineAt), RobotCode = value.PlanTrip?.Robot.RobotCode, SlotNo = value.SlotNo, DeliveryStopSequence = value.DeliveryPlanStop?.Seq, EstimatedDeliveryAt = Offset(value.EstimatedDeliveryAt), WaitReason = value.WaitReason, LateReason = value.LateReason }).ToList()
     };
 
     private static PlanSummaryResponse ToSummary(DispatchPlan plan) => new()

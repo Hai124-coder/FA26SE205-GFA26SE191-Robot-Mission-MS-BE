@@ -24,14 +24,14 @@ public static class FrontendOperationsContracts
             moveTargets = plan.Trips.Where(candidate => candidate.RobotCode != trip.RobotCode).Select(candidate => candidate.RobotCode).ToList(),
             tasks = plan.Tasks.Where(task => task.RobotCode == trip.RobotCode).Select(task => new
             {
-                id = task.MissionCode, departmentName = "—", priority = task.Priority, note = string.Empty, itemText = string.Empty,
-                weightKg = 0m, deadline = (string?)null, eta = Clock(task.EstimatedDeliveryAt), due = (object?)null
+                id = task.MissionCode, departmentName = task.DepartmentName ?? "—", priority = task.Priority, note = string.Empty, itemText = string.Empty,
+                weightKg = 0m, deadline = Clock(task.DeadlineAt), eta = Clock(task.EstimatedDeliveryAt), due = (object?)null
             }).ToList()
         }).ToList(),
         waiting = plan.Tasks.Where(task => task.RobotCode is null).Select(task => new
         {
-            id = task.MissionCode, departmentName = "—", priority = task.Priority, note = string.Empty,
-            itemText = string.Empty, weightKg = 0m, deadline = (string?)null, eta = Clock(task.EstimatedDeliveryAt),
+            id = task.MissionCode, departmentName = task.DepartmentName ?? "—", priority = task.Priority, note = string.Empty,
+            itemText = string.Empty, weightKg = 0m, deadline = Clock(task.DeadlineAt), eta = Clock(task.EstimatedDeliveryAt),
             due = (object?)null, targets = plan.Trips.Select(trip => trip.RobotCode).ToList()
         }).ToList(),
         lateRows = Array.Empty<object>(), busy = Array.Empty<object>()

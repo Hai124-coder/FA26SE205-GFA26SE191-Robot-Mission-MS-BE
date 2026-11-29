@@ -43,10 +43,13 @@ public sealed class FloorsController(IFloorService floorService, ILocationServic
             var projected = locations.Response!.Items.Select(location =>
             {
                 nodes.TryGetValue(location.MapNodeCode, out var node);
-                return location.ToFrontendLocation(node?.X, node?.Y);
+                return location.ToFrontendLocation(
+                    node is null ? null : FrontendLiveContractMapper.ScaleX(node.X, map.WidthM),
+                    node is null ? null : FrontendLiveContractMapper.ScaleY(node.Y, map.HeightM));
             }).ToList();
             return Ok(new FrontendMapResponse(new FrontendMapFloor(map.FloorCode, map.FloorName),
-                [map.WidthM > 0 ? map.WidthM : 1000, map.HeightM > 0 ? map.HeightM : 440], map.HeightM / 2, projected));
+                [FrontendLiveContractMapper.MapViewWidth, FrontendLiveContractMapper.MapViewHeight],
+                FrontendLiveContractMapper.MapViewHeight / 2, projected));
         }
 
         return result.Error switch

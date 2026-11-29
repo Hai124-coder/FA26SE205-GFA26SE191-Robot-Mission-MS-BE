@@ -83,6 +83,8 @@ public sealed class PlanTaskResponse
     public required string MissionCode { get; init; }
     public required string Status { get; init; }
     public required string Priority { get; init; }
+    public string? DepartmentName { get; init; }
+    public DateTimeOffset? DeadlineAt { get; init; }
     public string? RobotCode { get; init; }
     public int? SlotNo { get; init; }
     public int? DeliveryStopSequence { get; init; }

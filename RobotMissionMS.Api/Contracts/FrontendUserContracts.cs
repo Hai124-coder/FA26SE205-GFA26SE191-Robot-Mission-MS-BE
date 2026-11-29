@@ -1,102 +1,30 @@
+using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Users.DTOs;
 
 namespace RobotMissionMS.Api.Contracts;
 
-/// <summary>User row shape expected by the current UsersPage React component.</summary>
-public sealed class FrontendUserListItemResponse
-{
-    public required Guid Id { get; init; }
-    public required string Username { get; init; }
-    public required string FullName { get; init; }
-    public required string Role { get; init; }
-    public string? Floor { get; init; }
-    public string? FloorName { get; init; }
-    public required bool Active { get; init; }
-    public required bool MustChangePassword { get; init; }
-    public required bool HasOpenResetRequest { get; init; }
-    public DateTimeOffset? LastLogin { get; init; }
-    public required bool IsMe { get; init; }
-    public required bool Fixed { get; init; }
-    public string? ProtectedReason { get; init; }
-}
-
-public sealed class FrontendRoleCountResponse
-{
-    public required string Role { get; init; }
-    public required int Active { get; init; }
-    public required int Total { get; init; }
-    public required int Locked { get; init; }
-}
-
-public sealed class FrontendRolePermissionsResponse
-{
-    public required string Role { get; init; }
-    public required IReadOnlyList<string> Items { get; init; }
-}
-
-public sealed class FrontendUsersPageResponse
-{
-    public required IReadOnlyList<FrontendUserListItemResponse> Items { get; init; }
-    public required IReadOnlyList<FrontendRoleCountResponse> Counts { get; init; }
-    public required IReadOnlyList<FrontendRolePermissionsResponse> Permissions { get; init; }
-    public required int Page { get; init; }
-    public required int PageSize { get; init; }
-    public required int Total { get; init; }
-}
-
-public sealed class FrontendUserCommandResponse
-{
-    public required FrontendUserListItemResponse User { get; init; }
-    public bool Changed { get; init; }
-    public string? TempPassword { get; init; }
-}
-
-public sealed class FrontendPasswordResetRequestItemResponse
-{
-    public required Guid Id { get; init; }
-    public required Guid UserId { get; init; }
-    public required string Username { get; init; }
-    public required string FullName { get; init; }
-    public required string Role { get; init; }
-    public string? Floor { get; init; }
-    public string? FloorName { get; init; }
-    public string? Note { get; init; }
-    public required string Status { get; init; }
-    public required DateTimeOffset RequestedAt { get; init; }
-    public DateTimeOffset? ProcessedAt { get; init; }
-    public Guid? ProcessedByUserId { get; init; }
-}
-
-public sealed class FrontendPasswordResetRequestsResponse
-{
-    public required IReadOnlyList<FrontendPasswordResetRequestItemResponse> Items { get; init; }
-}
+public sealed record FrontendUser(string Id, string Username, string FullName, string Role, string? Floor, string? FloorName,
+    bool Active, bool MustChangePassword, bool HasOpenResetRequest, string? LastLogin, bool IsMe, bool Fixed, string? ProtectedReason);
+public sealed record FrontendUserCount(string Role, int Total, int Active, int Locked);
+public sealed record FrontendPermission(string Role, IReadOnlyList<string> Items);
+public sealed record FrontendUsersResponse(IReadOnlyList<FrontendUser> Items, IReadOnlyList<FrontendUserCount> Counts,
+    IReadOnlyList<FrontendPermission> Permissions, int Total);
 
 public static class FrontendUserContractMapper
 {
-    public static FrontendUserListItemResponse ToFrontendUser(
-        this UserListItemResponse user,
-        string? floorName = null,
-        bool isMe = false,
-        bool fixedAccount = false,
-        string? protectedReason = null)
-    {
-        ArgumentNullException.ThrowIfNull(user);
-        return new FrontendUserListItemResponse
-        {
-            Id = user.Id,
-            Username = user.Username,
-            FullName = user.FullName,
-            Role = user.Role,
-            Floor = user.Floor,
-            FloorName = floorName,
-            Active = user.IsActive,
-            MustChangePassword = user.MustChangePassword,
-            HasOpenResetRequest = user.HasOpenResetRequest,
-            LastLogin = user.LastLoginAt,
-            IsMe = isMe,
-            Fixed = fixedAccount,
-            ProtectedReason = protectedReason
-        };
-    }
+    public static FrontendUsersResponse ToFrontendUsers(this PagedResponse<UserListItemResponse> page,
+        IReadOnlyList<FrontendUserCount> counts, Guid? currentUserId) => new(
+        page.Items.Select(user => new FrontendUser(user.Id.ToString("D"), user.Username, user.FullName, user.Role,
+            user.Floor, user.Floor, user.IsActive, user.MustChangePassword, user.HasOpenResetRequest,
+            Clock(user.LastLoginAt), currentUserId == user.Id, false, null)).ToList(),
+        counts, Permissions, page.Total);
+
+    private static readonly IReadOnlyList<FrontendPermission> Permissions =
+    [
+        new("ADMIN", ["Quản lý tài khoản, danh mục và cấu hình", "Xem toàn bộ tầng"]),
+        new("OPERATOR", ["Tạo và điều phối nhiệm vụ tại tầng được gán", "Xử lý sự cố vận hành"]),
+        new("SUPERVISOR", ["Chỉ xem hoạt động và báo cáo"])
+    ];
+
+    private static string? Clock(DateTimeOffset? value) => value?.ToLocalTime().ToString("HH:mm");
 }

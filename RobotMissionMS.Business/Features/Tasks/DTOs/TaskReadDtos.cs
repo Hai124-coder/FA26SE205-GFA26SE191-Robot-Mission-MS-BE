@@ -67,6 +67,8 @@ public class TaskListItemResponse
     public int? Quantity { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? DeadlineAt { get; init; }
+    public DateTimeOffset? CompletedAt { get; init; }
+    public int FailCount { get; init; }
     public string? RobotCode { get; init; }
     public string? TripCode { get; init; }
 }

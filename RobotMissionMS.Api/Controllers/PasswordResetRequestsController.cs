@@ -26,8 +26,14 @@ public sealed class PasswordResetRequestsController(RobotMissionDbContext db) : 
         }
         else query = query.Where(value => value.Status == PasswordResetRequestStatus.Open);
         var rows = await query.OrderByDescending(value => value.RequestedAt).ToListAsync(cancellationToken);
-        var items = rows.Select(value => new { id = value.Id, code = value.RequestCode, username = value.User.Username, fullName = value.User.FullName, role = value.User.Role.Name, floor = value.User.Zone?.Code, note = value.Note, status = value.Status.ToString().ToUpperInvariant(), requestedAt = value.RequestedAt, processedAt = value.ProcessedAt, processedByUserId = value.ProcessedByUserId });
-        return Ok(items);
+        var items = rows.Select(value => new
+        {
+            id = value.Id.ToString("D"), userId = value.UserId.ToString("D"), fullName = value.User.FullName,
+            role = value.User.Role.Name, floorName = value.User.Zone?.Name ?? value.User.Zone?.Code,
+            note = value.Note, requestedAt = new DateTimeOffset(value.RequestedAt).ToLocalTime().ToString("HH:mm"),
+            status = value.Status.ToString().ToUpperInvariant()
+        }).ToList();
+        return Ok(new { items });
     }
 
     [HttpPost("{id:guid}/reject")]

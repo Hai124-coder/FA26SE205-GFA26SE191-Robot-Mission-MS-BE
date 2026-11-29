@@ -17,7 +17,7 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
         var floor = operatorFloor ?? Normalize(query.Floor);
         var missions = Filter(db.Missions.AsNoTracking(), query, floor, statuses);
         var total = await missions.CountAsync(cancellationToken);
-        var entities = await missions.Include(m => m.MissionType).Include(m => m.Zone).Include(m => m.ToLocation).Include(m => m.Trip).ThenInclude(t => t!.Robot)
+        var entities = await missions.Include(m => m.MissionType).Include(m => m.Zone).Include(m => m.ToLocation).Include(m => m.MissionStatusHistories).Include(m => m.Trip).ThenInclude(t => t!.Robot)
             .OrderByDescending(m => m.CreatedAt).ThenBy(m => m.MissionCode).Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(cancellationToken);
         return TaskListResult.Success(new PagedResponse<TaskListItemResponse> { Items = entities.Select(ToListItem).ToList(), Page = query.Page, PageSize = query.PageSize, Total = total });
     }
@@ -114,7 +114,7 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
             if (!Enum.TryParse<MissionStatus>(text, true, out var status) || !Enum.IsDefined(status)) return false; else values.Add(status);
         if (values.Count == 0) return false; statuses = values.Distinct().ToList(); return true;
     }
-    private static TaskListItemResponse ToListItem(Mission m) => new() { Id = m.Id, MissionCode = m.MissionCode, RequestCode = m.RequestCode, Status = Code(m.Status), Priority = Code(m.Priority), MissionType = m.MissionType.Code, Floor = m.Zone.Code, Department = m.ToLocation?.Code, ItemCode = m.ItemCodeSnapshot, ItemName = m.ItemNameSnapshot, Quantity = m.Quantity, CreatedAt = new DateTimeOffset(m.CreatedAt), DeadlineAt = Offset(m.DeadlineAt), RobotCode = m.Trip?.Robot?.RobotCode, TripCode = m.Trip?.TripCode };
+    private static TaskListItemResponse ToListItem(Mission m) => new() { Id = m.Id, MissionCode = m.MissionCode, RequestCode = m.RequestCode, Status = Code(m.Status), Priority = Code(m.Priority), MissionType = m.MissionType.Code, Floor = m.Zone.Code, Department = m.ToLocation?.Code, ItemCode = m.ItemCodeSnapshot, ItemName = m.ItemNameSnapshot, Quantity = m.Quantity, CreatedAt = new DateTimeOffset(m.CreatedAt), DeadlineAt = Offset(m.DeadlineAt), CompletedAt = Offset(m.CompletedAt), FailCount = m.MissionStatusHistories.Count(history => history.ToStatus == MissionStatus.DeliveryFailed), RobotCode = m.Trip?.Robot?.RobotCode, TripCode = m.Trip?.TripCode };
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static DateTimeOffset? Offset(DateTime? value) => value is null ? null : new DateTimeOffset(value.Value);
     private static string Code<T>(T value) where T : struct, Enum => value.ToString().ToUpperInvariant();
