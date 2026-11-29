@@ -20,6 +20,12 @@ builder.Services.AddSingleton<NpgsqlDataSource>(_ => DatabaseDataSource.Create(c
 builder.Services.AddDbContext<RobotMissionDbContext>((services, options) =>
     options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
 
+var frontendOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+builder.Services.AddCors(options => options.AddPolicy("Frontend", policy =>
+    policy.WithOrigins(frontendOrigins)
+        .AllowAnyHeader()
+        .AllowAnyMethod()));
+
 builder.Services.AddControllers();
 builder.Services.AddRateLimiter(options => options.AddPolicy("forgot-password", context =>
     RateLimitPartition.GetFixedWindowLimiter(
@@ -104,6 +110,9 @@ if (app.Environment.IsDevelopment())
 if (!app.Environment.IsDevelopment())
     app.UseHttpsRedirection();
 
+// Must run before authentication so browser OPTIONS preflight requests from
+// the separately hosted Vite frontend are handled without requiring a token.
+app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseMiddleware<MustChangePasswordMiddleware>();
 app.UseAuthorization();
