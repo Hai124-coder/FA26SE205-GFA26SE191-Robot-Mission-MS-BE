@@ -51,7 +51,7 @@ bản ghi này tới `rmms/v1/{robotCode}/order`.
     {
       "seq": 2,
       "nodeId": "F2-ICU",
-      "action": "DROP",
+      "action": "DELIVER",
       "taskIds": ["MS-001"]
     }
   ],
@@ -65,6 +65,9 @@ bản ghi này tới `rmms/v1/{robotCode}/order`.
   ]
 }
 ```
+
+Điểm giao luôn gửi là `DELIVER` (trong database là `DROP`). `DROP` là tên cũ: robot nhận lệnh có `DROP` vẫn hiểu là điểm giao,
+backend nhận `STOP_DONE` có `action: DROP` vẫn xử lý được vì lấy loại điểm dừng từ database theo `stopSeq`.
 
 `orderId` là `TripCode`, không phải GUID của Trip. `nodeId` là `MapNodeCode`
 của điểm đến. `taskIds` và `taskId` dùng `MissionCode`, theo payload backend
@@ -118,6 +121,11 @@ Dạng tin, quy tắc và bảng xử lý: `contracts/mqtt.md` mục 2 tới 3. 
 - `synced: false`: không dùng pin và `status` của tin, gửi `INIT` với pin và trạng thái sạc của database, lặp mỗi 5 giây.
   Sau khi `synced: true` robot là chuẩn cho vị trí, pin, trạng thái, ngăn; database là chuẩn cho chuyến, nhiệm vụ, tạm ngưng, bảo trì.
   Không tự gửi lại `order` của chuyến cũ.
+- `atNodeId`: mã điểm đang dừng khi `AT_STOP`, còn lại `null`. `wait.timeoutSec`: tổng thời gian chờ, `wait.leftSec`: còn lại.
+- `STOP_DONE` có `stopSeq`, `by`, `action`, `taskIds`. `by: SENSOR` cảm biến đủ; `by: OPERATOR` lệnh `CONFIRM`;
+  `by: TIMER` điểm dừng không biết ngăn (lệnh không có `compartments`, robot rác, robot lau), robot đứng cứng 5 giây.
+- `COMMAND_DONE`: backend hiện **chỉ ghi log**. Outbox thành SENT khi broker nhận tin; đánh dấu outbox đã giao theo
+  `COMMAND_DONE` là việc của Giai đoạn 6.
 - `event` có `orderId`. ARRIVED và RETURNED do backend tự suy từ `state`, không nhận từ broker.
 - `connection` `OFFLINE`: mất kết nối ngay. `ONLINE`: chờ tin `state` kế tiếp.
 
@@ -135,8 +143,10 @@ Kết quả chạy thử: `capstone-project/docs/06-hien-trang-tich-hop.md` mụ
 | `state`, heartbeat, `connection`, `INIT` | Có |
 | `event`: ngăn, điểm dừng, chuyến | Có |
 | Outbox `order`, `STOP`, `RESUME` | Có |
-| Tạo sự cố từ event, điểm RETURN, `path`, `timeoutSec` trong `order` | Chưa làm |
-| Dùng `COMMAND_DONE` để xác nhận outbox | Chưa làm (chỉ ghi log) |
+| Tạo sự cố từ event, điểm RETURN | Chưa làm (Giai đoạn 6) |
+| `path`, `timeoutSec` trong `order` | Chưa làm |
+| Chạy chuyến thật từ phát lệnh tới hoàn thành | Chưa chạy (Giai đoạn 5, phiên 5c) |
+| Dùng `COMMAND_DONE` để đánh dấu outbox đã giao | Chưa làm, chỉ ghi log (Giai đoạn 6) |
 
 Một chuyến được xem là hoàn
 thành khi telemetry và các event làm Trip chuyển tuần tự

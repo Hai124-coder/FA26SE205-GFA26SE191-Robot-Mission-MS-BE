@@ -210,6 +210,15 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
     private static void SetWaiting(DispatchPlanTask task, string reason) { task.Status = DispatchPlanTaskStatus.Waiting; task.PlanTripId = null; task.PlanTrip = null; task.DeliveryPlanStopId = null; task.DeliveryPlanStop = null; task.SlotNo = null; task.WaitReason = reason; }
     private void RemoveEmptyTrip(DispatchPlan plan, DispatchPlanTrip? trip) { if (trip is null || trip.Tasks.Any(task => task.Status == DispatchPlanTaskStatus.Assigned)) return; db.DispatchPlanStops.RemoveRange(trip.Stops); db.DispatchPlanTrips.Remove(trip); plan.Trips.Remove(trip); }
     private void Touch(DispatchPlan plan, Guid userId, string action) { plan.ManualEditCount++; plan.Version++; db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = clock.GetUtcNow().UtcDateTime, Action = action, TargetObject = $"DispatchPlan:{plan.Id:D}" }); }
+    // contracts/mqtt.md names the delivery stop DELIVER; DROP is only the database name.
+    private static string ToMqttAction(TripStopAction action) => action switch
+    {
+        TripStopAction.Pickup => "PICKUP",
+        TripStopAction.Drop => "DELIVER",
+        TripStopAction.RoutePoint => "ROUTE_POINT",
+        TripStopAction.Return => "RETURN",
+        _ => throw new ArgumentOutOfRangeException(nameof(action))
+    };
     private static string BuildDispatchPayload(Trip trip, Robot robot, DispatchPlanTrip planTrip, IReadOnlyList<DispatchPlanTask> tasks, IReadOnlyDictionary<Guid, string> nodeCodes)
     {
         var payload = new
@@ -221,7 +230,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
             {
                 seq = stop.Seq,
                 nodeId = nodeCodes[stop.LocationId],
-                action = stop.Action.ToString().ToUpperInvariant(),
+                action = ToMqttAction(stop.Action),
                 taskIds = (stop.Action == TripStopAction.Pickup ? tasks : tasks.Where(task => task.DeliveryPlanStopId == stop.Id)).Select(task => task.Mission.MissionCode).ToList()
             }).ToList(),
             compartments = tasks.OrderBy(task => task.SlotNo).Select(task => new { slot = task.SlotNo, taskId = task.Mission.MissionCode, item = task.Mission.ItemCodeSnapshot ?? task.Mission.Item?.Code, qty = task.Mission.Quantity }).ToList()
