@@ -2,14 +2,13 @@
 
 ## 1. Mục đích và phạm vi
 
-Tài liệu này là hợp đồng tích hợp duy nhất giữa backend RMMS, broker MQTT và
-controller Webots. Nó cụ thể hóa phần MQTT trong
+> **Chuẩn là `contracts/mqtt.md` v0.5 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
+> và phải khớp với chuẩn. Thư mục `webots/` trong repo này chỉ để tham khảo.
+
+Tài liệu này mô tả hợp đồng giữa backend RMMS, broker MQTT và controller Webots. Nó cụ thể hóa phần MQTT trong
 `docs/rmms-v8-system-scope.md` và `docs/rmms-v8-backend-api-updated.md`.
 
-Giai đoạn đầu chỉ mô phỏng robot `MED-01` trên một tầng. Một chuyến được phát
-từ backend, robot đi lần lượt theo các điểm dừng, rồi gửi trạng thái và sự kiện
-về backend. Frontend chỉ nhận dữ liệu từ backend qua SignalR; frontend không
-kết nối trực tiếp tới MQTT.
+Frontend chỉ nhận dữ liệu từ backend qua SignalR; không kết nối trực tiếp tới MQTT.
 
 ## 2. Quy tắc chung
 
@@ -27,8 +26,9 @@ kết nối trực tiếp tới MQTT.
 | --- | --- | --- | --- |
 | `rmms/v1/{robotCode}/order` | Backend → robot | 1 | Phát một chuyến mới |
 | `rmms/v1/{robotCode}/command` | Backend → robot | 1 | Lệnh điều khiển đơn lẻ |
-| `rmms/v1/{robotCode}/state` | Robot → backend | 1 | Telemetry và sự kiện thực thi |
-| `rmms/v1/{robotCode}/alert` | Robot → backend | 1 | Sự cố từ robot; chưa triển khai ở giai đoạn đầu |
+| `rmms/v1/{robotCode}/state` | Robot → backend | 0 | Telemetry mỗi giây và ngay khi đổi trạng thái |
+| `rmms/v1/{robotCode}/event` | Robot → backend | 1 | Sự kiện một lần: ngăn, điểm dừng, pin, lệnh xong |
+| `rmms/v1/{robotCode}/connection` | Robot → backend | 1, retain | ONLINE; OFFLINE là last will |
 
 ## 4. `order`: phát chuyến
 
@@ -94,13 +94,11 @@ Payload hiện hỗ trợ:
 }
 ```
 
-`command` hiện là `STOP` hoặc `RESUME`.
+`command` trên topic này là `STOP`, `RESUME` (qua outbox) hoặc `INIT` (backend gửi thẳng, không qua outbox).
 
-- `STOP`: dừng motor ngay, đặt khóa dừng an toàn và giữ thông tin order đang
-  chạy để có thể xử lý tiếp sau này.
-- `RESUME` ở giai đoạn đầu: bỏ khóa dừng nhưng giữ robot `IDLE`. Việc tiếp tục
-  chính xác đoạn đường dở dang là một khả năng của giai đoạn sau, không được
-  ngầm thực hiện.
+- `STOP`: dừng ngay, giữ lệnh đang dở; robot báo `ERROR`, `error: OPERATOR_STOP`.
+- `RESUME`: chạy tiếp lệnh đang dở (quyết định 14).
+- `INIT`: trạng thái đầu, xem mục 6.
 - `commandId` phải là UUID. Controller chỉ xử lý một lần trong cửa sổ các ID
   gần nhất.
 
@@ -109,87 +107,38 @@ khẩn cấp hiện có trong code. Các endpoint nghiệp vụ `suspend`, `resu
 `charge`, `maintenance` trong API updated cần được nối với command contract
 này hoặc được đặc tả riêng trước khi dùng cho Webots.
 
-## 6. `state`: telemetry và execution events
+## 6. `state`, `event`, `connection`
 
-Robot gửi telemetry ít nhất mỗi giây:
+Dạng tin, quy tắc và bảng xử lý: `contracts/mqtt.md` mục 2 tới 3. Các điểm backend phải giữ:
 
-```json
-{
-  "robotId": "MED-01",
-  "ts": "2026-11-25T12:00:00Z",
-  "x": 2.5,
-  "y": 1.2,
-  "theta": 0.0,
-  "battery": 92,
-  "speed": 0.4,
-  "status": "MOVING",
-  "orderId": "TRP-EXAMPLE-001",
-  "nextNodeId": "F2-ICU",
-  "atStopSeq": 1
-}
-```
+- `status`: `IDLE`, `MOVING`, `AT_STOP`, `RETURNING`, `CHARGING`, `ERROR`.
+- Trạng thái mới nhất và heartbeat nằm trong bộ nhớ (`RobotLiveStore`), heartbeat theo giờ **nhận** tin; quá 5 giây là mất kết nối.
+- Hàm nhận tin không chờ database. Telemetry: một dòng khi `status` đổi, tối đa 30 giây một dòng mỗi robot, giữ 7 ngày
+  (`Telemetry:CleanupEnabled`, `Telemetry:RetentionDays`). Bảng `Robots`: khi đổi trạng thái hoặc kết nối, còn lại tối đa 30 giây một lần.
+- `synced: false`: không dùng pin và `status` của tin, gửi `INIT` với pin và trạng thái sạc của database, lặp mỗi 5 giây.
+  Sau khi `synced: true` robot là chuẩn cho vị trí, pin, trạng thái, ngăn; database là chuẩn cho chuyến, nhiệm vụ, tạm ngưng, bảo trì.
+  Không tự gửi lại `order` của chuyến cũ.
+- `event` có `orderId`. ARRIVED và RETURNED do backend tự suy từ `state`, không nhận từ broker.
+- `connection` `OFFLINE`: mất kết nối ngay. `ONLINE`: chờ tin `state` kế tiếp.
 
-`status` là một trong `IDLE`, `MOVING`, `AT_STOP`, `RETURNING`, `CHARGING`, `ERROR`.
-`orderId`, `nextNodeId` và `atStopSeq` là `null` khi robot không thực hiện
-chuyến.
+## 7. Toạ độ
 
-Sự kiện thực thi sẽ dùng cùng topic `state`, thêm trường `event`:
-
-| `event` | Bắt buộc thêm | Ý nghĩa |
-| --- | --- | --- |
-| `ARRIVED` | `orderId`, `atStopSeq`, `nodeId` | Robot đã đến điểm dừng và đang chờ xử lý |
-| `STOP_COMPLETED` | `orderId`, `atStopSeq`, `nodeId` | Robot đã rời điểm dừng sau khi bước đó hoàn tất |
-| `COMPLETED` | `orderId` | Robot đã hoàn tất điểm cuối và trở về `IDLE` |
-
-Từ `ARRIVED` trở đi, backend phải dùng `orderId`, `atStopSeq` và `nodeId` để
-xác minh thứ tự trước khi đổi `Trip`, `TripStop` hay `Mission`. Thông điệp lặp
-không tạo thêm lịch sử; thông điệp sai thứ tự bị từ chối.
-
-> Lưu ý triển khai: subscriber hiện tại mới lưu telemetry cơ bản. Trước khi
-> controller phát `event`, backend phải mở rộng schema/DTO validate để nhận
-> trường `event` và chuyển chúng vào Trip Execution Service.
-
-## 7. Ánh xạ bản đồ
-
-Mỗi `nodeId` trong order cần một tọa độ Webots xác định. Giai đoạn đầu dùng
-một bảng ánh xạ versioned theo `mapVersionId` với ba node tối thiểu:
-
-| Node | Mục đích | Tọa độ Webots (x, z) |
-| --- | --- | --- |
-| `F2-PHARM` | PICKUP | `(0.5, 0.0)` |
-| `F2-ICU` | DROP | `(1.1, 0.0)` |
-| `F2-PEDS` | DROP | `(1.1, 0.6)` |
-
-Package `webots/maps/hospital_f2_test_map.json` là **map test**, không phải
-bản đồ bệnh viện thật. Nó có cùng các node đã nêu trong API updated để test
-luồng pickup/drop. `webots/config/hospital_f2_test_nodes.json` ghi rõ phép đổi
-từ tọa độ backend sang mặt phẳng Webots: `webotsX = backendX - 2.0` và
-`webotsZ = backendY - 2.0`.
-
-Trước một kiểm thử end-to-end, Admin import package này vào tầng F2 rồi publish
-map version mới. GUID trả về được điền vào `backendMapVersionId`; controller
-chỉ nhận order có `mapVersionId` đó. Không import hay publish package này vào
-database khi chưa chủ động bắt đầu kiểm thử integration.
-
-Controller không được tự suy diễn tọa độ từ tên node. Nếu thiếu ánh xạ hoặc
-`mapVersionId` không khớp, controller giữ `IDLE` và gửi alert trong giai đoạn
-alert được triển khai.
+Robot và database dùng mét, y hướng bắc. Chỉ `Api/Contracts/FrontendMapScale` đổi sang web:
+`x_px = x × 10`, `y_px = (HeightM − y) × 10`. Ví dụ F2 (cao 44 m): `F2-PHARM` (11,0; 25,8) → (110; 182).
 
 ## 8. Trạng thái triển khai và cổng hoàn thành
 
+Kết quả chạy thử: `capstone-project/docs/06-hien-trang-tich-hop.md` mục 3.4 và 5.4.
+
 | Hạng mục | Trạng thái |
 | --- | --- |
-| Mosquitto cục bộ, telemetry `state`, lưu snapshot, heartbeat | Hoàn thành |
-| Outbox QoS 1 cho `order` và `command` | Hoàn thành |
-| Payload backend `order` theo hợp đồng này | Hoàn thành, chưa có kiểm thử contract độc lập |
-| STOP/RESUME controller | Hoàn thành ở mức an toàn cơ bản |
-| Controller nhận `order` | Chưa làm |
-| Ánh xạ node backend ↔ Webots | Chưa làm |
-| Backend xử lý ARRIVED/STOP_COMPLETED/COMPLETED | Chưa làm |
-| `alert` | Chưa làm |
+| `state`, heartbeat, `connection`, `INIT` | Có |
+| `event`: ngăn, điểm dừng, chuyến | Có |
+| Outbox `order`, `STOP`, `RESUME` | Có |
+| Tạo sự cố từ event, điểm RETURN, `path`, `timeoutSec` trong `order` | Chưa làm |
+| Dùng `COMMAND_DONE` để xác nhận outbox | Chưa làm (chỉ ghi log) |
 
-Chỉ bắt đầu phần controller nhận `order` sau khi có kiểm thử contract cho
-payload backend và bảng ánh xạ node tối thiểu. Một chuyến được xem là hoàn
+Một chuyến được xem là hoàn
 thành khi telemetry và các event làm Trip chuyển tuần tự
 `DISPATCHED → IN_PROGRESS → COMPLETED`, các stop đúng thứ tự, robot trở về
 `AVAILABLE`, và frontend nhận được realtime tương ứng.

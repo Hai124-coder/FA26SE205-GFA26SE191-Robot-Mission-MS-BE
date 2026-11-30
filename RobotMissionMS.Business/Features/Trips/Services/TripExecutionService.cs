@@ -27,6 +27,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
             TripExecutionEventType.Arrived => Arrive(trip, input.StopSequence, at),
             TripExecutionEventType.PickupCompleted => Pickup(trip, input.StopSequence, at),
             TripExecutionEventType.CompartmentEmpty => Empty(trip, input.MissionId, at),
+            TripExecutionEventType.DeliveryFailed => Fail(trip, input.MissionId, at),
             TripExecutionEventType.StopCompleted => StopCompleted(trip, input.StopSequence, at),
             TripExecutionEventType.Completed => Complete(trip, at),
             _ => TripExecutionResult.Failure(TripExecutionError.InvalidEvent)
@@ -37,7 +38,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         var stateChanged = db.ChangeTracker.HasChanges();
         var missionUpdates = db.ChangeTracker.Entries<Mission>()
             .Where(entry => entry.Property(value => value.Status).IsModified)
-            .Select(entry => new MissionRealtimeUpdate(entry.Entity.Id, entry.Entity.Status.ToString().ToUpperInvariant(), trip.RobotId, entry.Entity.SlotNo, MissionReason(input.Type)))
+            .Select(entry => new MissionRealtimeUpdate(entry.Entity.Id, DatabaseName(entry.Entity.Status), trip.RobotId, entry.Entity.SlotNo, MissionReason(input.Type)))
             .ToList();
         if (stateChanged)
             AddActivity(input, trip, at);
@@ -97,13 +98,29 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         return TripExecutionResult.Success();
     }
 
+    private static TripExecutionResult Fail(Trip trip, Guid? missionId, DateTime at)
+    {
+        var mission = trip.Missions.SingleOrDefault(value => value.Id == missionId); if (mission is null) return TripExecutionResult.Failure(TripExecutionError.MissionNotFound);
+        if (mission.Status == MissionStatus.DeliveryFailed) return TripExecutionResult.Success();
+        if (mission.Status is not (MissionStatus.Assigned or MissionStatus.InProgress)) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
+        var previous = mission.Status; mission.Status = MissionStatus.DeliveryFailed; mission.FailCount++;
+        mission.FailReason = previous == MissionStatus.Assigned ? MissionFailReason.Other : MissionFailReason.NoRecipient;
+        mission.FailNote = previous == MissionStatus.Assigned ? "Điểm lấy không xếp đủ hàng" : "Khoa không lấy hàng";
+        AddHistory(mission, previous, at, "ROBOT_DELIVERY_FAILED");
+        return TripExecutionResult.Success();
+    }
+
+    /// <summary>The robot has nothing left to do for this mission on the trip.</summary>
+    private static bool IsFinished(Mission mission) => mission.Status is MissionStatus.Completed or MissionStatus.DeliveryFailed
+        or MissionStatus.CompletedByHuman or MissionStatus.Cancelled;
+
     private static TripExecutionResult StopCompleted(Trip trip, int? sequence, DateTime at)
     {
         var stop = FindStop(trip, sequence); if (stop is null) return TripExecutionResult.Failure(TripExecutionError.StopNotFound);
         if (stop.Status == TripStopStatus.Done) return TripExecutionResult.Success();
         if (stop.Status != TripStopStatus.Arrived) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
         if (stop.Action == TripStopAction.Pickup && trip.Missions.Any(value => value.Status == MissionStatus.Assigned)) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
-        if (stop.Action == TripStopAction.Drop && trip.Missions.Any(value => value.ToLocationId == stop.LocationId && value.Status != MissionStatus.Completed)) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
+        if (stop.Action == TripStopAction.Drop && trip.Missions.Any(value => value.ToLocationId == stop.LocationId && !IsFinished(value))) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
         stop.Status = TripStopStatus.Done; stop.DepartedAt ??= at;
         return TripExecutionResult.Success();
     }
@@ -112,7 +129,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
     {
         if (trip.Status == TripStatus.Completed) return TripExecutionResult.Success();
         if (trip.Status != TripStatus.InProgress) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
-        if (trip.Missions.Any(value => value.Status != MissionStatus.Completed)) return TripExecutionResult.Failure(TripExecutionError.MissionNotCompleted);
+        if (trip.Missions.Any(value => !IsFinished(value))) return TripExecutionResult.Failure(TripExecutionError.MissionNotCompleted);
         if (trip.TripStops.Any(value => value.Status != TripStopStatus.Done)) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
         trip.Status = TripStatus.Completed; trip.CompletedAt ??= at;
         return TripExecutionResult.Success();
@@ -123,13 +140,15 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
     {
         TripExecutionEventType.PickupCompleted => "ROBOT_PICKUP_COMPLETED",
         TripExecutionEventType.CompartmentEmpty => "ROBOT_COMPARTMENT_EMPTY",
+        TripExecutionEventType.DeliveryFailed => "ROBOT_DELIVERY_FAILED",
         _ => null
     };
     private static TripRealtimeUpdate ToRealtimeUpdate(Trip trip) => new(
         trip.Id,
         trip.TripStops.OrderBy(value => value.Seq).FirstOrDefault(value => value.Status != TripStopStatus.Done)?.Seq,
-        trip.TripStops.OrderBy(value => value.Seq).Select(value => new TripRealtimeStop(value.Seq, value.Action.ToString().ToUpperInvariant(), value.Status.ToString().ToUpperInvariant())).ToList(),
-        trip.Missions.OrderBy(value => value.SlotNo).Select(value => new TripRealtimeSlot(value.Id, value.SlotNo, value.Status.ToString().ToUpperInvariant())).ToList());
+        trip.TripStops.OrderBy(value => value.Seq).Select(value => new TripRealtimeStop(value.Seq, DatabaseName(value.Action), DatabaseName(value.Status))).ToList(),
+        trip.Missions.OrderBy(value => value.SlotNo).Select(value => new TripRealtimeSlot(value.Id, value.SlotNo, DatabaseName(value.Status))).ToList());
+    private static string DatabaseName<T>(T value) where T : struct, Enum => System.Text.Json.JsonNamingPolicy.SnakeCaseUpper.ConvertName(value.ToString());
     private void AddActivity(TripExecutionEvent input, Trip trip, DateTime at)
     {
         var item = Activity(input, trip, at); var entry = item is null ? null : new ActivityLog { Timestamp = item.Timestamp, Action = item.Action, TargetObject = item.TargetObject };

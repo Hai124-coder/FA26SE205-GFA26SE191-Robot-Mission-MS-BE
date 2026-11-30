@@ -21,7 +21,8 @@ public interface ILocationRepository
 }
 
 public sealed record LocationRow(Guid Id, string Code, string Name, string? Description, string FloorCode, string FloorName,
-    LocationKind Kind, string MapNodeCode, bool IsRestrictedArea, string? RestrictedHours, bool IsActive);
+    LocationKind Kind, string MapNodeCode, bool IsRestrictedArea, string? RestrictedHours, bool IsActive,
+    double? RectX, double? RectY, double? RectW, double? RectH, int? Ports);
 public sealed record FloorLookupRow(Guid Id, string Code, string Name, bool IsActive);
 public sealed record LocationManagementRow(Guid Id, string Code, string Name, string? Description, Guid FloorId, string FloorCode,
     string FloorName, LocationKind Kind, string MapNodeCode, bool IsRestrictedArea, string? RestrictedHours, bool IsActive);

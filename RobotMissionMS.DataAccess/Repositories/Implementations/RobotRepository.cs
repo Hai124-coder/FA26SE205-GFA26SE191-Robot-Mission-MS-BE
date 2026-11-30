@@ -36,6 +36,11 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
                 robot.CurrentX,
                 robot.CurrentY,
                 robot.LastHeartbeatAt,
+                HomeCode = robot.HomeChargingStation == null ? null : robot.HomeChargingStation.Location.Code,
+                HomeName = robot.HomeChargingStation == null ? null : robot.HomeChargingStation.Location.Name,
+                robType.Slots,
+                SuspendRequested = robot.SuspendRequestedAt != null,
+                robot.AwaitingFirstConnection,
                 ActiveTripCode = db.Trips.AsNoTracking()
                     .Where(t => t.RobotId == robot.Id && activeTripStatuses.Contains(t.Status))
                     .Select(t => (string?)t.TripCode)
@@ -71,7 +76,12 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
             r.CurrentX,
             r.CurrentY,
             r.ActiveTripCode,
-            r.LastHeartbeatAt
+            r.LastHeartbeatAt,
+            r.HomeCode,
+            r.HomeName,
+            r.Slots,
+            r.SuspendRequested,
+            r.AwaitingFirstConnection
         )).ToList();
     }
 

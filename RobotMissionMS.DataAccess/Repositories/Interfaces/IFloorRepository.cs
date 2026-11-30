@@ -15,7 +15,7 @@ public interface IFloorRepository
 }
 
 public sealed record FloorRow(Guid Id, string Code, string Name, string? Description, bool IsActive, ZoneMode OperationMode);
-public sealed record PublishedMapRow(Guid Id, int VersionNo, string? BackgroundImagePath, double WidthM, double HeightM,
+public sealed record PublishedMapRow(Guid Id, int VersionNo, string? BackgroundImagePath, double WidthM, double HeightM, double? CorridorY,
     IReadOnlyList<MapNodeRow> Nodes, IReadOnlyList<MapEdgeRow> Edges);
 public sealed record MapNodeRow(Guid Id, string Code, NodeType NodeType, double X, double Y);
 public sealed record MapEdgeRow(Guid Id, Guid FromNodeId, Guid ToNodeId, double DistanceMeters, bool IsBidirectional, bool IsBlocked);

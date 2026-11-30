@@ -48,6 +48,11 @@ public sealed class RobotService(IRobotRepository repository) : IRobotService
                 CurrentY        = r.CurrentY,
                 ActiveTripCode  = r.ActiveTripCode,
                 LastHeartbeatAt = r.LastHeartbeatAt,
+                HomeCode        = r.HomeCode,
+                HomeName        = r.HomeName,
+                Slots           = r.Slots,
+                SuspendRequested = r.SuspendRequested,
+                AwaitingFirstConnection = r.AwaitingFirstConnection,
             })
             .ToList();
 

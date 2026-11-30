@@ -39,4 +39,11 @@ public sealed class RobotListItemResponse
     public string? ActiveTripCode      { get; init; }
 
     public DateTime? LastHeartbeatAt   { get; init; }
+
+    /// <summary>Location code and name of the home charging station.</summary>
+    public string? HomeCode            { get; init; }
+    public string? HomeName            { get; init; }
+    public int    Slots                { get; init; }
+    public bool   SuspendRequested     { get; init; }
+    public bool   AwaitingFirstConnection { get; init; }
 }

@@ -38,7 +38,12 @@ public sealed class LocationService(ILocationRepository repository) : ILocationS
             MapNodeCode = row.MapNodeCode,
             IsRestrictedArea = row.IsRestrictedArea,
             RestrictedHours = row.RestrictedHours,
-            IsActive = row.IsActive
+            IsActive = row.IsActive,
+            RectX = row.RectX,
+            RectY = row.RectY,
+            RectW = row.RectW,
+            RectH = row.RectH,
+            Ports = row.Ports
         }).ToList();
         return LocationListResult.Success(new PagedResponse<LocationResponse>
         {

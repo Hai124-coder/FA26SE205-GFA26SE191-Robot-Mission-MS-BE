@@ -22,7 +22,7 @@ public sealed class FloorRepository(RobotMissionDbContext db) : IFloorRepository
     {
         var map = await db.MapVersions.AsNoTracking()
             .Where(version => version.ZoneId == zoneId && version.Status == MapVersionStatus.Published)
-            .Select(version => new { version.Id, version.VersionNo, version.BackgroundImagePath, version.WidthM, version.HeightM })
+            .Select(version => new { version.Id, version.VersionNo, version.BackgroundImagePath, version.WidthM, version.HeightM, version.CorridorY })
             .SingleOrDefaultAsync(cancellationToken);
         if (map is null)
             return null;
@@ -35,7 +35,7 @@ public sealed class FloorRepository(RobotMissionDbContext db) : IFloorRepository
                 edge.IsBidirectional, edge.IsBlocked))
             .ToListAsync(cancellationToken);
 
-        return new PublishedMapRow(map.Id, map.VersionNo, map.BackgroundImagePath, map.WidthM, map.HeightM, nodes, edges);
+        return new PublishedMapRow(map.Id, map.VersionNo, map.BackgroundImagePath, map.WidthM, map.HeightM, map.CorridorY, nodes, edges);
     }
 
     public Task<bool> HasPublishedMapAsync(Guid zoneId, CancellationToken cancellationToken = default) =>

@@ -44,12 +44,13 @@ public sealed class FloorsController(IFloorService floorService, ILocationServic
             {
                 nodes.TryGetValue(location.MapNodeCode, out var node);
                 return location.ToFrontendLocation(
-                    node is null ? null : FrontendLiveContractMapper.ScaleX(node.X, map.WidthM),
-                    node is null ? null : FrontendLiveContractMapper.ScaleY(node.Y, map.HeightM));
+                    node is null ? null : FrontendMapScale.X(node.X),
+                    node is null ? null : FrontendMapScale.Y(node.Y, map.HeightM),
+                    FrontendMapScale.Room(location, map.HeightM));
             }).ToList();
             return Ok(new FrontendMapResponse(new FrontendMapFloor(map.FloorCode, map.FloorName),
-                [FrontendLiveContractMapper.MapViewWidth, FrontendLiveContractMapper.MapViewHeight],
-                FrontendLiveContractMapper.MapViewHeight / 2, projected));
+                [FrontendMapScale.ViewWidth, FrontendMapScale.ViewHeight],
+                FrontendMapScale.Y(map.CorridorY ?? map.HeightM / 2, map.HeightM), projected));
         }
 
         return result.Error switch

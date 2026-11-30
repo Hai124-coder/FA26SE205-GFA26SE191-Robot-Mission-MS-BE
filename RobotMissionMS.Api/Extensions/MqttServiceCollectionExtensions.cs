@@ -9,11 +9,18 @@ public static class MqttServiceCollectionExtensions
         services.Configure<MqttOptions>(configuration.GetSection("Mqtt"));
         services.AddSingleton<IRobotCommandPublisher, MqttRobotCommandPublisher>();
         services.AddSingleton<RobotCommandOutboxProcessor>();
-        services.AddSingleton<RobotStateTelemetryProcessor>();
-        services.AddSingleton<RobotHeartbeatMonitorProcessor>();
+        services.Configure<TelemetryOptions>(configuration.GetSection("Telemetry"));
+        services.AddSingleton<RobotLiveStore>();
+        services.AddSingleton<RobotLiveCatalog>();
+        services.AddSingleton<RobotLivePublisher>();
+        services.AddSingleton<RobotEventQueue>();
         services.AddHostedService<RobotCommandOutboxWorker>();
-        services.AddHostedService<RobotStateSubscriberWorker>();
+        services.AddHostedService<RobotCatalogWorker>();
+        services.AddHostedService<RobotMqttSubscriberWorker>();
         services.AddHostedService<RobotHeartbeatMonitorWorker>();
+        services.AddHostedService<RobotStatePersistenceWorker>();
+        services.AddHostedService<RobotEventWorker>();
+        services.AddHostedService<TelemetryCleanupWorker>();
         return services;
     }
 }

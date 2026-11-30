@@ -10,6 +10,7 @@ public sealed class FloorMapResponse
     public string? BackgroundImagePath { get; init; }
     public required double WidthM { get; init; }
     public required double HeightM { get; init; }
+    public double? CorridorY { get; init; }
     public required IReadOnlyList<MapNodeResponse> Nodes { get; init; }
     public required IReadOnlyList<MapEdgeResponse> Edges { get; init; }
 }

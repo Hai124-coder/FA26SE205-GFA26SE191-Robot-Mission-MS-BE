@@ -38,6 +38,7 @@ public sealed class FloorService(IFloorRepository repository) : IFloorService
             BackgroundImagePath = map.BackgroundImagePath,
             WidthM = map.WidthM,
             HeightM = map.HeightM,
+            CorridorY = map.CorridorY,
             Nodes = map.Nodes.Select(node => new MapNodeResponse
             {
                 Id = node.Id,

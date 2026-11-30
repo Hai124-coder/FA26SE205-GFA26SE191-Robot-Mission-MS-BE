@@ -5,7 +5,7 @@ public interface ITripExecutionService
     Task<TripExecutionResult> ApplyAsync(TripExecutionEvent input, CancellationToken cancellationToken = default);
 }
 
-public enum TripExecutionEventType { Started, Arrived, PickupCompleted, CompartmentEmpty, StopCompleted, Completed }
+public enum TripExecutionEventType { Started, Arrived, PickupCompleted, CompartmentEmpty, DeliveryFailed, StopCompleted, Completed }
 public enum TripExecutionError { InvalidEvent, TripNotFound, RobotMismatch, StopNotFound, MissionNotFound, InvalidTransition, MissionNotCompleted }
 
 public sealed record TripExecutionEvent(Guid TripId, Guid RobotId, TripExecutionEventType Type, DateTimeOffset OccurredAt, int? StopSequence = null, Guid? MissionId = null);

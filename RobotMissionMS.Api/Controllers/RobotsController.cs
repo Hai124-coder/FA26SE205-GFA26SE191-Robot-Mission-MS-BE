@@ -5,9 +5,9 @@ using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Features.Robots.DTOs;
 using RobotMissionMS.Business.Features.Robots.Services;
-using RobotMissionMS.Business.Features.Floors.Services;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
 using RobotMissionMS.Api.Contracts;
+using RobotMissionMS.Api.Mqtt;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -16,7 +16,8 @@ namespace RobotMissionMS.Api.Controllers;
 [Authorize]
 public sealed class RobotsController(
     IRobotService robotService,
-    IFloorService floorService,
+    RobotLiveStore live,
+    RobotLiveCatalog liveCatalog,
     IChargingSessionService chargingSessions,
     IRobotControlCommandService controlCommands) : ControllerBase
 {
@@ -40,19 +41,9 @@ public sealed class RobotsController(
         var result = await robotService.GetRobotsAsync(query, operatorFloor, cancellationToken);
         if (result.IsSuccess)
         {
-            var robots = result.Response!;
-            var dimensions = new Dictionary<string, (double Width, double Height)>(StringComparer.OrdinalIgnoreCase);
-            foreach (var floor in robots.Select(robot => robot.Floor).Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                var map = await floorService.GetPublishedMapAsync(floor, cancellationToken);
-                if (map.IsSuccess)
-                    dimensions[floor] = (map.Response!.WidthM, map.Response.HeightM);
-            }
-            return Ok(new FrontendRobotsResponse(robots.Select(robot =>
-            {
-                var size = dimensions.GetValueOrDefault(robot.Floor, (FrontendLiveContractMapper.MapViewWidth, FrontendLiveContractMapper.MapViewHeight));
-                return robot.ToFrontendRobot(size.Item1, size.Item2);
-            }).ToList(), []));
+            // Position, battery, status and connection come from memory; a robot that has not reported yet uses the database row.
+            return Ok(new FrontendRobotsResponse(result.Response!
+                .Select(robot => robot.ToFrontendRobot(live.Find(robot.RobotCode), liveCatalog)).ToList(), []));
         }
 
         return result.Error switch
