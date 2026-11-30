@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="ClosedXML" Version="0.105.0" />
     <ProjectReference Include="..\RobotMissionMS.DataAccess\RobotMissionMS.DataAccess.csproj" />
   </ItemGroup>
 </Project>

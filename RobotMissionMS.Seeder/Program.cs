@@ -4,10 +4,10 @@ using Npgsql;
 using RobotMissionMS.DataAccess.Persistence;
 using RobotMissionMS.Seeder;
 
-if (args.Length != 1 || args[0] is not ("--preview" or "--apply" or "--create-admin"))
+if (args.Length != 1 || args[0] is not ("--preview" or "--apply" or "--demo" or "--create-admin"))
 {
-    Console.WriteLine("Usage: dotnet run --project RobotMissionMS.Seeder -- --preview|--apply|--create-admin");
-    Console.WriteLine("Requires DOTNET_ENVIRONMENT=Development. Preview validates inserts then rolls back.");
+    Console.WriteLine("Usage: dotnet run --project RobotMissionMS.Seeder -- --preview|--apply|--demo|--create-admin");
+    Console.WriteLine("Requires DOTNET_ENVIRONMENT=Development. Preview validates inserts then rolls back. --demo needs --apply first.");
     return args.Length == 1 && args[0] == "--help" ? 0 : 1;
 }
 if (Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") != "Development")
@@ -24,7 +24,15 @@ try
     var connectionString = config.GetConnectionString("DefaultConnection")
         ?? throw new InvalidOperationException("Missing ConnectionStrings:DefaultConnection (API User Secrets or environment).");
     var target = new NpgsqlConnectionStringBuilder(connectionString);
-    Console.WriteLine($"Target: {target.Host}:{target.Port}/{target.Database}; mode: {args[0]}");
+    // The shared team database is read-only for this tool (CLAUDE.md rule 1).
+    if (config.GetConnectionString("SharedConnection") is { Length: > 0 } sharedConnection)
+    {
+        var shared = new NpgsqlConnectionStringBuilder(sharedConnection);
+        if (string.Equals(shared.Host, target.Host, StringComparison.OrdinalIgnoreCase) && shared.Username == target.Username
+            && shared.Database == target.Database)
+            throw new InvalidOperationException("DefaultConnection points to the shared database. Refusing to write.");
+    }
+    Console.WriteLine($"Target: DefaultConnection; mode: {args[0]}");
     await using var source = DatabaseDataSource.Create(connectionString);
     var options = new DbContextOptionsBuilder<RobotMissionDbContext>().UseNpgsql(source).Options;
     await using var db = new RobotMissionDbContext(options);
@@ -36,11 +44,12 @@ try
     await using var transaction = await db.Database.BeginTransactionAsync();
     // Serializes concurrent runs of this seeder until commit/rollback.
     await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(726667, 1)");
-    await new ReferenceDataSeeder(db).RunAsync();
-    if (args[0] == "--apply")
+    if (args[0] == "--demo") await new DemoDataSeeder(db).RunAsync();
+    else await new ReferenceDataSeeder(db, config["Seeder:DefaultPassword"]).RunAsync();
+    if (args[0] is "--apply" or "--demo")
     {
         await transaction.CommitAsync();
-        Console.WriteLine("Committed reference data successfully.");
+        Console.WriteLine("Committed successfully.");
     }
     else
     {

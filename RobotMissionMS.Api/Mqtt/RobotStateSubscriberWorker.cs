@@ -56,7 +56,7 @@ public sealed class RobotStateSubscriberWorker(IOptions<MqttOptions> options, Ro
         catch (Exception exception) { logger.LogError(exception, "Failed to persist MQTT robot state on {Topic}.", args.ApplicationMessage.Topic); }
     }
 
-    private static bool Valid(string topic, RobotStateMessage? state) => state is not null && !string.IsNullOrWhiteSpace(state.RobotId) && topic == $"rmms/v1/{state.RobotId}/state" && state.Timestamp != default && state.Battery is >= 0 and <= 100 && state.Speed >= 0 && state.Status is "IDLE" or "MOVING" or "AT_STOP" or "CHARGING" or "ERROR";
+    private static bool Valid(string topic, RobotStateMessage? state) => state is not null && !string.IsNullOrWhiteSpace(state.RobotId) && topic == $"rmms/v1/{state.RobotId}/state" && state.Timestamp != default && state.Battery is >= 0 and <= 100 && state.Speed >= 0 && state.Status is "IDLE" or "MOVING" or "AT_STOP" or "RETURNING" or "CHARGING" or "ERROR";
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {

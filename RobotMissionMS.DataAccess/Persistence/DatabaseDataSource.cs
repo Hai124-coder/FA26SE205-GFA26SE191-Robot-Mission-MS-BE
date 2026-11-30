@@ -33,6 +33,8 @@ public static class DatabaseDataSource
         builder.MapEnum<PasswordResetRequestStatus>("public.password_reset_request_status");
         builder.MapEnum<ScheduleRunStatus>("public.schedule_run_status");
         builder.MapEnum<StationStatus>("public.station_status");
+        builder.MapEnum<CompartmentState>("public.compartment_state");
+        builder.MapEnum<TripKind>("public.trip_kind");
         builder.MapEnum<TripStatus>("public.trip_status");
         builder.MapEnum<TripStopAction>("public.trip_stop_action");
         builder.MapEnum<TripStopStatus>("public.trip_stop_status");

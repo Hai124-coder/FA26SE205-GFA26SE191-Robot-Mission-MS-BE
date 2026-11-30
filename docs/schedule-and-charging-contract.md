@@ -29,7 +29,7 @@ Payload tạo/sửa chuẩn:
   "floor": "F2",
   "daysOfWeek": [1, 2, 3, 4, 5],
   "runTime": "08:00",
-  "stops": ["F2-WASTE-01", "F2-WASTE-02", "F2-WASTE-STATION"],
+  "stops": ["F2-WP-1", "F2-WP-2", "F2-WASTE"],
   "isActive": true
 }
 ```

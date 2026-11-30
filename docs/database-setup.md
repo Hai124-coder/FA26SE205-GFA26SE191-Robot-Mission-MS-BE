@@ -3,6 +3,45 @@
 BE dùng .NET 8, EF Core 8 và Npgsql để truy cập PostgreSQL có sẵn trên Supabase.
 Database hiện là nguồn cấu trúc chính (Database First).
 
+## Thứ tự chạy script
+
+| Database | Chạy |
+| --- | --- |
+| Mới, trống | `000_baseline_schema.sql`, rồi `016` trở đi theo thứ tự |
+| Đã có (database chung, bản thử) | Chỉ `016` trở đi theo thứ tự |
+
+`000` là dump thật của database chung (30/11/2026), **đã gồm 001–015**: không chạy 001–015 sau `000`.
+`016` bắt buộc ngay sau `000`, vì quyền mặc định của Supabase cấp TRUNCATE cho `anon` và `authenticated`.
+
+```powershell
+psql -X -v ON_ERROR_STOP=1 -f database/scripts/016_security_revoke_public_roles.sql
+```
+
+Kết nối truyền bằng biến môi trường `PGHOST`, `PGUSER`, `PGPASSWORD`…, đặt `PGCLIENTENCODING=UTF8`; không ghi mật khẩu
+trên dòng lệnh. Mỗi script tự mở transaction (020 có hai, vì giá trị enum mới phải commit trước). Riêng `000` chạy
+thêm `--single-transaction`.
+
+### Trạng thái từng script
+
+| Script | Nội dung | Bản thử | Database chung |
+| --- | --- | --- | --- |
+| 000 (001–015) | Schema gốc | Đã có, qua `pg_restore` 30/11/2026 | Đã có |
+| 016_security_revoke_public_roles | RLS, thu hồi quyền `anon`/`authenticated` | **Đã chạy** 30/11/2026 | CHƯA |
+| 017_catalog_map_display_data | Phòng, hành lang, L/kg, lý do giới hạn, ghi chú | **Đã chạy** 30/11/2026 | CHƯA |
+| 018_users_and_activity_log | Xoá mềm, Admin cố định, nhật ký theo tầng | **Đã chạy** 30/11/2026 | CHƯA |
+| 019_mission_trip_execution | Loại chuyến, ngăn, lần giao, bộ đếm giờ | **Đã chạy** 30/11/2026 | CHƯA |
+| 020_plan_incident_schedule_codes | Mã công khai, điểm AI, người xử lý sự cố | **Đã chạy** 30/11/2026 | CHƯA |
+| 021_mqtt_contract_checks | RETURNING, lệnh MQTT mới | **Đã chạy** 30/11/2026 | CHƯA |
+| 022_align_reference_data | Sửa dữ liệu mẫu cũ theo frontend (chỉ dữ liệu) | **Đã chạy** 30/11/2026 | CHƯA |
+| Seeder `--apply` | Dữ liệu nền, tài khoản mẫu | **Đã chạy** 30/11/2026 | Không chạy |
+| Seeder `--demo` | Dữ liệu vận hành mẫu | **Đã chạy** 30/11/2026 | Không chạy |
+
+Cập nhật bảng này ngay sau mỗi lần chạy. Code của nhánh này cần 016–021: **phải chạy script trước khi triển khai code**,
+nếu không EF sẽ đọc cột chưa có. Chiều ngược lại an toàn: code cũ vẫn chạy được trên schema mới.
+
+Sao chép database chung sang bản thử: `database/tools/clone/Clone-SharedToTrial.ps1` (`Dump`, `Plan`, `Restore`).
+File dump có mật khẩu đã băm: để ngoài repo, không commit.
+
 ## Dữ liệu để phát triển API
 
 Đã có công cụ `RobotMissionMS.Seeder` chạy thủ công, gồm chế độ preview (rollback)
@@ -58,18 +97,17 @@ Kết nối thành công trả HTTP 200 với `{"status":"connected"}`; không k
 
 ## Cấu trúc code
 
-- `RobotMissionMS.DataAccess/Entities`: entity của 24 bảng nghiệp vụ trong schema public.
+- `RobotMissionMS.DataAccess/Entities`: entity của 40 bảng trong schema public.
 - `RobotMissionMS.DataAccess/Persistence/RobotMissionDbContext.cs`: cấu hình bảng và quan hệ.
-- `RobotMissionMS.DataAccess/Enums/DatabaseEnums.cs`: 18 enum PostgreSQL với nhãn gốc.
+- `RobotMissionMS.DataAccess/Enums/DatabaseEnums.cs`: 31 enum PostgreSQL với nhãn gốc.
 - `Entities/EnumProperties.cs` và `Persistence/RobotMissionDbContext.Enums.cs`:
   bổ sung 22 cột enum cùng các index bị công cụ scaffold bỏ qua.
 - `Persistence/DatabaseDataSource.cs`: đăng ký enum với Npgsql.
 - `RobotMissionMS.Api/Program.cs`: đọc cấu hình, đăng ký data source và DbContext.
 
 Business tham chiếu DataAccess. API tham chiếu Business và DataAccess để đăng ký DI.
-Chưa triển khai API nghiệp vụ hoặc cơ chế xác thực/phân quyền. Kết nối trực tiếp
-database không tự mang danh tính người dùng Supabase Auth; cần thiết kế phân quyền
-trước khi công khai các API đọc/ghi dữ liệu.
+- `Entities/FrontendAlignmentProperties.cs` và `Persistence/FrontendAlignmentModelBuilderExtensions.cs`:
+  cột và bảng do 017–020 thêm.
 
 ## Khi database thay đổi
 
@@ -79,7 +117,7 @@ Khi cập nhật model, sinh vào thư mục tạm để so sánh trước, gi�
 kiểm tra cột/enum/index mới rồi build và thử đọc lại. Các bảng hệ thống auth/storage
 không thuộc model nghiệp vụ. Chưa thiết lập EF migration baseline cho database hiện có.
 
-## Đã kiểm tra
+## Đã kiểm tra (khảo sát ban đầu, trước 016)
 
 - Build solution thành công.
 - Truy vấn tối đa một dòng ở mỗi bảng bằng EF Core, không in nội dung dữ liệu.

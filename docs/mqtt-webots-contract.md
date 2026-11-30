@@ -129,7 +129,7 @@ Robot gửi telemetry ít nhất mỗi giây:
 }
 ```
 
-`status` là một trong `IDLE`, `MOVING`, `AT_STOP`, `CHARGING`, `ERROR`.
+`status` là một trong `IDLE`, `MOVING`, `AT_STOP`, `RETURNING`, `CHARGING`, `ERROR`.
 `orderId`, `nextNodeId` và `atStopSeq` là `null` khi robot không thực hiện
 chuyến.
 
