@@ -14,7 +14,7 @@ internal static class AccountSeeder
         foreach (var spec in ReferenceCatalog.Accounts)
         {
             var lower = spec.Username.ToLowerInvariant();
-            var existing = await db.Users.Include(x => x.Role).SingleOrDefaultAsync(x => x.Username.ToLower() == lower);
+            var existing = await db.Users.Include(x => x.Role).OrderBy(x => x.DeletedAt != null).FirstOrDefaultAsync(x => x.Username.ToLower() == lower);
             count(nameof(User), existing is null);
             if (existing is not null)
             {

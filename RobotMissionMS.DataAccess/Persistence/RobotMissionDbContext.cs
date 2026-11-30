@@ -215,7 +215,7 @@ public partial class RobotMissionDbContext : DbContext
             entity.Property(e => e.Id).ValueGeneratedNever();
             entity.Property(e => e.DepartmentCode).HasMaxLength(50);
             entity.Property(e => e.ItemCode).HasMaxLength(50);
-            entity.Property(e => e.RequestCode).HasMaxLength(50);
+            entity.Property(e => e.RequestCode).HasMaxLength(50).HasDefaultValueSql("('YM-' || nextval('public.\"PasswordResetRequestCode_seq\"'))");
             entity.Property(e => e.DeadlineText).HasMaxLength(20);
             entity.Property(e => e.Note).HasMaxLength(1000);
             entity.Property(e => e.ErrorCode).HasMaxLength(50);
@@ -320,7 +320,7 @@ public partial class RobotMissionDbContext : DbContext
             entity.HasIndex(e => e.RequestCode, "PasswordResetRequests_RequestCode_key").IsUnique();
             entity.HasIndex(e => new { e.Status, e.RequestedAt }, "PasswordResetRequests_Status_RequestedAt_idx");
             entity.Property(e => e.Id).ValueGeneratedNever();
-            entity.Property(e => e.RequestCode).HasMaxLength(50);
+            entity.Property(e => e.RequestCode).HasMaxLength(50).HasDefaultValueSql("('YM-' || nextval('public.\"PasswordResetRequestCode_seq\"'))");
             entity.Property(e => e.Note).HasMaxLength(120);
             entity.Property(e => e.RequestedAt).HasDefaultValueSql("now()");
             entity.HasOne(e => e.User).WithMany(e => e.PasswordResetRequests).HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("PasswordResetRequests_UserId_fkey");
@@ -643,7 +643,7 @@ public partial class RobotMissionDbContext : DbContext
             entity.HasIndex(e => new { e.ZoneId, e.CreatedAt }, "Requests_ZoneId_CreatedAt_idx");
             entity.HasIndex(e => e.BatchId, "Requests_BatchId_idx");
             entity.Property(e => e.Id).ValueGeneratedNever();
-            entity.Property(e => e.RequestCode).HasMaxLength(50);
+            entity.Property(e => e.RequestCode).HasMaxLength(50).HasDefaultValueSql("('YM-' || nextval('public.\"PasswordResetRequestCode_seq\"'))");
             entity.Property(e => e.Note).HasMaxLength(1000);
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
             entity.HasOne(e => e.Zone).WithMany(e => e.Requests).HasForeignKey(e => e.ZoneId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("Requests_ZoneId_fkey");
@@ -807,7 +807,6 @@ public partial class RobotMissionDbContext : DbContext
         {
             entity.HasKey(e => e.Id).HasName("Users_pkey");
 
-            entity.HasIndex(e => e.Username, "Users_Username_key").IsUnique();
             entity.HasIndex(e => e.ZoneId, "Users_ZoneId_idx");
 
             entity.Property(e => e.Id).ValueGeneratedNever();

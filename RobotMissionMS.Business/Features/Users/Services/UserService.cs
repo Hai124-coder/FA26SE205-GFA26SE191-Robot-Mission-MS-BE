@@ -1,238 +1,156 @@
 using System.ComponentModel.DataAnnotations;
-using RobotMissionMS.Business.Common.DTOs;
-using RobotMissionMS.Business.Features.Users.DTOs;
+using System.Text.RegularExpressions;
 using RobotMissionMS.Business.Features.Auth.Security;
+using RobotMissionMS.Business.Features.Users.DTOs;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Repositories.Interfaces;
-using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Business.Features.Users.Services;
 
-public sealed class UserService(IUserRepository repository, IPasswordService passwords, ITemporaryPasswordGenerator temporaryPasswords, TimeProvider clock) : IUserService
+/// <summary>Rules and their order follow the frontend mock (users.js).</summary>
+public sealed partial class UserService(IUserRepository repository, IPasswordService passwords,
+    ITemporaryPasswordGenerator temporaryPasswords, TimeProvider clock) : IUserService
 {
-    public async Task<ResetUserPasswordResult> ResetUserPasswordAsync(Guid resetByUserId, Guid userId,
-        ResetUserPasswordRequest request, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        if (resetByUserId == Guid.Empty || userId == Guid.Empty
-            || !Validator.TryValidateObject(request, new ValidationContext(request), null, validateAllProperties: true))
-            return ResetUserPasswordResult.Failure(ResetUserPasswordError.InvalidRequest);
+    private const string AdminRole = "ADMIN";
+    private const string OperatorRole = "OPERATOR";
 
-        if (resetByUserId == userId) return ResetUserPasswordResult.Failure(ResetUserPasswordError.CannotResetSelf);
+    public async Task<UserListItemResponse?> GetUserAsync(Guid userId, CancellationToken cancellationToken = default) =>
+        await repository.FindUserByIdAsync(userId, cancellationToken) is { } user ? await ToResponseAsync(user, cancellationToken) : null;
 
-        var user = await repository.FindUserByIdAsync(userId, cancellationToken);
-        if (user is null)
-            return ResetUserPasswordResult.Failure(ResetUserPasswordError.UserNotFound);
-
-        var resetAt = TruncateToMicroseconds(clock.GetUtcNow().ToUniversalTime());
-        var temporaryPassword = temporaryPasswords.Generate();
-        var userForHash = new User { Id = user.Id, Username = user.Username };
-        var dataResult = await repository.ResetUserPasswordAsync(
-            userId,
-            passwords.HashPassword(userForHash, temporaryPassword),
-            resetByUserId,
-            resetAt.UtcDateTime,
-            cancellationToken);
-        if (!dataResult.IsSuccess)
-        {
-            return dataResult.Error switch
-            {
-                UserPasswordResetDataError.UserNotFound => ResetUserPasswordResult.Failure(ResetUserPasswordError.UserNotFound),
-                _ => throw new InvalidOperationException("User repository returned an invalid password-reset result.")
-            };
-        }
-
-        return ResetUserPasswordResult.Success(ToResponse(user, mustChangePassword: true, hasOpenResetRequest: false, tempPassword: temporaryPassword));
-    }
-
-    public async Task<DeleteUserResult> DeleteUserAsync(Guid deletedByUserId, Guid userId, CancellationToken cancellationToken = default)
-    {
-        if (deletedByUserId == Guid.Empty || userId == Guid.Empty) return DeleteUserResult.Failure(DeleteUserError.InvalidRequest);
-        if (deletedByUserId == userId) return DeleteUserResult.Failure(DeleteUserError.CannotDeleteSelf);
-        var now = TruncateToMicroseconds(clock.GetUtcNow().ToUniversalTime());
-        var result = await repository.DeactivateForDeletionAsync(userId, deletedByUserId, now.UtcDateTime, cancellationToken);
-        return result.IsSuccess ? DeleteUserResult.Success() : result.Error switch
-        {
-            UserDeleteDataError.UserNotFound => DeleteUserResult.Failure(DeleteUserError.UserNotFound),
-            UserDeleteDataError.LastActiveAdmin => DeleteUserResult.Failure(DeleteUserError.LastActiveAdmin),
-            _ => throw new InvalidOperationException("User repository returned an invalid deletion result.")
-        };
-    }
-
-    public async Task<UpdateUserStatusResult> UpdateUserStatusAsync(Guid updatedByUserId, Guid userId,
-        UpdateUserStatusRequest request, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        if (updatedByUserId == Guid.Empty || userId == Guid.Empty
-            || !Validator.TryValidateObject(request, new ValidationContext(request), null, validateAllProperties: true)
-            || request.Active is null)
-            return UpdateUserStatusResult.Failure(UpdateUserStatusError.InvalidRequest);
-
-        var user = await repository.FindUserByIdAsync(userId, cancellationToken);
-        if (user is null)
-            return UpdateUserStatusResult.Failure(UpdateUserStatusError.UserNotFound);
-
-        var updatedAt = TruncateToMicroseconds(clock.GetUtcNow().ToUniversalTime());
-        var dataResult = await repository.UpdateUserStatusAsync(
-            userId, request.Active.Value, updatedByUserId, updatedAt.UtcDateTime, cancellationToken);
-        if (!dataResult.IsSuccess)
-        {
-            return dataResult.Error switch
-            {
-                UserStatusUpdateDataError.UserNotFound => UpdateUserStatusResult.Failure(UpdateUserStatusError.UserNotFound),
-                _ => throw new InvalidOperationException("User repository returned an invalid status result.")
-            };
-        }
-
-        return UpdateUserStatusResult.Success(ToResponse(user, isActive: request.Active.Value));
-    }
-
-    public async Task<UpdateUserResult> UpdateUserAsync(Guid updatedByUserId, Guid userId, UpdateUserRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        if (updatedByUserId == Guid.Empty || userId == Guid.Empty
-            || !Validator.TryValidateObject(request, new ValidationContext(request), null, validateAllProperties: true)
-            || string.IsNullOrWhiteSpace(request.FullName)
-            || string.IsNullOrWhiteSpace(request.Role))
-            return UpdateUserResult.Failure(UpdateUserError.InvalidRequest);
-
-        var user = await repository.FindUserByIdAsync(userId, cancellationToken);
-        if (user is null)
-            return UpdateUserResult.Failure(UpdateUserError.UserNotFound);
-
-        var role = await repository.FindRoleByNameAsync(request.Role, cancellationToken);
-        if (role is null)
-            return UpdateUserResult.Failure(UpdateUserError.RoleNotFound);
-        var floorResult = await ResolveFloorAsync(role.Name, request.Floor, cancellationToken);
-        if (floorResult.Error is not null) return UpdateUserResult.Failure(floorResult.Error.Value);
-
-        var updatedAt = TruncateToMicroseconds(clock.GetUtcNow().ToUniversalTime());
-        var dataResult = await repository.UpdateUserAsync(
-            userId, request.FullName, role.Id, floorResult.ZoneId, updatedByUserId, updatedAt.UtcDateTime, cancellationToken);
-        if (!dataResult.IsSuccess)
-        {
-            return dataResult.Error switch
-            {
-                UserUpdateDataError.UserNotFound => UpdateUserResult.Failure(UpdateUserError.UserNotFound),
-                _ => throw new InvalidOperationException("User repository returned an invalid update result.")
-            };
-        }
-
-        return UpdateUserResult.Success(ToResponse(user, fullName: request.FullName, role: role.Name, floor: floorResult.FloorCode));
-    }
-
-    public async Task<CreateUserResult> CreateUserAsync(Guid createdByUserId, CreateUserRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        if (createdByUserId == Guid.Empty
-            || !Validator.TryValidateObject(request, new ValidationContext(request), null, validateAllProperties: true)
-            || string.IsNullOrWhiteSpace(request.Username)
-            || string.IsNullOrWhiteSpace(request.FullName)
-            || string.IsNullOrWhiteSpace(request.Role))
-            return CreateUserResult.Failure(CreateUserError.InvalidRequest);
-
-        if (await repository.UsernameExistsAsync(request.Username, cancellationToken))
-            return CreateUserResult.Failure(CreateUserError.UsernameAlreadyExists);
-
-        var role = await repository.FindRoleByNameAsync(request.Role, cancellationToken);
-        if (role is null)
-            return CreateUserResult.Failure(CreateUserError.RoleNotFound);
-        var floorResult = await ResolveFloorAsync(role.Name, request.Floor, cancellationToken);
-        if (floorResult.Error is not null) return CreateUserResult.Failure(floorResult.Error.Value switch
-        {
-            UpdateUserError.OperatorFloorRequired => CreateUserError.OperatorFloorRequired,
-            UpdateUserError.NonOperatorFloorForbidden => CreateUserError.NonOperatorFloorForbidden,
-            UpdateUserError.FloorNotFound => CreateUserError.FloorNotFound,
-            _ => CreateUserError.FloorInactive
-        });
-
-        var createdAt = TruncateToMicroseconds(clock.GetUtcNow().ToUniversalTime());
-        var id = Guid.NewGuid();
-        var temporaryPassword = temporaryPasswords.Generate();
-        var userForHash = new User { Id = id, Username = request.Username };
-        var dataResult = await repository.CreateUserAsync(new UserCreateRecord(
-                id,
-                request.Username,
-                passwords.HashPassword(userForHash, temporaryPassword),
-                request.FullName,
-                request.Email,
-                role.Id,
-                floorResult.ZoneId,
-                true,
-                createdAt.UtcDateTime),
-            createdByUserId,
-            createdAt.UtcDateTime,
-            cancellationToken);
-
-        if (!dataResult.IsSuccess)
-        {
-            return dataResult.Error switch
-            {
-                UserCreateDataError.UsernameAlreadyExists => CreateUserResult.Failure(CreateUserError.UsernameAlreadyExists),
-                _ => throw new InvalidOperationException("User repository returned an invalid create result.")
-            };
-        }
-
-        return CreateUserResult.Success(new UserListItemResponse { Id = id, Username = request.Username, FullName = request.FullName, Email = request.Email, Role = role.Name, Floor = floorResult.FloorCode, IsActive = true, MustChangePassword = true, HasOpenResetRequest = false, LastLoginAt = null, TempPassword = temporaryPassword, CreatedAt = createdAt });
-    }
-
-    public async Task<UserListResult> GetUsersAsync(UserListQuery query, CancellationToken cancellationToken = default)
+    public async Task<UserListResponse> GetUsersAsync(UserListQuery query, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
-        if (!Validator.TryValidateObject(query, new ValidationContext(query), null, validateAllProperties: true)
-            || (query.Sort is not null && !string.Equals(query.Sort, "createdAt:desc", StringComparison.Ordinal)))
-            return UserListResult.Failure(UserListError.InvalidQuery);
+        var all = await repository.GetUsersAsync(cancellationToken);
+        var admins = all.Count(IsActiveAdmin);
+        var items = all
+            .Where(user => string.IsNullOrWhiteSpace(query.Role) || string.Equals(user.Role, query.Role, StringComparison.OrdinalIgnoreCase))
+            .Where(user => string.IsNullOrWhiteSpace(query.Floor) || string.Equals(user.FloorCode, query.Floor, StringComparison.OrdinalIgnoreCase))
+            .Where(user => query.Active is null || user.IsActive == query.Active)
+            .Select(user => ToResponse(user, admins)).ToList();
+        var counts = all.GroupBy(user => user.Role, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new UserRoleCount(group.Key, group.Count(), group.Count(user => user.IsActive))).ToList();
+        return new UserListResponse(items, counts, all.Count);
+    }
 
-        var page = await repository.GetUsersAsync(
-            skip: (query.Page - 1) * query.PageSize,
-            take: query.PageSize,
-            role: query.Role,
-            floorCode: query.Floor,
-            isActive: query.Active,
-            cancellationToken);
+    public async Task<UserResult<UserWithPassword>> CreateUserAsync(Guid actorId, CreateUserRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var name = request.FullName?.Trim() ?? string.Empty;
+        var username = request.Username?.Trim() ?? string.Empty;
+        if (name.Length == 0) return UserError.NameRequired;
+        if (name.Length > 200 || request.Email is { } email && (email.Length > 100 || !new EmailAddressAttribute().IsValid(email)))
+            return UserError.InvalidRequest;
+        var role = await FindRoleAsync(request.Role, cancellationToken);
+        if (role is null || role.Name == AdminRole) return UserError.SingleAdmin;
+        if (!UsernamePattern().IsMatch(username)) return UserError.UsernameInvalid;
+        if (await repository.UsernameExistsAsync(username, cancellationToken)) return UserError.UsernameTaken;
+        var zone = await FindFloorAsync(role, request.Floor, cancellationToken);
+        if (role.Name == OperatorRole && zone is null) return UserError.FloorRequired;
 
-        return UserListResult.Success(new PagedResponse<UserListItemResponse>
+        var now = Now();
+        var id = Guid.NewGuid();
+        var temporaryPassword = temporaryPasswords.Generate();
+        var hash = passwords.HashPassword(new User { Id = id, Username = username }, temporaryPassword);
+        var error = await repository.CreateUserAsync(
+            new UserCreateRecord(id, username, hash, name, request.Email, role.Id, zone?.Id, true, now), actorId, now, cancellationToken);
+        if (error is not null) return UserError.UsernameTaken;
+        return new UserWithPassword(await ReadAsync(id, cancellationToken), temporaryPassword);
+    }
+
+    public async Task<UserResult<UserChange>> UpdateUserAsync(Guid actorId, string username, UpdateUserRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var user = await repository.FindUserByUsernameAsync(username, cancellationToken);
+        if (user is null) return UserError.NotFound;
+        var name = request.FullName?.Trim() ?? string.Empty;
+        if (name.Length == 0) return UserError.NameRequired;
+        if (name.Length > 200) return UserError.InvalidRequest;
+        var role = await FindRoleAsync(request.Role, cancellationToken);
+        if (role is null) return UserError.RoleInvalid;
+        if (role.Name == AdminRole && user.Role != AdminRole) return UserError.SingleAdmin;
+        var roleChanged = role.Name != user.Role;
+        if (roleChanged)
         {
-            Items = page.Items.Select(user => ToResponse(user)).ToList(),
-            Page = query.Page,
-            PageSize = query.PageSize,
-            Total = page.Total
-        });
+            if (actorId == user.Id) return UserError.SelfRole;
+            if (IsLastAdmin(user, await repository.CountActiveAdminsAsync(cancellationToken))) return UserError.ProtectedAdminRole;
+        }
+        var zone = await FindFloorAsync(role, request.Floor, cancellationToken);
+        if (role.Name == OperatorRole && zone is null) return UserError.FloorRequired;
+        if (name == user.FullName && !roleChanged && zone?.Code == user.FloorCode)
+            return new UserChange(await ToResponseAsync(user, cancellationToken), false);
+
+        var error = await repository.UpdateUserAsync(user.Id, name, role.Id, zone?.Id, actorId, Now(), cancellationToken);
+        if (error is not null) return error == UserWriteError.ProtectedAdmin ? UserError.ProtectedAdminRole : UserError.NotFound;
+        return new UserChange(await ReadAsync(user.Id, cancellationToken), true);
     }
 
-    private static DateTimeOffset TruncateToMicroseconds(DateTimeOffset value)
+    public async Task<UserResult<UserListItemResponse>> UpdateUserStatusAsync(Guid actorId, string username, bool active, CancellationToken cancellationToken = default)
     {
-        var utc = value.UtcDateTime;
-        return new DateTimeOffset(new DateTime(utc.Ticks - utc.Ticks % 10, DateTimeKind.Utc));
+        var user = await repository.FindUserByUsernameAsync(username, cancellationToken);
+        if (user is null) return UserError.NotFound;
+        if (actorId == user.Id) return UserError.SelfLock;
+        var error = await repository.UpdateUserStatusAsync(user.Id, active, actorId, Now(), cancellationToken);
+        if (error is not null) return error == UserWriteError.ProtectedAdmin ? UserError.ProtectedAdminLock : UserError.NotFound;
+        return await ReadAsync(user.Id, cancellationToken);
     }
 
-    private static UserListItemResponse ToResponse(UserListRow user, bool? isActive = null, bool? mustChangePassword = null, bool? hasOpenResetRequest = null, string? fullName = null, string? role = null, string? floor = null, string? tempPassword = null) => new()
+    public async Task<UserResult<UserWithPassword>> ResetUserPasswordAsync(Guid actorId, string username, CancellationToken cancellationToken = default)
     {
-        Id = user.Id, Username = user.Username, FullName = fullName ?? user.FullName, Email = user.Email,
-        Role = role ?? user.Role, Floor = floor ?? user.FloorCode, IsActive = isActive ?? user.IsActive,
-        MustChangePassword = mustChangePassword ?? user.MustChangePassword, HasOpenResetRequest = hasOpenResetRequest ?? user.HasOpenResetRequest,
-        LastLoginAt = user.LastLoginAt is null ? null : new DateTimeOffset(user.LastLoginAt.Value), TempPassword = tempPassword,
-        CreatedAt = new DateTimeOffset(user.CreatedAt)
+        var user = await repository.FindUserByUsernameAsync(username, cancellationToken);
+        if (user is null) return UserError.NotFound;
+        if (actorId == user.Id) return UserError.UseChangePassword;
+        var temporaryPassword = temporaryPasswords.Generate();
+        var hash = passwords.HashPassword(new User { Id = user.Id, Username = user.Username }, temporaryPassword);
+        if (await repository.ResetUserPasswordAsync(user.Id, hash, actorId, Now(), cancellationToken) is not null) return UserError.NotFound;
+        return new UserWithPassword(await ReadAsync(user.Id, cancellationToken), temporaryPassword);
+    }
+
+    public async Task<UserError?> DeleteUserAsync(Guid actorId, string username, CancellationToken cancellationToken = default)
+    {
+        var user = await repository.FindUserByUsernameAsync(username, cancellationToken);
+        if (user is null) return UserError.NotFound;
+        if (actorId == user.Id) return UserError.ProtectedDelete;
+        var error = await repository.SoftDeleteUserAsync(user.Id, actorId, Now(), cancellationToken);
+        if (error is null) return null;
+        return error == UserWriteError.ProtectedAdmin ? UserError.ProtectedDelete : UserError.NotFound;
+    }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9._-]{3,32}\z")]
+    private static partial Regex UsernamePattern();
+
+    private DateTime Now()
+    {
+        // PostgreSQL keeps microseconds.
+        var utc = clock.GetUtcNow().UtcDateTime;
+        return new DateTime(utc.Ticks - utc.Ticks % 10, DateTimeKind.Utc);
+    }
+
+    private async Task<RoleRecord?> FindRoleAsync(string? role, CancellationToken cancellationToken) =>
+        string.IsNullOrWhiteSpace(role) ? null : await repository.FindRoleByNameAsync(role, cancellationToken);
+
+    // Only an Operator has a floor; a floor sent for another role is ignored.
+    private async Task<ZoneRecord?> FindFloorAsync(RoleRecord role, string? floor, CancellationToken cancellationToken)
+    {
+        if (role.Name != OperatorRole || string.IsNullOrWhiteSpace(floor)) return null;
+        var zone = await repository.FindZoneByCodeAsync(floor.Trim(), cancellationToken);
+        return zone is { IsActive: true } ? zone : null;
+    }
+
+    private static bool IsActiveAdmin(UserListRow user) => user.IsActive && user.Role == AdminRole;
+
+    private static bool IsLastAdmin(UserListRow user, int activeAdmins) => user.IsFixed || (IsActiveAdmin(user) && activeAdmins <= 1);
+
+    private async Task<UserListItemResponse> ReadAsync(Guid userId, CancellationToken cancellationToken) =>
+        await GetUserAsync(userId, cancellationToken) ?? throw new InvalidOperationException("The account was deleted by another request.");
+
+    private async Task<UserListItemResponse> ToResponseAsync(UserListRow user, CancellationToken cancellationToken) =>
+        ToResponse(user, await repository.CountActiveAdminsAsync(cancellationToken));
+
+    private static UserListItemResponse ToResponse(UserListRow user, int activeAdmins) => new()
+    {
+        Id = user.Id, Username = user.Username, FullName = user.FullName, Email = user.Email, Role = user.Role,
+        Floor = user.FloorCode, FloorName = user.FloorName, IsActive = user.IsActive, MustChangePassword = user.MustChangePassword,
+        HasOpenResetRequest = user.HasOpenResetRequest, IsFixed = user.IsFixed, IsLastAdmin = IsLastAdmin(user, activeAdmins),
+        LastLoginAt = user.LastLoginAt, CreatedAt = user.CreatedAt
     };
-
-    private async Task<FloorResolution> ResolveFloorAsync(string role, string? floor, CancellationToken cancellationToken)
-    {
-        var hasFloor = !string.IsNullOrWhiteSpace(floor);
-        if (!string.Equals(role, "OPERATOR", StringComparison.OrdinalIgnoreCase))
-            return hasFloor ? FloorResolution.Failure(UpdateUserError.NonOperatorFloorForbidden) : FloorResolution.Success(null, null);
-        if (!hasFloor) return FloorResolution.Failure(UpdateUserError.OperatorFloorRequired);
-        var zone = await repository.FindZoneByCodeAsync(floor!.Trim(), cancellationToken);
-        if (zone is null) return FloorResolution.Failure(UpdateUserError.FloorNotFound);
-        return zone.IsActive
-            ? FloorResolution.Success(zone.Id, zone.Code)
-            : FloorResolution.Failure(UpdateUserError.FloorInactive);
-    }
-
-    private sealed record FloorResolution(Guid? ZoneId, string? FloorCode, UpdateUserError? Error)
-    {
-        public static FloorResolution Success(Guid? zoneId, string? floorCode) => new(zoneId, floorCode, null);
-        public static FloorResolution Failure(UpdateUserError error) => new(null, null, error);
-    }
 }

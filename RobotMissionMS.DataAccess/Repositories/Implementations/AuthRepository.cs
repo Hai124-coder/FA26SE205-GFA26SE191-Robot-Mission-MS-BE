@@ -18,11 +18,11 @@ public sealed class AuthRepository(RobotMissionDbContext db) : IAuthRepository
 
     public Task<User?> FindUserByUsernameAsync(string username, CancellationToken cancellationToken = default) =>
         db.Users.AsNoTracking().Include(x => x.Role).Include(x => x.Zone)
-            .SingleOrDefaultAsync(x => x.Username == username, cancellationToken);
+            .SingleOrDefaultAsync(x => x.DeletedAt == null && x.Username.ToLower() == username.ToLower(), cancellationToken);
 
     public Task<User?> FindUserByIdAsync(Guid userId, CancellationToken cancellationToken = default) =>
         db.Users.AsNoTracking().Include(x => x.Role).Include(x => x.Zone)
-            .SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
+            .SingleOrDefaultAsync(x => x.Id == userId && x.DeletedAt == null, cancellationToken);
 
     public Task<RefreshToken?> FindRefreshTokenByHashAsync(string tokenHash, CancellationToken cancellationToken = default) =>
         db.RefreshTokens.AsNoTracking().SingleOrDefaultAsync(x => x.TokenHash == tokenHash, cancellationToken);
@@ -49,7 +49,7 @@ public sealed class AuthRepository(RobotMissionDbContext db) : IAuthRepository
         // Interpolation is parameterized by EF. Do not concatenate user input.
         // Avoid tracking so an earlier read cannot return a stale cached user.
         var users = await db.Users.FromSqlInterpolated(
-            $"""SELECT * FROM public."Users" WHERE "Id" = {userId} FOR UPDATE""")
+            $"""SELECT * FROM public."Users" WHERE "Id" = {userId} AND "DeletedAt" IS NULL FOR UPDATE""")
             .AsNoTracking().ToListAsync(cancellationToken);
         var user = users.SingleOrDefault();
         if (user is null) return null;

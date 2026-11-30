@@ -1,9 +1,7 @@
 namespace RobotMissionMS.Business.Features.Auth.Services;
 
-public sealed class ForgotPasswordResult
+/// <param name="CreatedCode">Code of the new request; null when none was created. Never return it to the caller.</param>
+public sealed record ForgotPasswordResult(string? CreatedCode)
 {
-    private ForgotPasswordResult(bool invalidRequest) => InvalidRequest = invalidRequest;
-    public bool InvalidRequest { get; }
-    public static ForgotPasswordResult Accepted() => new(false);
-    public static ForgotPasswordResult Invalid() => new(true);
+    public static ForgotPasswordResult Accepted(string? createdCode) => new(createdCode);
 }

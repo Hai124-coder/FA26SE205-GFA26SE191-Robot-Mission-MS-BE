@@ -11,6 +11,7 @@ using RobotMissionMS.Business.Features.Auth.Configuration;
 using RobotMissionMS.Business.Features.Auth.Security;
 using RobotMissionMS.Business.Features.Auth.Services;
 using RobotMissionMS.Api.Authorization;
+using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Persistence;
 using RobotMissionMS.DataAccess.Repositories.Implementations;
@@ -104,13 +105,19 @@ public static class AuthServiceCollectionExtensions
                         }
 
                         var db = context.HttpContext.RequestServices.GetRequiredService<RobotMissionDbContext>();
-                        var isActive = await db.Users.AsNoTracking()
-                            .Where(user => user.Id == userId)
-                            .Select(user => (bool?)user.IsActive)
-                            .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
-                        if (isActive != true)
-                            context.Fail("The user is no longer active.");
-                    }
+                        // A locked account is stopped later with 403 ACCOUNT_LOCKED.
+                        var exists = await db.Users.AsNoTracking()
+                            .AnyAsync(user => user.Id == userId && user.DeletedAt == null, context.HttpContext.RequestAborted);
+                        if (!exists)
+                            context.Fail("The user no longer exists.");
+                    },
+                    OnChallenge = context =>
+                    {
+                        context.HandleResponse();
+                        return context.Response.HasStarted ? Task.CompletedTask : FrontendProblems.Unauthenticated.WriteAsync(context.HttpContext);
+                    },
+                    OnForbidden = context =>
+                        FrontendProblems.Forbidden(context.HttpContext.User.FindFirst("role")?.Value).WriteAsync(context.HttpContext)
                 };
             });
 

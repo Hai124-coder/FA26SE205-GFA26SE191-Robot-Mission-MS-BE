@@ -15,5 +15,11 @@ public sealed class OperationsHub : Hub
         if (user?.IsInRole("OPERATOR") != true && user?.IsInRole("SUPERVISOR") != true && user?.IsInRole("ADMIN") != true) throw new HubException("FLOOR_FORBIDDEN");
         await Groups.AddToGroupAsync(Context.ConnectionId, Group(floor));
     }
+    public override async Task OnConnectedAsync()
+    {
+        if (Context.User?.IsInRole("ADMIN") == true) await Groups.AddToGroupAsync(Context.ConnectionId, AdminGroup);
+        await base.OnConnectedAsync();
+    }
+    internal const string AdminGroup = "role:ADMIN";
     internal static string Group(string floor) => $"floor:{floor.Trim().ToUpperInvariant()}";
 }

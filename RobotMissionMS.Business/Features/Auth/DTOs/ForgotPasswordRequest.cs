@@ -1,12 +1,9 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace RobotMissionMS.Business.Features.Auth.DTOs;
 
+/// <summary>Note is cut to 120 characters.</summary>
 public sealed class ForgotPasswordRequest
 {
-    [Required, StringLength(100)]
-    public string Username { get; init; } = string.Empty;
+    public string? Username { get; init; }
 
-    [StringLength(120)]
     public string? Note { get; init; }
 }

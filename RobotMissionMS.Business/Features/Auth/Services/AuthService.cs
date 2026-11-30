@@ -26,11 +26,12 @@ public sealed class AuthService(
     {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!Validator.TryValidateObject(request, new ValidationContext(request), null, validateAllProperties: true))
-            return LoginResult.Failure(LoginError.InvalidRequest);
+        // Missing or oversized input is simply a wrong login; the password itself is never trimmed.
+        var username = request.Username?.Trim() ?? string.Empty;
+        if (username.Length is 0 or > 100 || string.IsNullOrEmpty(request.Password) || request.Password.Length > 1024)
+            return LoginResult.Failure(LoginError.InvalidCredentials);
 
-        // Preserve the exact username/password; no implicit trimming or case folding.
-        var snapshot = await repository.FindUserByUsernameAsync(request.Username, cancellationToken);
+        var snapshot = await repository.FindUserByUsernameAsync(username, cancellationToken);
         if (snapshot is null)
             return LoginResult.Failure(LoginError.InvalidCredentials);
 
@@ -42,7 +43,7 @@ public sealed class AuthService(
 
         await using var transaction = await repository.BeginTransactionAsync(cancellationToken);
         var user = await repository.LockUserAsync(snapshot.Id, cancellationToken);
-        if (user is null || !string.Equals(user.Username, request.Username, StringComparison.Ordinal))
+        if (user is null || !string.Equals(user.Username, snapshot.Username, StringComparison.Ordinal))
             return LoginResult.Failure(LoginError.InvalidCredentials);
 
         // A password reset may have completed while this request waited for the lock.
@@ -94,15 +95,24 @@ public sealed class AuthService(
             ExpiresAt = refresh.ExpiresAt.UtcDateTime
         });
         repository.AddLoginActivity(user.Id, familyId, refresh.CreatedAt.UtcDateTime);
-        await db.Users.Where(value => value.Id == user.Id)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(value => value.LastLoginAt, refresh.CreatedAt.UtcDateTime), cancellationToken);
-        await db.PasswordResetRequests.Where(value => value.UserId == user.Id && value.Status == PasswordResetRequestStatus.Open)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(value => value.Status, PasswordResetRequestStatus.Cancelled)
-                .SetProperty(value => value.ProcessedAt, refresh.CreatedAt.UtcDateTime), cancellationToken);
+        var cancelled = 0;
+        if (!user.MustChangePassword)
+        {
+            // Entering with a temporary password is not a completed login: LastLoginAt waits for the new password.
+            var now = refresh.CreatedAt.UtcDateTime;
+            await db.Users.Where(value => value.Id == user.Id)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(value => value.LastLoginAt, now), cancellationToken);
+            // The user remembered the password, so the open reset request is no longer needed.
+            cancelled = await db.PasswordResetRequests.Where(value => value.UserId == user.Id && value.Status == PasswordResetRequestStatus.Open)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(value => value.Status, PasswordResetRequestStatus.Cancelled)
+                    .SetProperty(value => value.ProcessedAt, now), cancellationToken);
+            if (cancelled > 0)
+                db.ActivityLogs.Add(new ActivityLog { Timestamp = now, Action = "PASSWORD_RESET_REQUEST_CANCELLED", TargetObject = $"User:{user.Id:D}" });
+        }
         await repository.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return LoginResult.Success(response);
+        return LoginResult.Success(response, cancelled > 0);
     }
 
     public async Task<RefreshResult> RefreshAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default)
@@ -272,19 +282,20 @@ public sealed class AuthService(
 
     public async Task<ChangePasswordResult> ChangePasswordAsync(Guid userId, ChangePasswordRequest request, CancellationToken cancellationToken = default)
     {
-        if (userId == Guid.Empty || request is null || !Validator.TryValidateObject(request, new ValidationContext(request), null, true))
+        if (userId == Guid.Empty || request is null || request.CurrentPassword?.Length > 1024 || request.NewPassword?.Length > 1024)
             return ChangePasswordResult.Failure(ChangePasswordError.InvalidRequest);
         await using var transaction = await repository.BeginTransactionAsync(cancellationToken);
         var user = await repository.LockUserAsync(userId, cancellationToken);
         if (user is null || !user.IsActive) return ChangePasswordResult.Failure(ChangePasswordError.UserNotFound);
-        if (passwords.VerifyPassword(user, request.CurrentPassword) == PasswordCheckResult.Failed)
+        if (passwords.VerifyPassword(user, request.CurrentPassword ?? string.Empty) == PasswordCheckResult.Failed)
             return ChangePasswordResult.Failure(ChangePasswordError.WrongCurrentPassword);
-        if (!IsStrongPassword(request.NewPassword, user.Username)) return ChangePasswordResult.Failure(ChangePasswordError.WeakPassword);
-        if (string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal)) return ChangePasswordResult.Failure(ChangePasswordError.PasswordSameAsOld);
+        if (PasswordPolicy.Check(request.CurrentPassword!, request.NewPassword, user.Username) is { } weak) return ChangePasswordResult.Failure(weak);
 
         var now = clock.GetUtcNow().ToUniversalTime();
-        await repository.UpdatePasswordHashAsync(user.Id, passwords.HashPassword(user, request.NewPassword), cancellationToken);
-        await db.Users.Where(value => value.Id == user.Id).ExecuteUpdateAsync(setters => setters.SetProperty(value => value.MustChangePassword, false), cancellationToken);
+        await repository.UpdatePasswordHashAsync(user.Id, passwords.HashPassword(user, request.NewPassword!), cancellationToken);
+        await db.Users.Where(value => value.Id == user.Id).ExecuteUpdateAsync(setters => setters
+            .SetProperty(value => value.MustChangePassword, false)
+            .SetProperty(value => value.LastLoginAt, value => value.MustChangePassword ? now.UtcDateTime : value.LastLoginAt), cancellationToken);
         await repository.RevokeAllForUserAsync(user.Id, now.UtcDateTime, cancellationToken);
         var familyId = Guid.NewGuid(); var refresh = refreshTokens.Generate(); var access = accessTokens.Issue(user, familyId);
         repository.AddRefreshToken(new RefreshToken { Id = Guid.NewGuid(), UserId = user.Id, TokenHash = refresh.TokenHash, FamilyId = familyId, CreatedAt = refresh.CreatedAt.UtcDateTime, ExpiresAt = refresh.ExpiresAt.UtcDateTime });
@@ -296,24 +307,37 @@ public sealed class AuthService(
 
     public async Task<ForgotPasswordResult> ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
     {
-        if (request is null || !Validator.TryValidateObject(request, new ValidationContext(request), null, true)) return ForgotPasswordResult.Invalid();
-        var user = await db.Users.SingleOrDefaultAsync(value => value.Username == request.Username, cancellationToken);
-        if (user is null || !user.IsActive) return ForgotPasswordResult.Accepted();
-        var alreadyOpen = await db.PasswordResetRequests.AnyAsync(value => value.UserId == user.Id && value.Status == PasswordResetRequestStatus.Open, cancellationToken);
-        if (alreadyOpen) return ForgotPasswordResult.Accepted();
+        // The answer never reveals whether the account exists, is locked or is the fixed Administrator.
+        var username = request?.Username?.Trim() ?? string.Empty;
+        if (username.Length is 0 or > 100) return ForgotPasswordResult.Accepted(null);
+        var user = await repository.FindUserByUsernameAsync(username, cancellationToken);
+        if (user is null || !user.IsActive || user.IsFixed) return ForgotPasswordResult.Accepted(null);
+        if (await db.PasswordResetRequests.AnyAsync(value => value.UserId == user.Id && value.Status == PasswordResetRequestStatus.Open, cancellationToken))
+            return ForgotPasswordResult.Accepted(null);
+
+        var note = request!.Note?.Trim() ?? string.Empty;
+        if (note.Length > 120) note = note[..120];
         var now = clock.GetUtcNow().UtcDateTime;
-        db.PasswordResetRequests.Add(new PasswordResetRequest { Id = Guid.NewGuid(), RequestCode = $"PR-{Guid.NewGuid():N}"[..15].ToUpperInvariant(), UserId = user.Id, Note = request.Note?.Trim(), Status = PasswordResetRequestStatus.Open, RequestedAt = now });
+        var item = new PasswordResetRequest { Id = Guid.NewGuid(), UserId = user.Id, Note = note, Status = PasswordResetRequestStatus.Open, RequestedAt = now };
+        db.PasswordResetRequests.Add(item);
         db.ActivityLogs.Add(new ActivityLog { UserId = null, Timestamp = now, Action = "PASSWORD_RESET_REQUESTED", TargetObject = $"User:{user.Id:D}" });
-        try { await db.SaveChangesAsync(cancellationToken); } catch (DbUpdateException) { db.ChangeTracker.Clear(); }
-        return ForgotPasswordResult.Accepted();
+        try { await db.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException exception) when (exception.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation, ConstraintName: "PasswordResetRequests_UserId_Open_key" })
+        {
+            // Two requests at the same time: the first one wins.
+            db.ChangeTracker.Clear();
+            return ForgotPasswordResult.Accepted(null);
+        }
+        return ForgotPasswordResult.Accepted(item.RequestCode);
     }
 
-    private static bool IsStrongPassword(string password, string username) => password.Length >= 8 && password.Any(char.IsLetter) && password.Any(char.IsDigit) && !string.Equals(password, username, StringComparison.OrdinalIgnoreCase);
-
+    // RESET when an Administrator reset the password after the user last chose one, otherwise NEW.
     private async Task<string> PasswordChangeReasonAsync(Guid userId, CancellationToken cancellationToken)
     {
-        var hasCompletedReset = await db.PasswordResetRequests.AsNoTracking()
-            .AnyAsync(value => value.UserId == userId && value.Status == PasswordResetRequestStatus.Done, cancellationToken);
-        return hasCompletedReset ? "RESET" : "NEW";
+        var target = $"User:{userId:D}";
+        var last = await db.ActivityLogs.AsNoTracking()
+            .Where(value => value.TargetObject == target && (value.Action == "USER_PASSWORD_RESET" || value.Action == "PASSWORD_CHANGED"))
+            .OrderByDescending(value => value.Id).Select(value => value.Action).FirstOrDefaultAsync(cancellationToken);
+        return last == "USER_PASSWORD_RESET" ? "RESET" : "NEW";
     }
 }

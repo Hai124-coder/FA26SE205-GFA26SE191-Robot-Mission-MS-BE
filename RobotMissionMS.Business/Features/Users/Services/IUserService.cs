@@ -1,18 +1,15 @@
-using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Users.DTOs;
 
 namespace RobotMissionMS.Business.Features.Users.Services;
 
+/// <summary>Accounts are addressed by username (case-insensitive); deleted accounts do not exist.</summary>
 public interface IUserService
 {
-    Task<UserListResult> GetUsersAsync(UserListQuery query, CancellationToken cancellationToken = default);
-    Task<CreateUserResult> CreateUserAsync(Guid createdByUserId, CreateUserRequest request,
-        CancellationToken cancellationToken = default);
-    Task<UpdateUserResult> UpdateUserAsync(Guid updatedByUserId, Guid userId, UpdateUserRequest request,
-        CancellationToken cancellationToken = default);
-    Task<UpdateUserStatusResult> UpdateUserStatusAsync(Guid updatedByUserId, Guid userId,
-        UpdateUserStatusRequest request, CancellationToken cancellationToken = default);
-    Task<ResetUserPasswordResult> ResetUserPasswordAsync(Guid resetByUserId, Guid userId,
-        ResetUserPasswordRequest request, CancellationToken cancellationToken = default);
-    Task<DeleteUserResult> DeleteUserAsync(Guid deletedByUserId, Guid userId, CancellationToken cancellationToken = default);
+    Task<UserListItemResponse?> GetUserAsync(Guid userId, CancellationToken cancellationToken = default);
+    Task<UserListResponse> GetUsersAsync(UserListQuery query, CancellationToken cancellationToken = default);
+    Task<UserResult<UserWithPassword>> CreateUserAsync(Guid actorId, CreateUserRequest request, CancellationToken cancellationToken = default);
+    Task<UserResult<UserChange>> UpdateUserAsync(Guid actorId, string username, UpdateUserRequest request, CancellationToken cancellationToken = default);
+    Task<UserResult<UserListItemResponse>> UpdateUserStatusAsync(Guid actorId, string username, bool active, CancellationToken cancellationToken = default);
+    Task<UserResult<UserWithPassword>> ResetUserPasswordAsync(Guid actorId, string username, CancellationToken cancellationToken = default);
+    Task<UserError?> DeleteUserAsync(Guid actorId, string username, CancellationToken cancellationToken = default);
 }

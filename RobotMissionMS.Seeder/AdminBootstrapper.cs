@@ -32,7 +32,7 @@ internal static class AdminBootstrapper
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(726667, 1)");
         if (await db.Users.AnyAsync(user => user.Role.Name == "ADMIN" && user.IsActive))
             throw new InvalidOperationException("An active Admin already exists. Use that account; bootstrap made no changes.");
-        if (await db.Users.AnyAsync(user => user.Username == username))
+        if (await db.Users.AnyAsync(user => user.DeletedAt == null && user.Username.ToLower() == username.ToLower()))
             throw new InvalidOperationException("Username already exists. Bootstrap does not overwrite accounts.");
         var role = await db.Roles.SingleOrDefaultAsync(role => role.Name == "ADMIN")
             ?? throw new InvalidOperationException("ADMIN role is missing. Run reference seed --apply first.");

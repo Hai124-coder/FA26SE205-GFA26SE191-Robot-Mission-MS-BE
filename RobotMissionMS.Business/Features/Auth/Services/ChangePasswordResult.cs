@@ -12,4 +12,4 @@ public sealed class ChangePasswordResult
     public static ChangePasswordResult Failure(ChangePasswordError error) => new(null, error);
 }
 
-public enum ChangePasswordError { InvalidRequest, WrongCurrentPassword, WeakPassword, PasswordSameAsOld, UserNotFound }
+public enum ChangePasswordError { InvalidRequest, WrongCurrentPassword, NewPasswordRequired, TooShort, NeedsLetterAndDigit, PasswordSameAsOld, SameAsUsername, UserNotFound }

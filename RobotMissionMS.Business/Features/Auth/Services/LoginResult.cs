@@ -4,7 +4,6 @@ namespace RobotMissionMS.Business.Features.Auth.Services;
 
 public enum LoginError
 {
-    InvalidRequest,
     InvalidCredentials,
     AccountInactive
 }
@@ -15,8 +14,9 @@ public enum LoginError
 /// </summary>
 public sealed class LoginResult
 {
-    private LoginResult(AuthResponse? response, LoginError? error)
+    private LoginResult(AuthResponse? response, LoginError? error, bool resetRequestCancelled = false)
     {
+        ResetRequestCancelled = resetRequestCancelled;
         Response = response;
         Error = error;
     }
@@ -25,6 +25,9 @@ public sealed class LoginResult
     public AuthResponse? Response { get; }
     public LoginError? Error { get; }
 
-    internal static LoginResult Success(AuthResponse response) => new(response, null);
+    /// <summary>An open password reset request was closed because the user signed in.</summary>
+    public bool ResetRequestCancelled { get; }
+
+    internal static LoginResult Success(AuthResponse response, bool resetRequestCancelled) => new(response, null, resetRequestCancelled);
     internal static LoginResult Failure(LoginError error) => new(null, error);
 }

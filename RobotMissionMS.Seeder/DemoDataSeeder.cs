@@ -58,7 +58,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
             return;
         }
         var robots = await db.Robots.Include(x => x.RobotType).ToDictionaryAsync(x => x.RobotCode);
-        var users = await db.Users.ToDictionaryAsync(x => x.Username);
+        var users = await db.Users.Where(x => x.DeletedAt == null).ToDictionaryAsync(x => x.Username);
         var zones = await db.Zones.ToDictionaryAsync(x => x.Code);
         var locations = await db.Locations.ToDictionaryAsync(x => x.Code);
         var types = await db.MissionTypes.ToDictionaryAsync(x => x.Code);

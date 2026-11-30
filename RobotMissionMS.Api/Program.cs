@@ -2,6 +2,7 @@
 using Npgsql;
 using RobotMissionMS.Api.Extensions;
 using RobotMissionMS.Api.Authorization;
+using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Realtime;
 using RobotMissionMS.Business.Features.Trips.Services;
 using RobotMissionMS.Business.Features.Tasks.Services;
@@ -28,11 +29,23 @@ builder.Services.AddCors(options => options.AddPolicy("Frontend", policy =>
         .AllowAnyHeader()
         .AllowAnyMethod()));
 
-builder.Services.AddControllers();
-builder.Services.AddRateLimiter(options => options.AddPolicy("forgot-password", context =>
+builder.Services.AddControllers().ConfigureApiBehaviorOptions(options =>
+    options.InvalidModelStateResponseFactory = context =>
+    {
+        var details = new Microsoft.AspNetCore.Mvc.ValidationProblemDetails(context.ModelState)
+        {
+            Type = FrontendProblems.Validation.Code, Status = FrontendProblems.Validation.Status, Detail = FrontendProblems.Validation.Detail
+        };
+        return new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(details) { ContentTypes = { "application/problem+json" } };
+    });
+builder.Services.AddRateLimiter(options =>
+{
+    options.OnRejected = (context, _) => new ValueTask(FrontendProblems.TooManyRequests.WriteAsync(context.HttpContext));
+    options.AddPolicy("forgot-password", context =>
     RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10), QueueLimit = 0, AutoReplenishment = true })));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10), QueueLimit = 0, AutoReplenishment = true }));
+});
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<IOperationsRealtimePublisher, OperationsRealtimePublisher>();
 builder.Services.AddSingleton<IRobotStateRealtimePublisher, OperationsRobotRealtimePublisher>();
@@ -124,3 +137,6 @@ app.MapControllers();
 app.MapHub<OperationsHub>("/hubs/ops");
 
 app.Run();
+
+// For WebApplicationFactory in RobotMissionMS.Tests.
+public partial class Program;
