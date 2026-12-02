@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using RobotMissionMS.Business.Features.ChargingSessions.Services;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
@@ -8,7 +10,7 @@ namespace RobotMissionMS.Api.Mqtt;
 
 /// <summary>
 /// Writes the in-memory state: a telemetry row when the reported status changed (at most one per 30 seconds and robot), and the
-/// Robots row on a status or connection change, otherwise at most every 30 seconds.
+/// Robots row on a status or connection change, otherwise at most every 30 seconds. An open charging session follows the status.
 /// </summary>
 public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, RobotLiveStore store, IOptions<MqttOptions> options,
     ILogger<RobotStatePersistenceWorker> logger) : BackgroundService
@@ -41,6 +43,8 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
         var ids = due.Select(item => item.RobotId).ToArray();
         var robots = await db.Robots.FromSqlInterpolated($"SELECT * FROM public.\"Robots\" WHERE \"Id\" = ANY({ids}) ORDER BY \"Id\" FOR UPDATE")
             .ToDictionaryAsync(robot => robot.Id, ct);
+        var charging = scope.ServiceProvider.GetRequiredService<IChargingSessionService>();
+        var freed = new List<Guid>();
         foreach (var item in due)
         {
             if (!robots.TryGetValue(item.RobotId, out var robot)) continue;
@@ -61,6 +65,8 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
                     robot.State = RobotState.Available;
                 }
             }
+            // A11: there is no charge command; the robot charges at its station on its own and reports CHARGING, then IDLE.
+            if (item.IsConnected && await charging.FollowRobotAsync(robot.Id, state.Status, state.Battery, item.ReceivedAt, ct)) freed.Add(robot.Id);
             if (item.WriteTelemetry)
                 db.TelemetrySnapshots.Add(new TelemetrySnapshot
                 {
@@ -72,5 +78,7 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         foreach (var item in due) store.MarkPersisted(item);
+        var plans = scope.ServiceProvider.GetRequiredService<IPlanCommandService>();
+        foreach (var robotId in freed) await plans.AutoDraftAsync(robotId, ct);
     }
 }

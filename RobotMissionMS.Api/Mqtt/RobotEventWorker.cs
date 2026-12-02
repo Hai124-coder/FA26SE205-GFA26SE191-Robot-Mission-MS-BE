@@ -73,6 +73,9 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
         var trip = await FindTripAsync(db, robot.Id, item, ct);
         switch (item.Type)
         {
+            case "STARTED":
+                if (trip is not null) await ApplyAsync(trip, TripExecutionEventType.Started, item, ct);
+                break;
             case "ARRIVED":
                 if (trip is not null) await ApplyAsync(trip, TripExecutionEventType.Arrived, item, ct, item.StopSeq);
                 break;

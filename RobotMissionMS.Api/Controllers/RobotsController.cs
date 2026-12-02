@@ -416,30 +416,7 @@ public sealed class RobotsController(
         if (result.IsSuccess)
             return NoContent();
 
-        return result.Error switch
-        {
-            ChargingSessionCommandError.RobotNotFound => Problem(
-                type: "ROBOTS_NOT_FOUND",
-                title: "The requested robot was not found.",
-                statusCode: StatusCodes.Status404NotFound),
-            ChargingSessionCommandError.RobotHasNoHomeStation => Problem(
-                type: "ROBOT_HOME_CHARGING_STATION_NOT_CONFIGURED",
-                title: "The robot has no configured home charging station.",
-                statusCode: StatusCodes.Status409Conflict),
-            ChargingSessionCommandError.RobotNotAvailable => Problem(
-                type: "ROBOTS_NOT_AVAILABLE",
-                title: "Only an idle (AVAILABLE) robot can be sent to charge.",
-                statusCode: StatusCodes.Status409Conflict),
-            ChargingSessionCommandError.ActiveSessionExists => Problem(
-                type: "ROBOT_CHARGING_SESSION_IN_PROGRESS",
-                title: "The robot already has an active charging session.",
-                statusCode: StatusCodes.Status409Conflict),
-            ChargingSessionCommandError.StationNotFound or ChargingSessionCommandError.FloorMismatch or ChargingSessionCommandError.StationUnavailable => Problem(
-                type: "CHARGING_STATION_UNAVAILABLE",
-                title: "The configured charging station is unavailable.",
-                statusCode: StatusCodes.Status409Conflict),
-            _ => throw new InvalidOperationException("Charging session service returned an invalid queue result.")
-        };
+        return FrontendProblems.From(result.Error!.Value).ToResult();
     }
 
     /// <summary>

@@ -1,33 +1,39 @@
 using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Trips.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Business.Features.Plans.Services;
 
-public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? timeProvider = null, IMissionRealtimePublisher? realtime = null, IActivityRealtimePublisher? activityRealtime = null) : IPlanCommandService
+public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? timeProvider = null, IMissionRealtimePublisher? realtime = null,
+    IActivityRealtimePublisher? activityRealtime = null, IPlanRealtimePublisher? planRealtime = null, ITripRealtimePublisher? tripRealtime = null) : IPlanCommandService
 {
+    private const string OperatorReason = "Lập lại theo yêu cầu Operator", StaleReason = "Lập lại vì robot thay đổi";
+    /// <summary>autoDraft of engine.js does not announce a new draft again within 45 seconds.</summary>
+    private static readonly TimeSpan QuietDraft = TimeSpan.FromSeconds(45);
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
-    public async Task<PlanCommandResult> CreateFallbackAsync(Guid userId, string floor, CancellationToken cancellationToken = default, string? reason = null)
+    public async Task<PlanCommandResult> CreateFallbackAsync(Guid? userId, string floor, CancellationToken cancellationToken = default, string? reason = null)
     {
         if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floor)) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
-        await using var transaction = db.Database.CurrentTransaction is null
-            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
-            : null;
+        await using var transaction = await BeginAsync(cancellationToken);
         var zone = await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Code\" = {floor.Trim()} FOR UPDATE")
             .SingleOrDefaultAsync(cancellationToken);
         if (zone is null) return PlanCommandResult.Failure(PlanCommandError.FloorNotFound);
         if (!zone.IsActive) return PlanCommandResult.Failure(PlanCommandError.FloorInactive);
 
         var now = clock.GetUtcNow().UtcDateTime;
-        var previous = await db.DispatchPlans
-            .Where(plan => plan.ZoneId == zone.Id && plan.Status == DispatchPlanStatus.Draft)
-            .SingleOrDefaultAsync(cancellationToken);
+        var context = await PlanningContext.LoadAsync(db, zone, now, cancellationToken);
+        if (context is null) return PlanCommandResult.Failure(PlanCommandError.QueueConfigurationInvalid);
+        if (context.Missions.Count == 0) return PlanCommandResult.Failure(PlanCommandError.NoPendingTasks);
+        if (context.Map is null) return PlanCommandResult.Failure(PlanCommandError.MapNotPublished);
+        var previous = await db.DispatchPlans.Where(plan => plan.ZoneId == zone.Id && plan.Status == DispatchPlanStatus.Draft).SingleOrDefaultAsync(cancellationToken);
         if (previous is not null)
         {
             // Saved before the new draft is added: the database allows one draft per floor.
@@ -35,42 +41,25 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        var map = await db.MapVersions.AsNoTracking().SingleOrDefaultAsync(version => version.ZoneId == zone.Id && version.Status == MapVersionStatus.Published, cancellationToken);
-        QueuePrioritySettings settings;
-        try { settings = await QueuePriority.LoadAsync(db, cancellationToken); }
-        catch (InvalidOperationException) { return PlanCommandResult.Failure(PlanCommandError.QueueConfigurationInvalid); }
-        var missions = await db.Missions.AsNoTracking()
-            .Include(mission => mission.MissionType)
-            .Where(mission => mission.ZoneId == zone.Id && (mission.Status == MissionStatus.Pending || mission.Status == MissionStatus.Rescheduled))
-            .ToListAsync(cancellationToken);
-        var robots = await db.Robots.AsNoTracking().Include(robot => robot.RobotType)
-            .Where(robot => robot.ZoneId == zone.Id && robot.State == RobotState.Available && robot.IsConnected
-                && !robot.AwaitingFirstConnection && robot.SuspendRequestedAt == null && robot.DecommissionedAt == null)
-            .OrderBy(robot => robot.RobotCode).ToListAsync(cancellationToken);
-
-        var plan = new DispatchPlan { Id = Guid.NewGuid(), ZoneId = zone.Id, Status = DispatchPlanStatus.Draft, Source = DispatchPlanSource.Fallback,
-            Reason = reason ?? "Fallback priority dispatch: one mission per available robot.", CreatedByUserId = userId, CreatedAt = now, Version = 1 };
-        db.DispatchPlans.Add(plan);
-
-        var available = robots.ToList();
-        var sequence = 1;
-        foreach (var mission in missions.OrderByDescending(mission => QueuePriority.Score(mission, settings, now)).ThenBy(mission => mission.CreatedAt).ThenBy(mission => mission.MissionCode))
+        var planner = context.Planner();
+        var evaluation = planner.Evaluate(planner.Fallback(context.Ready), fixedOrder: true);
+        var baseline = planner.Evaluate(planner.Baseline(context.Ready), fixedOrder: true);
+        var plan = new DispatchPlan
         {
-            if (map is null) { AddWaiting(plan, mission, "MAP_NOT_PUBLISHED"); continue; }
-            if (mission.FromLocationId is null) { AddWaiting(plan, mission, "PICKUP_LOCATION_NOT_CONFIGURED"); continue; }
-            if (mission.ToLocationId is null) { AddWaiting(plan, mission, "DELIVERY_LOCATION_NOT_CONFIGURED"); continue; }
-            var robot = available.FirstOrDefault(candidate => candidate.RobotTypeId == mission.MissionType.RobotTypeId && candidate.RobotType.Slots > 0);
-            if (robot is null) { AddWaiting(plan, mission, "NO_AVAILABLE_ROBOT"); continue; }
-            available.Remove(robot);
-            var trip = new DispatchPlanTrip { Id = Guid.NewGuid(), PlanId = plan.Id, RobotId = robot.Id, MapVersionId = map.Id, PickupLocationId = mission.FromLocationId, Seq = sequence++ };
-            var pickup = new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = trip.Id, Seq = 1, LocationId = mission.FromLocationId.Value, Action = TripStopAction.Pickup };
-            var delivery = new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = trip.Id, Seq = 2, LocationId = mission.ToLocationId.Value, Action = TripStopAction.Drop };
-            db.DispatchPlanTrips.Add(trip); db.DispatchPlanStops.AddRange(pickup, delivery);
-            db.DispatchPlanTasks.Add(new DispatchPlanTask { Id = Guid.NewGuid(), PlanId = plan.Id, MissionId = mission.Id, PlanTripId = trip.Id, DeliveryPlanStopId = delivery.Id, Status = DispatchPlanTaskStatus.Assigned, SlotNo = 1, Priority = mission.Priority });
-        }
-        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "PLAN_DRAFT_CREATED", TargetObject = $"DispatchPlan:{plan.Id:D}" });
+            Id = Guid.NewGuid(), ZoneId = zone.Id, Status = DispatchPlanStatus.Draft, Source = DispatchPlanSource.Fallback, Reason = reason ?? OperatorReason,
+            CreatedByUserId = userId, CreatedAt = now, Version = 1, CandidateRobotIds = context.Ready.Select(robot => robot.Id).ToArray(),
+            BaselineLateMinutes = Round(baseline.Late), BaselineScore = Round(baseline.Sum), BaselineDistanceM = Round(baseline.DistanceM),
+            BaselineDurationSec = Seconds(baseline.Finish, now), BaselineLateCount = baseline.Reasons.Count
+        };
+        db.DispatchPlans.Add(plan);
+        Write(plan, context, evaluation, []);
+        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "PLAN_DRAFT_CREATED", TargetObject = Target(plan), ZoneId = zone.Id });
         await db.SaveChangesAsync(cancellationToken);
-        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            await PublishDraftAsync(zone.Code, cancellationToken);
+        }
         return PlanCommandResult.Success(plan.Id);
     }
 
@@ -81,157 +70,339 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         if (draft is null || missionId is { } id && draft.Tasks.All(task => task.MissionId != id)) return;
         if (await db.CountWaitingAsync(draft.ZoneId, cancellationToken) > 0) await CreateFallbackAsync(userId, floor, cancellationToken, reason);
         else await DiscardCurrentAsync(userId, floor, draft.Version, cancellationToken);
+        await PublishDraftAsync(floor, cancellationToken);
     }
 
-    private static void AddWaiting(DispatchPlan plan, Mission mission, string reason) => plan.Tasks.Add(new DispatchPlanTask { Id = Guid.NewGuid(), PlanId = plan.Id, MissionId = mission.Id, Status = DispatchPlanTaskStatus.Waiting, Priority = mission.Priority, WaitReason = reason });
+    public async Task AutoDraftAsync(Guid robotId, CancellationToken cancellationToken = default)
+    {
+        var robot = await db.Robots.AsNoTracking().Include(value => value.Zone).SingleOrDefaultAsync(value => value.Id == robotId, cancellationToken);
+        if (robot is null || robot.State != RobotState.Available) return;
+        var waiting = await db.Missions.AsNoTracking().CountAsync(mission => mission.ZoneId == robot.ZoneId
+            && (mission.Status == MissionStatus.Pending || mission.Status == MissionStatus.Rescheduled), cancellationToken);
+        if (!await db.Missions.AnyAsync(mission => mission.ZoneId == robot.ZoneId && mission.MissionType.RobotTypeId == robot.RobotTypeId
+                && (mission.Status == MissionStatus.Pending || mission.Status == MissionStatus.Rescheduled), cancellationToken)) return;
+
+        await using var transaction = await BeginAsync(cancellationToken);
+        await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {robot.ZoneId} FOR UPDATE").SingleAsync(cancellationToken);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var edited = await db.DispatchPlans.AnyAsync(plan => plan.ZoneId == robot.ZoneId && plan.Status == DispatchPlanStatus.Draft && plan.ManualEditCount > 0, cancellationToken);
+        ActivityLog log;
+        if (edited)
+            // BR-14: what the Operator changed by hand is not thrown away.
+            log = new ActivityLog { Timestamp = now, Action = "PLAN_AUTO_DRAFT_SKIPPED", TargetObject = $"Robot:{robot.Id:D}", ZoneId = robot.ZoneId, EventKind = "draft",
+                DisplayText = $"{robot.RobotCode} vừa rảnh nhưng kế hoạch đang có chỉnh tay. Bấm “Lập lại kế hoạch” nếu muốn đưa {robot.RobotCode} vào." };
+        else
+        {
+            var quiet = await db.ActivityLogs.AnyAsync(entry => entry.ZoneId == robot.ZoneId && entry.Action == "PLAN_AUTO_DRAFTED" && entry.Timestamp > now - QuietDraft, cancellationToken);
+            var created = await CreateFallbackAsync(null, robot.Zone.Code, cancellationToken, $"Tự soạn vì {robot.RobotCode} vừa rảnh");
+            if (!created.IsSuccess) return;
+            var trips = await db.DispatchPlanTrips.CountAsync(trip => trip.PlanId == created.PlanId, cancellationToken);
+            log = new ActivityLog { Timestamp = now, Action = "PLAN_AUTO_DRAFTED", TargetObject = $"DispatchPlan:{created.PlanId:D}", ZoneId = robot.ZoneId };
+            if (trips > 0 && !quiet)
+                (log.EventKind, log.DisplayText) = ("draft", $"Có kế hoạch mới cho {waiting} nhiệm vụ đang chờ vì {robot.RobotCode} vừa rảnh. Mở “Kế hoạch điều phối” để phát lệnh.");
+        }
+        db.ActivityLogs.Add(log);
+        await db.SaveChangesAsync(cancellationToken);
+        if (transaction is null) return;
+        await transaction.CommitAsync(cancellationToken);
+        if (!edited) await PublishDraftAsync(robot.Zone.Code, cancellationToken);
+        await PublishActivityAsync(robot.Zone.Code, log, cancellationToken);
+    }
 
     public async Task<PlanCommandResult> ReassignTaskAsync(Guid userId, string floor, Guid taskId, Guid? robotId, long version, CancellationToken cancellationToken = default)
     {
         if (!Valid(userId, floor, version) || taskId == Guid.Empty) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
         await using var transaction = await BeginAsync(cancellationToken);
-        var plan = await LockDraftAsync(floor, cancellationToken);
-        if (plan is null) return PlanCommandResult.Failure(PlanCommandError.NoCurrentPlan);
-        if (plan.Version != version) return PlanCommandResult.Failure(PlanCommandError.VersionConflict);
-        var task = plan.Tasks.SingleOrDefault(value => value.Id == taskId);
-        if (task is null) return PlanCommandResult.Failure(PlanCommandError.TaskNotFound);
-        var oldTrip = task.PlanTrip;
-        if (robotId is null)
+        var (plan, context, error) = await OpenDraftAsync(floor, version, cancellationToken);
+        if (error is not null) return error;
+        var mission = context!.Pending.FirstOrDefault(value => value.Id == taskId);
+        if (mission is null) return PlanCommandResult.Failure(PlanCommandError.TaskNotFound);
+        var assign = CurrentAssign(plan!, context);
+        foreach (var list in assign.Values) list.RemoveAll(value => value.Id == taskId);
+        if (robotId is { } id)
         {
-            SetWaiting(task, "MANUALLY_UNASSIGNED");
-            RemoveEmptyTrip(plan, oldTrip);
+            var robot = context.Robots.FirstOrDefault(value => value.Id == id);
+            var code = robot?.Code ?? await db.Robots.Where(value => value.Id == id).Select(value => value.RobotCode).SingleAsync(cancellationToken);
+            if (robot is null || !assign.TryGetValue(id, out var target)) return PlanCommandResult.RobotFailure(PlanCommandError.RobotNotInPlan, code);
+            if (!DispatchPlanner.Fits(robot, target, mission))
+                return target.Count >= robot.Slots ? PlanCommandResult.RobotFailure(PlanCommandError.SlotFull, code, robot.Slots) : PlanCommandResult.RobotFailure(PlanCommandError.PickupMismatch, code);
+            target.Add(mission);
         }
-        else
-        {
-            var robot = await db.Robots.Include(value => value.RobotType).SingleOrDefaultAsync(value => value.Id == robotId, cancellationToken);
-            if (robot is null || robot.ZoneId != plan.ZoneId) return PlanCommandResult.Failure(PlanCommandError.FloorForbidden);
-            if (!robot.IsAvailableForWork() || !robot.IsConnected) return PlanCommandResult.Failure(PlanCommandError.RobotUnavailable);
-            if (robot.RobotTypeId != task.Mission.MissionType.RobotTypeId) return PlanCommandResult.Failure(PlanCommandError.WrongRobotType);
-            if (task.Mission.FromLocationId is null || task.Mission.ToLocationId is null) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
-            var target = plan.Trips.SingleOrDefault(value => value.RobotId == robotId);
-            if (target is null)
-            {
-                var map = await db.MapVersions.AsNoTracking().SingleOrDefaultAsync(value => value.ZoneId == plan.ZoneId && value.Status == MapVersionStatus.Published, cancellationToken);
-                if (map is null) return PlanCommandResult.Failure(PlanCommandError.MapNotPublished);
-                target = new DispatchPlanTrip { Id = Guid.NewGuid(), PlanId = plan.Id, RobotId = robot.Id, MapVersionId = map.Id, PickupLocationId = task.Mission.FromLocationId, Seq = plan.Trips.Count == 0 ? 1 : plan.Trips.Max(value => value.Seq) + 1 };
-                var pickup = new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = target.Id, Seq = 1, LocationId = task.Mission.FromLocationId.Value, Action = TripStopAction.Pickup };
-                var drop = new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = target.Id, Seq = 2, LocationId = task.Mission.ToLocationId.Value, Action = TripStopAction.Drop };
-                target.Stops.Add(pickup); target.Stops.Add(drop); plan.Trips.Add(target); db.DispatchPlanTrips.Add(target); db.DispatchPlanStops.AddRange(pickup, drop);
-            }
-            else
-            {
-                if (target.PickupLocationId != task.Mission.FromLocationId) return PlanCommandResult.Failure(PlanCommandError.PickupMismatch);
-                if (target.Tasks.Where(value => value.Id != task.Id && value.Status == DispatchPlanTaskStatus.Assigned).Count() >= robot.RobotType.Slots) return PlanCommandResult.Failure(PlanCommandError.SlotFull);
-            }
-            var delivery = target.Stops.FirstOrDefault(stop => stop.Action == TripStopAction.Drop && stop.LocationId == task.Mission.ToLocationId);
-            if (delivery is null)
-            {
-                delivery = new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = target.Id, Seq = target.Stops.Max(stop => stop.Seq) + 1, LocationId = task.Mission.ToLocationId.Value, Action = TripStopAction.Drop };
-                target.Stops.Add(delivery); db.DispatchPlanStops.Add(delivery);
-            }
-            var used = target.Tasks.Where(value => value.Id != task.Id && value.SlotNo is not null).Select(value => value.SlotNo!.Value).ToHashSet();
-            var slot = Enumerable.Range(1, robot.RobotType.Slots).FirstOrDefault(value => !used.Contains(value));
-            if (slot == 0) return PlanCommandResult.Failure(PlanCommandError.SlotFull);
-            task.Status = DispatchPlanTaskStatus.Assigned; task.PlanTripId = target.Id; task.PlanTrip = target; task.DeliveryPlanStopId = delivery.Id; task.DeliveryPlanStop = delivery; task.SlotNo = slot; task.WaitReason = null;
-            if (oldTrip is not null && oldTrip.Id != target.Id) RemoveEmptyTrip(plan, oldTrip);
-        }
-        Touch(plan, userId, "PLAN_TASK_REASSIGNED");
-        await db.SaveChangesAsync(cancellationToken); if (transaction is not null) await transaction.CommitAsync(cancellationToken);
-        return PlanCommandResult.Success(plan.Id);
+        await RecomposeAsync(plan!, context, assign, robotId is null ? [taskId] : [], 1, cancellationToken);
+        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = clock.GetUtcNow().UtcDateTime, Action = "PLAN_TASK_REASSIGNED", TargetObject = $"Mission:{taskId:D}", ZoneId = plan!.ZoneId });
+        await db.SaveChangesAsync(cancellationToken);
+        return await FinishEditAsync(transaction, plan, floor, cancellationToken);
     }
 
     public async Task<PlanCommandResult> ChangeTaskPriorityAsync(Guid userId, string floor, Guid taskId, string priority, long version, CancellationToken cancellationToken = default)
     {
-        if (!Valid(userId, floor, version) || taskId == Guid.Empty || !Enum.TryParse<MissionPriority>(priority, true, out var value) || !Enum.IsDefined(value)) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
-        await using var transaction = await BeginAsync(cancellationToken); var plan = await LockDraftAsync(floor, cancellationToken);
-        if (plan is null) return PlanCommandResult.Failure(PlanCommandError.NoCurrentPlan); if (plan.Version != version) return PlanCommandResult.Failure(PlanCommandError.VersionConflict);
-        var task = plan.Tasks.SingleOrDefault(item => item.Id == taskId); if (task is null) return PlanCommandResult.Failure(PlanCommandError.TaskNotFound);
-        task.Priority = value; Touch(plan, userId, "PLAN_TASK_PRIORITY_CHANGED"); await db.SaveChangesAsync(cancellationToken); if (transaction is not null) await transaction.CommitAsync(cancellationToken); return PlanCommandResult.Success(plan.Id);
+        if (!Valid(userId, floor, version) || taskId == Guid.Empty) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
+        await using var transaction = await BeginAsync(cancellationToken);
+        var (plan, context, error) = await OpenDraftAsync(floor, version, cancellationToken);
+        if (error is not null) return error;
+        if (!context!.Missions.ContainsKey(taskId)) return PlanCommandResult.Failure(PlanCommandError.TaskNotFound);
+        if (!DatabaseNames.TryParse<MissionPriority>(priority, out var value)) return PlanCommandResult.Failure(PlanCommandError.PriorityInvalid);
+        // Changes the mission itself (setPriority of engine.js), then the order inside the trips is searched again.
+        var mission = await db.Missions.SingleAsync(item => item.Id == taskId, cancellationToken);
+        mission.Priority = value; mission.Version++;
+        context = context.WithPriority(taskId, value);
+        await RecomposeAsync(plan!, context, CurrentAssign(plan!, context), [], 1, cancellationToken);
+        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = clock.GetUtcNow().UtcDateTime, Action = "PLAN_TASK_PRIORITY_CHANGED", TargetObject = $"Mission:{taskId:D}", ZoneId = plan!.ZoneId });
+        await db.SaveChangesAsync(cancellationToken);
+        var result = await FinishEditAsync(transaction, plan, floor, cancellationToken);
+        if (transaction is not null && realtime is not null)
+        {
+            await realtime.PublishTaskUpdatedAsync(floor.Trim(), new MissionRealtimeUpdate(mission.Id, DatabaseNames.Of(mission.Status), null, null, "PLAN_PRIORITY_CHANGED"), cancellationToken);
+            await realtime.PublishQueueChangedAsync(floor.Trim(), await db.CountWaitingAsync(plan.ZoneId, cancellationToken), cancellationToken);
+        }
+        return result;
     }
 
     public async Task<PlanCommandResult> RemoveTripAsync(Guid userId, string floor, Guid robotId, long version, CancellationToken cancellationToken = default)
     {
         if (!Valid(userId, floor, version) || robotId == Guid.Empty) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
-        await using var transaction = await BeginAsync(cancellationToken); var plan = await LockDraftAsync(floor, cancellationToken);
-        if (plan is null) return PlanCommandResult.Failure(PlanCommandError.NoCurrentPlan); if (plan.Version != version) return PlanCommandResult.Failure(PlanCommandError.VersionConflict);
-        var trip = plan.Trips.SingleOrDefault(item => item.RobotId == robotId); if (trip is null) return PlanCommandResult.Failure(PlanCommandError.TaskNotFound);
-        foreach (var task in trip.Tasks.ToList()) SetWaiting(task, "TRIP_REMOVED_MANUALLY"); RemoveEmptyTrip(plan, trip); Touch(plan, userId, "PLAN_TRIP_REMOVED");
-        await db.SaveChangesAsync(cancellationToken); if (transaction is not null) await transaction.CommitAsync(cancellationToken); return PlanCommandResult.Success(plan.Id);
+        await using var transaction = await BeginAsync(cancellationToken);
+        var (plan, context, error) = await OpenDraftAsync(floor, version, cancellationToken);
+        if (error is not null) return error;
+        var trip = plan!.Trips.SingleOrDefault(item => item.RobotId == robotId);
+        if (trip is null) return PlanCommandResult.Failure(PlanCommandError.TripNotFound);
+        var assign = CurrentAssign(plan, context!);
+        var moved = assign.GetValueOrDefault(robotId)?.Select(mission => mission.Id).ToList() ?? [];
+        if (assign.ContainsKey(robotId)) assign[robotId] = [];
+        // dropTrip of engine.js moves the missions one by one, so every mission counts as one manual edit.
+        await RecomposeAsync(plan, context!, assign, [.. moved], Math.Max(1, moved.Count), cancellationToken);
+        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = clock.GetUtcNow().UtcDateTime, Action = "PLAN_TRIP_REMOVED", TargetObject = $"Robot:{robotId:D}", ZoneId = plan.ZoneId });
+        await db.SaveChangesAsync(cancellationToken);
+        return await FinishEditAsync(transaction, plan, floor, cancellationToken);
     }
 
-    public async Task<PlanCommandResult> DiscardCurrentAsync(Guid userId, string floor, long version, CancellationToken cancellationToken = default)
+    public async Task<PlanCommandResult> DiscardCurrentAsync(Guid userId, string floor, long? version, CancellationToken cancellationToken = default)
     {
-        if (!Valid(userId, floor, version)) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
-        await using var transaction = await BeginAsync(cancellationToken); var plan = await LockDraftAsync(floor, cancellationToken);
-        if (plan is null) return PlanCommandResult.Failure(PlanCommandError.NoCurrentPlan); if (plan.Version != version) return PlanCommandResult.Failure(PlanCommandError.VersionConflict);
-        plan.Status = DispatchPlanStatus.Discarded; plan.DiscardedAt = clock.GetUtcNow().UtcDateTime; Touch(plan, userId, "PLAN_DRAFT_DISCARDED");
-        await db.SaveChangesAsync(cancellationToken); if (transaction is not null) await transaction.CommitAsync(cancellationToken); return PlanCommandResult.Success(plan.Id);
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floor) || version <= 0) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
+        await using var transaction = await BeginAsync(cancellationToken);
+        var plan = await LockDraftAsync(floor, cancellationToken);
+        if (plan is null) return PlanCommandResult.Success(null);
+        if (version is { } expected && plan.Version != expected) return PlanCommandResult.Failure(PlanCommandError.VersionConflict);
+        var now = clock.GetUtcNow().UtcDateTime;
+        plan.Status = DispatchPlanStatus.Discarded; plan.DiscardedAt = now; plan.Version++;
+        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "PLAN_DRAFT_DISCARDED", TargetObject = Target(plan), ZoneId = plan.ZoneId });
+        await db.SaveChangesAsync(cancellationToken);
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            await PublishDraftAsync(floor.Trim(), cancellationToken);
+        }
+        return PlanCommandResult.Success(plan.Id);
     }
 
     public async Task<PlanCommandResult> ReleaseCurrentAsync(Guid userId, string floor, long version, CancellationToken cancellationToken = default)
     {
         if (!Valid(userId, floor, version)) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
-        await using var transaction = await BeginAsync(cancellationToken); var plan = await LockDraftAsync(floor, cancellationToken);
-        if (plan is null) return PlanCommandResult.Failure(PlanCommandError.NoCurrentPlan); if (plan.Version != version) return PlanCommandResult.Failure(PlanCommandError.VersionConflict);
-        var assignments = plan.Tasks.Where(task => task.Status == DispatchPlanTaskStatus.Assigned && task.PlanTrip is not null).ToList();
-        if (assignments.Count == 0) return PlanCommandResult.Failure(PlanCommandError.NoAssignedTasks);
-        var now = clock.GetUtcNow().UtcDateTime;
-        var realtimeUpdates = new List<MissionRealtimeUpdate>();
-        var locationIds = assignments.SelectMany(task => task.PlanTrip!.Stops).Select(stop => stop.LocationId).Distinct().ToArray();
-        var locations = await db.Locations.AsNoTracking().Where(location => locationIds.Contains(location.Id))
-            .ToDictionaryAsync(location => location.Id, location => new { location.MapNodeCode, location.Name }, cancellationToken);
-        var nodes = locations.ToDictionary(location => location.Key, location => location.Value.MapNodeCode);
-        foreach (var planTrip in assignments.Select(task => task.PlanTrip!).DistinctBy(trip => trip.Id))
+        await using var transaction = await BeginAsync(cancellationToken);
+        var (plan, context, error) = await OpenDraftAsync(floor, version, cancellationToken);
+        if (error is not null) return error;
+        var trips = plan!.Trips.Where(trip => trip.Tasks.Any(task => task.Status == DispatchPlanTaskStatus.Assigned)).OrderBy(trip => trip.Seq).ToList();
+        if (trips.Count == 0) return PlanCommandResult.Failure(PlanCommandError.NoAssignedTasks);
+
+        // Robots are checked again at the moment of release (docs/01 section 7).
+        var robots = new Dictionary<Guid, Robot>();
+        var stale = new List<string>();
+        foreach (var planTrip in trips)
         {
-            var robot = await db.Robots.FromSqlInterpolated($"SELECT * FROM public.\"Robots\" WHERE \"Id\" = {planTrip.RobotId} FOR UPDATE").SingleOrDefaultAsync(cancellationToken);
-            if (robot is null || robot.ZoneId != plan.ZoneId || !robot.IsAvailableForWork() || !robot.IsConnected || robot.Battery < 20) return PlanCommandResult.Failure(PlanCommandError.PlanStale);
-            var tasks = assignments.Where(task => task.PlanTripId == planTrip.Id).ToList();
-            if (tasks.Any(task => task.Mission.Status is not MissionStatus.Pending and not MissionStatus.Rescheduled || task.Mission.TripId is not null)) return PlanCommandResult.Failure(PlanCommandError.PlanStale);
-            var pickupName = locations[planTrip.Stops.OrderBy(stop => stop.Seq).First().LocationId].Name;
-            var trip = new Trip { Id = Guid.NewGuid(), TripCode = $"TRP-{Guid.NewGuid():N}"[..36].ToUpperInvariant(), ZoneId = plan.ZoneId, RobotId = robot.Id, MapVersionId = planTrip.MapVersionId, DispatchedByUserId = userId, CreatedAt = now, DispatchedAt = now, Status = TripStatus.Dispatched };
+            var robot = await db.LockRobotAsync(planTrip.RobotId, cancellationToken);
+            if (robot is null || robot.ZoneId != plan.ZoneId || !PlanningContext.IsReady(robot, context!.MinBattery)) stale.Add(robot?.RobotCode ?? planTrip.RobotId.ToString("D"));
+            else robots[robot.Id] = robot;
+        }
+        var assignments = trips.SelectMany(trip => trip.Tasks).Where(task => task.Status == DispatchPlanTaskStatus.Assigned).ToList();
+        var missionsChanged = assignments.Any(task => task.Mission.Status is not (MissionStatus.Pending or MissionStatus.Rescheduled) || task.Mission.TripId is not null);
+        if (stale.Count > 0 || missionsChanged)
+        {
+            if (transaction is null) return PlanCommandResult.Failure(PlanCommandError.PlanStale);
+            await transaction.RollbackAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await RedraftStaleAsync(userId, floor.Trim(), stale, cancellationToken);
+        }
+
+        var now = clock.GetUtcNow().UtcDateTime;
+        var locationIds = trips.SelectMany(trip => trip.Stops).Select(stop => stop.LocationId).Distinct().ToArray();
+        var locations = await db.Locations.AsNoTracking().Where(location => locationIds.Contains(location.Id)).ToDictionaryAsync(location => location.Id, cancellationToken);
+        var missionUpdates = new List<MissionRealtimeUpdate>();
+        var tripUpdates = new List<TripRealtimeUpdate>();
+        var logs = new List<ActivityLog>();
+        foreach (var planTrip in trips)
+        {
+            var robot = robots[planTrip.RobotId];
+            var tasks = planTrip.Tasks.Where(task => task.Status == DispatchPlanTaskStatus.Assigned).OrderBy(task => task.SlotNo).ToList();
+            var stops = planTrip.Stops.OrderBy(stop => stop.Seq).ToList();
+            var trip = new Trip { Id = Guid.NewGuid(), TripCode = await db.NextTripCodeAsync(cancellationToken), ZoneId = plan.ZoneId, RobotId = robot.Id, MapVersionId = planTrip.MapVersionId,
+                PlanId = plan.Id, Kind = TripKind.Delivery, DispatchedByUserId = userId, CreatedAt = now, DispatchedAt = now, Status = TripStatus.Dispatched };
             db.Trips.Add(trip);
-            foreach (var stop in planTrip.Stops.OrderBy(stop => stop.Seq)) db.TripStops.Add(new TripStop { Id = Guid.NewGuid(), TripId = trip.Id, Seq = stop.Seq, LocationId = stop.LocationId, Action = stop.Action, Status = TripStopStatus.Pending });
+            foreach (var stop in stops) db.TripStops.Add(new TripStop { Id = Guid.NewGuid(), TripId = trip.Id, Seq = stop.Seq, LocationId = stop.LocationId, Action = stop.Action, Status = TripStopStatus.Pending });
             foreach (var task in tasks)
             {
-                var mission = task.Mission; var from = mission.Status; mission.TripId = trip.Id; mission.SlotNo = task.SlotNo; mission.Status = MissionStatus.Assigned;
-                db.MissionStatusHistories.Add(new MissionStatusHistory { Id = Guid.NewGuid(), MissionId = mission.Id, ChangedAt = now, ChangedByUserId = userId, FromStatus = from, ToStatus = MissionStatus.Assigned, Reason = $"Released from dispatch plan {plan.Id:D}." });
-                realtimeUpdates.Add(new MissionRealtimeUpdate(mission.Id, "ASSIGNED", robot.Id, mission.SlotNo, $"Released from dispatch plan {plan.Id:D}."));
+                var mission = task.Mission; var from = mission.Status;
+                (mission.TripId, mission.SlotNo, mission.Status) = (trip.Id, task.SlotNo, MissionStatus.Assigned);
+                mission.Version++;
+                db.MissionStatusHistories.Add(new MissionStatusHistory { Id = Guid.NewGuid(), MissionId = mission.Id, ChangedAt = now, ChangedByUserId = userId, FromStatus = from, ToStatus = MissionStatus.Assigned, Reason = $"Phát lệnh {plan.PlanCode}" });
+                missionUpdates.Add(new MissionRealtimeUpdate(mission.Id, "ASSIGNED", robot.Id, mission.SlotNo, $"Phát lệnh {plan.PlanCode}"));
             }
             robot.State = RobotState.OnTrip;
-            db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "TRIP_DISPATCHED", TargetObject = $"Trip:{trip.Id:D}", ZoneId = plan.ZoneId, EventKind = "ok",
-                DisplayText = $"{robot.RobotCode} nhận chuyến {trip.TripCode}: lấy hàng ở {pickupName}, {tasks.Count} ngăn, giao {planTrip.Stops.Count(stop => stop.Action == TripStopAction.Drop)} khoa" });
+            logs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "TRIP_DISPATCHED", TargetObject = $"Trip:{trip.Id:D}", ZoneId = plan.ZoneId, EventKind = "ok",
+                DisplayText = $"{robot.RobotCode} nhận chuyến {trip.TripCode}: lấy hàng ở {locations[stops[0].LocationId].Name}, {tasks.Count} ngăn, giao {stops.Count - 1} khoa" });
             db.RobotCommandOutbox.Add(new RobotCommandOutbox
             {
                 Id = Guid.NewGuid(), CommandType = "DISPATCH_TRIP", RobotId = robot.Id, TripId = trip.Id, PlanId = plan.Id,
-                Topic = $"rmms/v1/{robot.RobotCode}/order", PayloadJson = BuildDispatchPayload(trip, robot, planTrip, tasks, nodes),
+                Topic = $"rmms/v1/{robot.RobotCode}/order", PayloadJson = BuildDispatchPayload(trip, robot, stops, tasks, locations, now),
                 Status = RobotCommandOutboxStatus.Pending, AttemptCount = 0, NextAttemptAt = now, CreatedAt = now, UpdatedAt = now
             });
+            tripUpdates.Add(new TripRealtimeUpdate(trip.Id, stops[0].Seq, stops.Select(stop => new TripRealtimeStop(stop.Seq, DatabaseNames.Of(stop.Action), "PENDING")).ToList(),
+                tasks.Select(task => new TripRealtimeSlot(task.MissionId, task.SlotNo, "ASSIGNED")).ToList()));
         }
         plan.Status = DispatchPlanStatus.Released; plan.ReleasedAt = now; plan.ReleasedByUserId = userId; plan.Version++;
-        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "PLAN_RELEASED", TargetObject = $"DispatchPlan:{plan.Id:D}", ZoneId = plan.ZoneId, EventKind = "info",
-            DisplayText = $"Operator phát lệnh {plan.PlanCode}: {assignments.Select(task => task.PlanTripId).Distinct().Count()} chuyến chạy cùng lúc" });
+        logs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "PLAN_RELEASED", TargetObject = Target(plan), ZoneId = plan.ZoneId, EventKind = "info",
+            DisplayText = $"Operator phát lệnh {plan.PlanCode}: {trips.Count} chuyến chạy cùng lúc" });
         if (plan.Tasks.Count(task => task.Status == DispatchPlanTaskStatus.Waiting) is > 0 and var left)
-            db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "PLAN_TASKS_WAITING", TargetObject = $"DispatchPlan:{plan.Id:D}", ZoneId = plan.ZoneId, EventKind = "warn",
+            logs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "PLAN_TASKS_WAITING", TargetObject = Target(plan), ZoneId = plan.ZoneId, EventKind = "warn",
                 DisplayText = $"{left} nhiệm vụ còn chờ robot rảnh" });
+        db.ActivityLogs.AddRange(logs);
         await db.SaveChangesAsync(cancellationToken);
-        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
-        if (transaction is not null && realtime is not null)
+        if (transaction is null) return PlanCommandResult.Success(plan.Id);
+        await transaction.CommitAsync(cancellationToken);
+
+        var code = floor.Trim();
+        if (realtime is not null)
         {
-            foreach (var update in realtimeUpdates) await realtime.PublishTaskUpdatedAsync(floor.Trim(), update, cancellationToken);
-            var waiting = await db.Missions.AsNoTracking().CountAsync(mission => mission.ZoneId == plan.ZoneId && (mission.Status == MissionStatus.Pending || mission.Status == MissionStatus.Rescheduled), cancellationToken);
-            await realtime.PublishQueueChangedAsync(floor.Trim(), waiting, cancellationToken);
+            foreach (var update in missionUpdates) await realtime.PublishTaskUpdatedAsync(code, update, cancellationToken);
+            await realtime.PublishQueueChangedAsync(code, await db.CountWaitingAsync(plan.ZoneId, cancellationToken), cancellationToken);
         }
-        if (transaction is not null && activityRealtime is not null)
-            await activityRealtime.PublishAsync(floor.Trim(), new ActivityRealtimeEvent(now, "PLAN_RELEASED", $"DispatchPlan:{plan.Id:D}", userId), cancellationToken);
+        if (tripRealtime is not null)
+            foreach (var update in tripUpdates) await tripRealtime.PublishUpdatedAsync(code, update, cancellationToken);
+        await PublishDraftAsync(code, cancellationToken);
+        await PublishActivityAsync(code, logs[^1], cancellationToken);
         return PlanCommandResult.Success(plan.Id);
+    }
+
+    /// <summary>release() of engine.js when a robot changed: the plan is made again for the Operator to review, nothing is sent.</summary>
+    private async Task<PlanCommandResult> RedraftStaleAsync(Guid userId, string floor, IReadOnlyList<string> stale, CancellationToken ct)
+    {
+        var redrafted = await CreateFallbackAsync(userId, floor, ct, StaleReason);
+        if (!redrafted.IsSuccess) await DiscardCurrentAsync(userId, floor, null, ct);
+        var zoneId = await db.Zones.Where(zone => zone.Code == floor).Select(zone => zone.Id).SingleAsync(ct);
+        var reason = stale.Count > 0 ? $"{string.Join(", ", stale)} không còn sẵn sàng khi phát lệnh" : "Có nhiệm vụ đã đổi trạng thái khi phát lệnh";
+        var log = new ActivityLog { UserId = userId, Timestamp = clock.GetUtcNow().UtcDateTime, Action = "PLAN_REDRAFTED_ON_RELEASE", TargetObject = $"Zone:{zoneId:D}", ZoneId = zoneId,
+            EventKind = "crit", DisplayText = $"{reason}. Hệ thống đã lập lại kế hoạch, Operator xem lại trước khi phát lệnh." };
+        db.ActivityLogs.Add(log);
+        await db.SaveChangesAsync(ct);
+        await PublishActivityAsync(floor, log, ct);
+        return PlanCommandResult.Failure(PlanCommandError.PlanStale, redrafted.PlanId);
+    }
+
+    private async Task<(DispatchPlan? Plan, PlanningContext? Context, PlanCommandResult? Error)> OpenDraftAsync(string floor, long version, CancellationToken ct)
+    {
+        var plan = await LockDraftAsync(floor, ct);
+        if (plan is null) return (null, null, PlanCommandResult.Failure(PlanCommandError.NoCurrentPlan));
+        if (plan.Version != version) return (null, null, PlanCommandResult.Failure(PlanCommandError.VersionConflict));
+        var zone = await db.Zones.AsNoTracking().SingleAsync(value => value.Id == plan.ZoneId, ct);
+        var context = await PlanningContext.LoadAsync(db, zone, clock.GetUtcNow().UtcDateTime, ct);
+        return context is null ? (null, null, PlanCommandResult.Failure(PlanCommandError.QueueConfigurationInvalid)) : (plan, context, null);
+    }
+
+    private async Task<PlanCommandResult> FinishEditAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction, DispatchPlan plan, string floor, CancellationToken ct)
+    {
+        if (transaction is null) return PlanCommandResult.Success(plan.Id);
+        await transaction.CommitAsync(ct);
+        await PublishDraftAsync(floor.Trim(), ct);
+        return PlanCommandResult.Success(plan.Id);
+    }
+
+    /// <summary>currentAssign() of engine.js: robots of the draft in their order, each with its missions in stop order.</summary>
+    private static Dictionary<Guid, List<PlannerMission>> CurrentAssign(DispatchPlan plan, PlanningContext context)
+    {
+        var known = context.Robots.Select(robot => robot.Id).ToHashSet();
+        var pending = context.Pending.ToDictionary(mission => mission.Id);
+        var assign = plan.CandidateRobotIds.Where(known.Contains).Distinct().ToDictionary(id => id, _ => new List<PlannerMission>());
+        foreach (var trip in plan.Trips.OrderBy(trip => trip.Seq).Where(trip => known.Contains(trip.RobotId)))
+            assign[trip.RobotId] = trip.Tasks.Where(task => task.Status == DispatchPlanTaskStatus.Assigned).OrderBy(task => task.SlotNo)
+                .Select(task => pending.GetValueOrDefault(task.MissionId)).OfType<PlannerMission>().ToList();
+        return assign;
+    }
+
+    /// <summary>replanManual() of engine.js: the assignment is kept, the order inside each trip is searched again.</summary>
+    private async Task RecomposeAsync(DispatchPlan plan, PlanningContext context, Dictionary<Guid, List<PlannerMission>> assign, IReadOnlyCollection<Guid> unassigned, int edits, CancellationToken ct)
+    {
+        var evaluation = context.Planner().Evaluate(assign, fixedOrder: false);
+        // Rows are removed and saved first: trips and stops have unique numbers inside the draft.
+        db.DispatchPlanTasks.RemoveRange(plan.Tasks);
+        foreach (var trip in plan.Trips) db.DispatchPlanStops.RemoveRange(trip.Stops);
+        db.DispatchPlanTrips.RemoveRange(plan.Trips);
+        await db.SaveChangesAsync(ct);
+        plan.Tasks.Clear(); plan.Trips.Clear();
+        Write(plan, context, evaluation, unassigned);
+        plan.ManualEditCount += edits; plan.Version++;
+    }
+
+    private void Write(DispatchPlan plan, PlanningContext context, PlanEvaluation evaluation, IReadOnlyCollection<Guid> unassigned)
+    {
+        var now = context.Settings.Now;
+        (plan.LateMinutes, plan.Score, plan.EstimatedDistanceM, plan.EstimatedDurationSec) = (Round(evaluation.Late), Round(evaluation.Sum), Round(evaluation.DistanceM), Seconds(evaluation.Finish, now));
+        var sequence = 1;
+        foreach (var planned in evaluation.Trips)
+        {
+            var trip = new DispatchPlanTrip { Id = Guid.NewGuid(), PlanId = plan.Id, RobotId = planned.RobotId, MapVersionId = context.Map!.Id, PickupLocationId = context.LocationsByNode[planned.Pickup],
+                Seq = sequence++, EstimatedStartAt = now, EstimatedEndAt = planned.Back, EstimatedDistanceM = Round(planned.DistanceM) };
+            Add(plan.Trips, trip, db.DispatchPlanTrips);
+            var pickup = new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = trip.Id, Seq = 1, LocationId = trip.PickupLocationId!.Value, Action = TripStopAction.Pickup, EstimatedArrivedAt = planned.PickupAt };
+            Add(trip.Stops, pickup, db.DispatchPlanStops);
+            // mkStops(): one pickup, then one stop per department; compartments for the same department in a row share the stop.
+            DispatchPlanStop? last = null; var slot = 1;
+            foreach (var mission in planned.Missions)
+            {
+                var delivery = evaluation.Deliveries[mission.Id];
+                var location = context.LocationsByNode[mission.Dest];
+                if (last?.LocationId != location)
+                {
+                    last = new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = trip.Id, Seq = trip.Stops.Count + 1, LocationId = location, Action = TripStopAction.Drop, EstimatedArrivedAt = delivery.Done };
+                    Add(trip.Stops, last, db.DispatchPlanStops);
+                }
+                var task = new DispatchPlanTask { Id = Guid.NewGuid(), PlanId = plan.Id, MissionId = mission.Id, PlanTripId = trip.Id, DeliveryPlanStopId = last.Id, Status = DispatchPlanTaskStatus.Assigned,
+                    SlotNo = slot++, Priority = mission.Priority, EstimatedDeliveryAt = delivery.Done, LateReason = evaluation.Reasons.GetValueOrDefault(mission.Id)?.Why };
+                Add(plan.Tasks, task, db.DispatchPlanTasks);
+                Add(trip.Tasks, task, null);
+            }
+        }
+        foreach (var id in evaluation.Waiting)
+        {
+            var delivery = evaluation.Deliveries[id];
+            var reason = unassigned.Contains(id) ? "MANUALLY_UNASSIGNED" : delivery.WaitsForType is null ? "PICKUP_LOCATION_NOT_CONFIGURED" : "NO_AVAILABLE_ROBOT";
+            Add(plan.Tasks, new DispatchPlanTask { Id = Guid.NewGuid(), PlanId = plan.Id, MissionId = id, Status = DispatchPlanTaskStatus.Waiting, Priority = context.Missions[id].Priority,
+                WaitReason = reason, EstimatedDeliveryAt = delivery.Done, LateReason = evaluation.Reasons.GetValueOrDefault(id)?.Why }, db.DispatchPlanTasks);
+        }
+    }
+
+    private static void Add<T>(ICollection<T> collection, T item, DbSet<T>? set) where T : class
+    {
+        collection.Add(item);
+        set?.Add(item);
+    }
+
+    private async Task PublishDraftAsync(string floor, CancellationToken ct)
+    {
+        if (planRealtime is not null) await planRealtime.PublishDraftedAsync(floor, ct);
+    }
+
+    private async Task PublishActivityAsync(string floor, ActivityLog log, CancellationToken ct)
+    {
+        if (activityRealtime is not null) await activityRealtime.PublishAsync(floor, new ActivityRealtimeEvent(log.Timestamp, log.Action, log.TargetObject, log.UserId), ct);
     }
 
     private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginAsync(CancellationToken ct) => db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
     private async Task<DispatchPlan?> LockDraftAsync(string floor, CancellationToken ct) => await db.DispatchPlans.FromSqlInterpolated($"SELECT p.* FROM public.\"DispatchPlans\" p JOIN public.\"Zones\" z ON z.\"Id\" = p.\"ZoneId\" WHERE p.\"Status\" = 'DRAFT'::public.dispatch_plan_status AND z.\"Code\" = {floor.Trim()} FOR UPDATE OF p")
-        .Include(plan => plan.Trips).ThenInclude(trip => trip.Stops).Include(plan => plan.Trips).ThenInclude(trip => trip.Tasks).Include(plan => plan.Tasks).ThenInclude(task => task.Mission).ThenInclude(mission => mission.MissionType).Include(plan => plan.Tasks).ThenInclude(task => task.Mission).ThenInclude(mission => mission.Item).AsSplitQuery().SingleOrDefaultAsync(ct);
+        .Include(plan => plan.Trips).ThenInclude(trip => trip.Stops).Include(plan => plan.Trips).ThenInclude(trip => trip.Tasks).Include(plan => plan.Tasks).ThenInclude(task => task.Mission).ThenInclude(mission => mission.Item).AsSplitQuery().SingleOrDefaultAsync(ct);
     private static bool Valid(Guid userId, string floor, long version) => userId != Guid.Empty && !string.IsNullOrWhiteSpace(floor) && version > 0;
-    private static void SetWaiting(DispatchPlanTask task, string reason) { task.Status = DispatchPlanTaskStatus.Waiting; task.PlanTripId = null; task.PlanTrip = null; task.DeliveryPlanStopId = null; task.DeliveryPlanStop = null; task.SlotNo = null; task.WaitReason = reason; }
-    private void RemoveEmptyTrip(DispatchPlan plan, DispatchPlanTrip? trip) { if (trip is null || trip.Tasks.Any(task => task.Status == DispatchPlanTaskStatus.Assigned)) return; db.DispatchPlanStops.RemoveRange(trip.Stops); db.DispatchPlanTrips.Remove(trip); plan.Trips.Remove(trip); }
-    private void Touch(DispatchPlan plan, Guid userId, string action) { plan.ManualEditCount++; plan.Version++; db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = clock.GetUtcNow().UtcDateTime, Action = action, TargetObject = $"DispatchPlan:{plan.Id:D}" }); }
+    private static string Target(DispatchPlan plan) => $"DispatchPlan:{plan.Id:D}";
+    private static decimal Round(double value) => Math.Round((decimal)value, 2);
+    private static int Seconds(DateTime at, DateTime now) => (int)Math.Max(0, (at - now).TotalSeconds);
+
     // contracts/mqtt.md names the delivery stop DELIVER; DROP is only the database name.
     private static string ToMqttAction(TripStopAction action) => action switch
     {
@@ -241,21 +412,27 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         TripStopAction.Return => "RETURN",
         _ => throw new ArgumentOutOfRangeException(nameof(action))
     };
-    private static string BuildDispatchPayload(Trip trip, Robot robot, DispatchPlanTrip planTrip, IReadOnlyList<DispatchPlanTask> tasks, IReadOnlyDictionary<Guid, string> nodeCodes)
+
+    private static string BuildDispatchPayload(Trip trip, Robot robot, IReadOnlyList<DispatchPlanStop> stops, IReadOnlyList<DispatchPlanTask> tasks, IReadOnlyDictionary<Guid, Location> locations, DateTime now)
     {
         var payload = new
         {
             orderId = trip.TripCode,
             robotId = robot.RobotCode,
             mapVersionId = trip.MapVersionId,
-            stops = planTrip.Stops.OrderBy(stop => stop.Seq).Select(stop => new
+            issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
+            stops = stops.Select(stop => new
             {
                 seq = stop.Seq,
-                nodeId = nodeCodes[stop.LocationId],
+                nodeId = locations[stop.LocationId].MapNodeCode,
                 action = ToMqttAction(stop.Action),
                 taskIds = (stop.Action == TripStopAction.Pickup ? tasks : tasks.Where(task => task.DeliveryPlanStopId == stop.Id)).Select(task => task.Mission.MissionCode).ToList()
             }).ToList(),
-            compartments = tasks.OrderBy(task => task.SlotNo).Select(task => new { slot = task.SlotNo, taskId = task.Mission.MissionCode, item = task.Mission.ItemCodeSnapshot ?? task.Mission.Item?.Code, qty = task.Mission.Quantity }).ToList()
+            compartments = tasks.Select(task => new
+            {
+                slot = task.SlotNo, taskId = task.Mission.MissionCode, item = task.Mission.ItemCodeSnapshot ?? task.Mission.Item?.Code, qty = task.Mission.Quantity,
+                expectedKg = task.Mission.WeightKgSnapshot
+            }).ToList()
         };
         return JsonSerializer.Serialize(payload);
     }

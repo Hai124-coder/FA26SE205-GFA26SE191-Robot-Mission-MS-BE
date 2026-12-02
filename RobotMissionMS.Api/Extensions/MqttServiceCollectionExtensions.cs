@@ -1,3 +1,4 @@
+using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Mqtt;
 
 namespace RobotMissionMS.Api.Extensions;
@@ -13,6 +14,7 @@ public static class MqttServiceCollectionExtensions
         services.AddSingleton<RobotLiveStore>();
         services.AddSingleton<RobotLiveCatalog>();
         services.AddSingleton<RobotLivePublisher>();
+        services.AddScoped<FrontendRobotLookup>();
         services.AddSingleton<RobotEventQueue>();
         services.AddHostedService<RobotCommandOutboxWorker>();
         services.AddHostedService<RobotCatalogWorker>();

@@ -2,13 +2,15 @@ using System.Data;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Business.Features.Trips.Services;
 
-public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtimePublisher? realtime = null, IMissionRealtimePublisher? missionRealtime = null, IActivityRealtimePublisher? activityRealtime = null) : ITripExecutionService
+public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtimePublisher? realtime = null, IMissionRealtimePublisher? missionRealtime = null,
+    IActivityRealtimePublisher? activityRealtime = null, IPlanCommandService? plans = null) : ITripExecutionService
 {
     public async Task<TripExecutionResult> ApplyAsync(TripExecutionEvent input, CancellationToken cancellationToken = default)
     {
@@ -58,6 +60,8 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         var activity = Activity(input, trip, at);
         if (stateChanged && transaction is not null && activityRealtime is not null)
             await activityRealtime.PublishAsync(trip.Zone.Code, activity ?? new ActivityRealtimeEvent(at, $"TRIP_{DatabaseName(input.Type)}", $"Trip:{trip.Id:D}", null), cancellationToken);
+        if (transaction is not null && plans is not null && previousTripStatus != TripStatus.Completed && trip.Status == TripStatus.Completed && trip.Robot.State == RobotState.Available)
+            await plans.AutoDraftAsync(trip.RobotId, cancellationToken);
         return result;
     }
 
@@ -66,6 +70,12 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         if (trip.Status == TripStatus.InProgress) return TripExecutionResult.Success();
         if (trip.Status != TripStatus.Dispatched) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
         trip.Status = TripStatus.InProgress; trip.StartedAt ??= at;
+        // A route trip (waste, cleaning) has no pickup: its mission runs from the start.
+        foreach (var mission in RouteMissions(trip).Where(value => value.Status == MissionStatus.Assigned))
+        {
+            mission.Status = MissionStatus.InProgress; mission.StartedAt ??= at;
+            AddHistory(mission, MissionStatus.Assigned, at, "ROBOT_ROUTE_STARTED");
+        }
         return TripExecutionResult.Success();
     }
 
@@ -136,14 +146,20 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
     {
         if (trip.Status == TripStatus.Completed) return TripExecutionResult.Success();
         if (trip.Status != TripStatus.InProgress) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
-        if (trip.Missions.Any(value => !IsFinished(value))) return TripExecutionResult.Failure(TripExecutionError.MissionNotCompleted);
         if (trip.TripStops.Any(value => value.Status != TripStopStatus.Done)) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
+        foreach (var mission in RouteMissions(trip).Where(value => value.Status == MissionStatus.InProgress))
+        {
+            mission.Status = MissionStatus.Completed; mission.CompletedAt ??= at;
+            AddHistory(mission, MissionStatus.InProgress, at, "ROBOT_ROUTE_COMPLETED");
+        }
+        if (trip.Missions.Any(value => !IsFinished(value))) return TripExecutionResult.Failure(TripExecutionError.MissionNotCompleted);
         trip.Status = TripStatus.Completed; trip.CompletedAt ??= at;
         // Until the RETURN stop exists, cargo nobody took leaves the robot at its station, where the trip ends.
         foreach (var mission in trip.Missions.Where(value => value.OnboardSince is not null)) { mission.OnboardSince = null; mission.ReturnedAt = at; }
         return TripExecutionResult.Success();
     }
 
+    private static IEnumerable<Mission> RouteMissions(Trip trip) => trip.Kind is TripKind.Waste or TripKind.Clean ? trip.Missions : [];
     private static TripStop? FindStop(Trip trip, int? sequence) => sequence is null ? null : trip.TripStops.SingleOrDefault(value => value.Seq == sequence.Value);
     private static string? MissionReason(TripExecutionEventType type) => type switch
     {

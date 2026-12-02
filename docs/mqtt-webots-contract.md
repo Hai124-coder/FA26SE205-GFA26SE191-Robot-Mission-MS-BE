@@ -38,9 +38,10 @@ bản ghi này tới `rmms/v1/{robotCode}/order`.
 
 ```json
 {
-  "orderId": "TRP-EXAMPLE-001",
+  "orderId": "CH-100",
   "robotId": "MED-01",
   "mapVersionId": "7a7d6b41-3b68-4c76-8be8-e16c4aa07d04",
+  "issuedAt": "2026-12-02T03:00:00+00:00",
   "stops": [
     {
       "seq": 1,
@@ -60,7 +61,8 @@ bản ghi này tới `rmms/v1/{robotCode}/order`.
       "slot": 1,
       "taskId": "MS-001",
       "item": "TH-NACL",
-      "qty": 8
+      "qty": 8,
+      "expectedKg": 4
     }
   ]
 }
@@ -69,7 +71,9 @@ bản ghi này tới `rmms/v1/{robotCode}/order`.
 Điểm giao luôn gửi là `DELIVER` (trong database là `DROP`). `DROP` là tên cũ: robot nhận lệnh có `DROP` vẫn hiểu là điểm giao,
 backend nhận `STOP_DONE` có `action: DROP` vẫn xử lý được vì lấy loại điểm dừng từ database theo `stopSeq`.
 
-`orderId` là `TripCode`, không phải GUID của Trip. `nodeId` là `MapNodeCode`
+`orderId` là `TripCode` (`CH-100`…, script 025), không phải GUID của Trip. `issuedAt` (giờ phát lệnh) và `expectedKg` (kg của ngăn,
+theo mock) là trường thêm ở phiên 5c; robot không bắt buộc đọc. Chuyến định kỳ (gom rác, lau) gửi cùng dạng, mọi điểm là `ROUTE_POINT`,
+`compartments` rỗng. `nodeId` là `MapNodeCode`
 của điểm đến. `taskIds` và `taskId` dùng `MissionCode`, theo payload backend
 hiện tại. `mapVersionId` là trường mở rộng hợp lệ để controller kiểm tra rằng
 bản đồ Webots phù hợp với bản đồ đã phát hành.
@@ -126,7 +130,8 @@ Dạng tin, quy tắc và bảng xử lý: `contracts/mqtt.md` mục 2 tới 3. 
   `by: TIMER` điểm dừng không biết ngăn (lệnh không có `compartments`, robot rác, robot lau), robot đứng cứng 5 giây.
 - `COMMAND_DONE`: backend hiện **chỉ ghi log**. Outbox thành SENT khi broker nhận tin; đánh dấu outbox đã giao theo
   `COMMAND_DONE` là việc của Giai đoạn 6.
-- `event` có `orderId`. ARRIVED và RETURNED do backend tự suy từ `state`, không nhận từ broker.
+- `event` có `orderId`. STARTED (tin `MOVING` đầu tiên của một `orderId`), ARRIVED và RETURNED do backend tự suy từ `state`,
+  không nhận từ broker.
 - `connection` `OFFLINE`: mất kết nối ngay. `ONLINE`: chờ tin `state` kế tiếp.
 
 ## 7. Toạ độ

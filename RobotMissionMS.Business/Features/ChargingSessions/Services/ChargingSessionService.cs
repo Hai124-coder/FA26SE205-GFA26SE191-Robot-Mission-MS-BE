@@ -46,7 +46,8 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
         if (!robot.IsAvailableForWork()) return ChargingSessionCommandResult.Failure(ChargingSessionCommandError.RobotNotAvailable);
 
         var session = new ChargingSession { Id = Guid.NewGuid(), RobotId = robotId, ChargingStationId = stationId, QueuedAt = now, Status = ChargingSessionStatus.Queued };
-        robot.State = RobotState.OnTrip;
+        // Not ON_TRIP (A11): no trip will ever end it. The session follows what the robot reports (FollowRobotAsync).
+        robot.State = RobotState.Charging;
         db.ChargingSessions.Add(session);
         db.ActivityLogs.Add(new ActivityLog { UserId = actorUserId, Timestamp = now, Action = "CHARGING_SESSION_QUEUED", TargetObject = $"ChargingSession:{session.Id:D}" });
         await db.SaveChangesAsync(cancellationToken);
@@ -98,8 +99,8 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
         await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
         var session = await LoadSessionForUpdateAsync(sessionId, cancellationToken);
         if (session is null) return ChargingSessionCommandResult.Failure(ChargingSessionCommandError.SessionNotFound);
-        if (session.Status != ChargingSessionStatus.Charging
-            && !(session.Status == ChargingSessionStatus.Queued && finalStatus == ChargingSessionStatus.Interrupted))
+        // A queued session may also complete: the robot reported it is idle at its station, with nothing left to charge.
+        if (session.Status is not (ChargingSessionStatus.Charging or ChargingSessionStatus.Queued))
             return ChargingSessionCommandResult.Failure(ChargingSessionCommandError.SessionNotCharging);
 
         session.Status = finalStatus;
@@ -111,6 +112,24 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
         await db.SaveChangesAsync(cancellationToken);
         if (transaction is not null) await transaction.CommitAsync(cancellationToken);
         return ChargingSessionCommandResult.Success(ToResponse(session, now));
+    }
+
+    public async Task<bool> FollowRobotAsync(Guid robotId, string reportedStatus, int battery, DateTime now, CancellationToken cancellationToken = default)
+    {
+        var session = await db.ChargingSessions.AsNoTracking().Where(x => x.RobotId == robotId && (x.Status == ChargingSessionStatus.Queued || x.Status == ChargingSessionStatus.Charging))
+            .OrderByDescending(x => x.QueuedAt).Select(x => new { x.Id, x.Status }).FirstOrDefaultAsync(cancellationToken);
+        if (session is null) return false;
+        var level = Math.Clamp(battery, 0, 100);
+        switch (reportedStatus)
+        {
+            case "CHARGING":
+                if (session.Status == ChargingSessionStatus.Queued) await StartAsync(session.Id, now, cancellationToken);
+                return false;
+            case "IDLE":
+                return (await CompleteAsync(session.Id, level, now, cancellationToken)).IsSuccess;
+            default:
+                return (await InterruptAsync(session.Id, level, now, cancellationToken)).IsSuccess;
+        }
     }
 
     private async Task<ChargingSession?> LoadSessionForUpdateAsync(Guid sessionId, CancellationToken ct)

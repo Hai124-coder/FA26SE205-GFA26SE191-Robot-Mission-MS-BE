@@ -5,6 +5,7 @@ using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Errors;
 using RobotMissionMS.Api.Realtime;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.Business.Features.Trips.Services;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
@@ -55,6 +56,7 @@ builder.Services.AddSingleton<IUserConnections>(services => services.GetRequired
 builder.Services.AddSingleton<IOperationsRealtimePublisher, OperationsRealtimePublisher>();
 builder.Services.AddSingleton<IRobotStateRealtimePublisher, OperationsRobotRealtimePublisher>();
 builder.Services.AddScoped<ITripRealtimePublisher, OperationsTripRealtimePublisher>();
+builder.Services.AddScoped<IPlanRealtimePublisher, OperationsPlanRealtimePublisher>();
 builder.Services.AddScoped<IMissionRealtimePublisher, OperationsMissionRealtimePublisher>();
 builder.Services.AddScoped<IActivityRealtimePublisher, OperationsActivityRealtimePublisher>();
 builder.Services.AddScoped<IIncidentRealtimePublisher, OperationsIncidentRealtimePublisher>();

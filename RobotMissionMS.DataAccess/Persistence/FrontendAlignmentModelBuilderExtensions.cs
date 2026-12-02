@@ -3,7 +3,7 @@ using RobotMissionMS.DataAccess.Entities;
 
 namespace RobotMissionMS.DataAccess.Persistence;
 
-/// <summary>Mapping for migrations 017-020 and 024. Expression and filtered indexes of 018 exist only in SQL.</summary>
+/// <summary>Mapping for migrations 017-020, 024 and 025. Expression and filtered indexes of 018 exist only in SQL.</summary>
 internal static class FrontendAlignmentModelBuilderExtensions
 {
     public static void ConfigureFrontendAlignment(this ModelBuilder modelBuilder)
@@ -43,6 +43,7 @@ internal static class FrontendAlignmentModelBuilderExtensions
         modelBuilder.Entity<Trip>(entity =>
         {
             entity.Property(x => x.Kind).HasColumnType("trip_kind").HasDefaultValueSql("'DELIVERY'::trip_kind");
+            entity.Property(x => x.TripCode).HasDefaultValueSql("('CH-' || nextval('public.\"TripCode_seq\"'))");
             entity.HasIndex(x => x.PlanId, "Trips_PlanId_idx");
             entity.HasOne(x => x.Plan).WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("Trips_PlanId_fkey");
         });
@@ -61,6 +62,7 @@ internal static class FrontendAlignmentModelBuilderExtensions
             entity.Property(x => x.BaselineScore).HasPrecision(14, 4);
             entity.Property(x => x.LateMinutes).HasPrecision(10, 2);
             entity.Property(x => x.BaselineLateMinutes).HasPrecision(10, 2);
+            entity.Property(x => x.CandidateRobotIds).HasDefaultValueSql("'{}'::uuid[]");
         });
         modelBuilder.Entity<DispatchPlanTask>().Property(x => x.Explanation).HasMaxLength(1000);
         modelBuilder.Entity<Alert>(entity =>

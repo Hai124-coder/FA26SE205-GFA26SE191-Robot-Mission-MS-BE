@@ -44,11 +44,23 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         var mission = new Mission { Id = Guid.NewGuid(), MissionCode = $"SCH-{suffix}", MissionTypeId = run.Schedule.MissionTypeId,
             ZoneId = run.Schedule.ZoneId, ScheduleId = run.ScheduleId, ScheduledFor = run.ScheduledFor, Status = MissionStatus.Assigned,
             Priority = MissionPriority.Normal, CreatedAt = now, Note = "Created from scheduled route." };
-        var trip = new Trip { Id = Guid.NewGuid(), TripCode = $"STR-{suffix}", ZoneId = run.Schedule.ZoneId, RobotId = robot.Id,
-            MapVersionId = map.Id, Status = TripStatus.Planned, CreatedAt = now };
+        var trip = new Trip { Id = Guid.NewGuid(), TripCode = await db.NextTripCodeAsync(cancellationToken), ZoneId = run.Schedule.ZoneId, RobotId = robot.Id,
+            MapVersionId = map.Id, Kind = requiredType == "WASTE_CART" ? TripKind.Waste : TripKind.Clean, Status = TripStatus.Dispatched, CreatedAt = now, DispatchedAt = now };
         foreach (var stop in snapshot.Stops.OrderBy(x => x.Seq))
             trip.TripStops.Add(new TripStop { Id = Guid.NewGuid(), TripId = trip.Id, Seq = stop.Seq,
                 LocationId = locations.Single(x => x.Code == stop.Code).Id, Action = TripStopAction.RoutePoint, Status = TripStopStatus.Pending });
+        // The robot only moves once it gets the order (A6): it goes through the same outbox as a delivery.
+        var order = new
+        {
+            orderId = trip.TripCode, robotId = robot.RobotCode, mapVersionId = map.Id, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
+            stops = snapshot.Stops.OrderBy(x => x.Seq).Select(x => new { seq = x.Seq, nodeId = locations.Single(l => l.Code == x.Code).MapNodeCode, action = "ROUTE_POINT", taskIds = new[] { mission.MissionCode } }).ToList(),
+            compartments = Array.Empty<object>()
+        };
+        db.RobotCommandOutbox.Add(new RobotCommandOutbox
+        {
+            Id = Guid.NewGuid(), CommandType = "DISPATCH_TRIP", RobotId = robot.Id, TripId = trip.Id, Topic = $"rmms/v1/{robot.RobotCode}/order",
+            PayloadJson = JsonSerializer.Serialize(order), Status = RobotCommandOutboxStatus.Pending, AttemptCount = 0, NextAttemptAt = now, CreatedAt = now, UpdatedAt = now
+        });
         mission.TripId = trip.Id; robot.State = RobotState.OnTrip; run.MissionId = mission.Id; run.Status = ScheduleRunStatus.MissionCreated;
         run.LastEvaluatedAt = now; run.CompletedAt = now;
         db.Missions.Add(mission); db.Trips.Add(trip);

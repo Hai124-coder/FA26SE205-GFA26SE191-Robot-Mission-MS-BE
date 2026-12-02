@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Business.Features.Auth.Services;
+using RobotMissionMS.Business.Features.ChargingSessions.Services;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.Business.Features.Requests.Services;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.Users.Services;
@@ -9,7 +11,15 @@ namespace RobotMissionMS.Api.Contracts;
 /// <summary>Error code (type) and Vietnamese sentence (detail) of a ProblemDetails, same words as the frontend mock.</summary>
 public sealed record FrontendProblem(int Status, string Code, string Detail)
 {
-    private ProblemDetails ToDetails() => new() { Type = Code, Status = Status, Detail = Detail };
+    /// <summary>Extra members of the ProblemDetails, for example the new draft that comes with PLAN_STALE.</summary>
+    public IReadOnlyDictionary<string, object?>? Extensions { get; init; }
+
+    private ProblemDetails ToDetails()
+    {
+        var details = new ProblemDetails { Type = Code, Status = Status, Detail = Detail };
+        foreach (var (key, value) in Extensions ?? new Dictionary<string, object?>()) details.Extensions[key] = value;
+        return details;
+    }
 
     public ObjectResult ToResult() => new(ToDetails()) { StatusCode = Status, ContentTypes = { "application/problem+json" } };
 
@@ -108,6 +118,51 @@ public static class FrontendProblems
         UserError.ProtectedAdminLock => new(400, "ADMIN_FIXED", "Không khoá được tài khoản Administrator cố định"),
         UserError.ProtectedDelete => new(400, "ADMIN_FIXED", "Không thể xoá tài khoản này"),
         UserError.UseChangePassword => new(400, "USE_CHANGE_PASSWORD", "Dùng “Đổi mật khẩu” cho tài khoản của bạn"),
+        _ => throw new ArgumentOutOfRangeException(nameof(error))
+    };
+
+    public static readonly FrontendProblem PlanNotFound = new(404, "PLAN_NOT_FOUND", "Chưa có kế hoạch nháp");
+    public static readonly FrontendProblem PlanStale = new(409, "PLAN_STALE", "Có robot không còn sẵn sàng. Hệ thống đã lập lại kế hoạch, hãy xem lại trước khi phát lệnh.");
+
+    public static FrontendProblem From(PlanReadError error) => error switch
+    {
+        PlanReadError.InvalidQuery => Validation,
+        PlanReadError.NotFound => NotFound,
+        PlanReadError.FloorForbidden => FloorForbidden,
+        _ => throw new ArgumentOutOfRangeException(nameof(error))
+    };
+
+    /// <summary>Codes and sentences of plans.js and moveTask() of engine.js. A wrong robot type is told together with BR-10, as in the mock.</summary>
+    public static FrontendProblem From(PlanCommandResult result) => result.Error switch
+    {
+        PlanCommandError.InvalidRequest => Validation,
+        PlanCommandError.FloorNotFound => FloorNotFound,
+        PlanCommandError.FloorInactive => new(409, "FLOOR_INACTIVE", "Tầng này đang ngừng hoạt động"),
+        PlanCommandError.QueueConfigurationInvalid => new(409, "CONFIG_INVALID", "Cấu hình điều phối chưa đủ. Báo Administrator kiểm tra màn Luật hệ thống."),
+        PlanCommandError.NoCurrentPlan => PlanNotFound,
+        PlanCommandError.TaskNotFound => TaskNotFound,
+        PlanCommandError.TripNotFound => new(404, "NOT_FOUND", "Chuyến này không còn trong kế hoạch"),
+        PlanCommandError.PriorityInvalid => new(400, "VALIDATION", "Ưu tiên không hợp lệ"),
+        PlanCommandError.NoPendingTasks => new(409, "NO_PENDING_TASKS", "Không có nhiệm vụ chờ điều phối"),
+        PlanCommandError.RobotNotInPlan => new(409, "PLAN_ROBOT_NOT_IN_PLAN", $"{result.RobotCode} không có trong kế hoạch này"),
+        PlanCommandError.SlotFull => new(409, "BR-11_SLOT_FULL", $"{result.RobotCode} đã đầy {result.Slots} ngăn (BR-11)"),
+        PlanCommandError.PickupMismatch => new(409, "BR-10_PICKUP_MISMATCH", $"{result.RobotCode} đang chở hàng từ điểm lấy khác (BR-10) hoặc sai loại robot (BR-13)"),
+        PlanCommandError.MapNotPublished => MapNotPublished,
+        PlanCommandError.VersionConflict => ConcurrentUpdate,
+        PlanCommandError.PlanStale => PlanStale,
+        PlanCommandError.NoAssignedTasks => new(409, "PLAN_EMPTY", "Kế hoạch chưa có chuyến nào"),
+        _ => throw new ArgumentOutOfRangeException(nameof(result))
+    };
+
+    /// <summary>Sending a robot to charge (A11).</summary>
+    public static FrontendProblem From(ChargingSessionCommandError error) => error switch
+    {
+        ChargingSessionCommandError.RobotNotFound => new(404, "NOT_FOUND", "Không tìm thấy robot"),
+        ChargingSessionCommandError.RobotHasNoHomeStation => new(409, "ROBOT_HOME_CHARGING_STATION_NOT_CONFIGURED", "Robot chưa có trạm sạc nhà"),
+        ChargingSessionCommandError.RobotNotAvailable => new(409, "ROBOTS_NOT_AVAILABLE", "Chỉ gửi đi sạc được robot đang sẵn sàng"),
+        ChargingSessionCommandError.ActiveSessionExists => new(409, "ROBOT_CHARGING_SESSION_IN_PROGRESS", "Robot đang có lượt sạc"),
+        ChargingSessionCommandError.StationNotFound or ChargingSessionCommandError.FloorMismatch or ChargingSessionCommandError.StationUnavailable
+            or ChargingSessionCommandError.StationAtCapacity => new(409, "CHARGING_STATION_UNAVAILABLE", "Trạm sạc của robot đang không dùng được"),
         _ => throw new ArgumentOutOfRangeException(nameof(error))
     };
 

@@ -75,6 +75,8 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
     private static List<RobotEventMessage> Derive(RobotStateMessage? previous, RobotStateMessage state)
     {
         var events = new List<RobotEventMessage>();
+        if (state.Status == "MOVING" && state.OrderId is not null && (previous?.OrderId != state.OrderId || previous.Status is "IDLE" or "CHARGING"))
+            events.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "STARTED", state.OrderId));
         var sameStop = previous?.Status == "AT_STOP" && previous.OrderId == state.OrderId && previous.AtStopSeq == state.AtStopSeq;
         if (state.Status == "AT_STOP" && state.AtStopSeq is not null && state.OrderId is not null && !sameStop)
             events.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "ARRIVED", state.OrderId, state.AtStopSeq));

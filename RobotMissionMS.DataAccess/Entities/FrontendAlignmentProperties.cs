@@ -2,7 +2,7 @@ using RobotMissionMS.DataAccess.Enums;
 
 namespace RobotMissionMS.DataAccess.Entities;
 
-// Columns and tables added by migrations 017-020 and 024.
+// Columns and tables added by migrations 017-020, 024 and 025.
 public partial class Location
 {
     public double? RectX { get; set; }
@@ -91,6 +91,9 @@ public partial class DispatchPlan
     public decimal? BaselineScore { get; set; }
     public decimal? LateMinutes { get; set; }
     public decimal? BaselineLateMinutes { get; set; }
+    public int? BaselineLateCount { get; set; }
+    /// <summary>Robots that were ready when the draft was made; a task can be moved only to one of them.</summary>
+    public Guid[] CandidateRobotIds { get; set; } = [];
 }
 
 public partial class DispatchPlanTask

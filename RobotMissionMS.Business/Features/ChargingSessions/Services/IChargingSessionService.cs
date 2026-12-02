@@ -11,6 +11,12 @@ public interface IChargingSessionService
     Task<ChargingSessionCommandResult> StartAsync(Guid sessionId, DateTime now, CancellationToken cancellationToken = default);
     Task<ChargingSessionCommandResult> CompleteAsync(Guid sessionId, int batteryAtEnd, DateTime now, CancellationToken cancellationToken = default);
     Task<ChargingSessionCommandResult> InterruptAsync(Guid sessionId, int batteryAtEnd, DateTime now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Moves the open session of a robot along with the status the robot reports (no MQTT charge command exists): CHARGING starts it,
+    /// IDLE completes it, any other status interrupts it. True when a session ended, so the robot may be free again.
+    /// </summary>
+    Task<bool> FollowRobotAsync(Guid robotId, string reportedStatus, int battery, DateTime now, CancellationToken cancellationToken = default);
 }
 
 public enum ChargingSessionReadError { InvalidQuery }

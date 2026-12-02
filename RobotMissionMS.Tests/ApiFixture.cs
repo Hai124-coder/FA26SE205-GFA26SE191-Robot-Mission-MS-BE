@@ -105,7 +105,7 @@ public sealed class ApiFixture : IAsyncLifetime
         await DbAsync(db => new ReferenceDataSeeder(db, Password).RunAsync());
     }
 
-    /// <summary>Removes every mission, request, import, plan and trip, and makes the seeded robots ready to work.</summary>
+    /// <summary>Removes every mission, request, import, plan, trip, schedule and charging session, and makes the seeded robots ready to work.</summary>
     public async Task ClearOperationsAsync()
     {
         Clock.Offset = TimeSpan.Zero;
@@ -113,10 +113,12 @@ public sealed class ApiFixture : IAsyncLifetime
         {
             await db.Database.ExecuteSqlRawAsync("""
                 TRUNCATE public."Missions", public."Requests", public."Batches", public."BatchRows", public."HospitalFiles", public."DispatchPlans",
-                    public."Trips", public."Alerts", public."ActivityLogs", public."RobotCommandOutbox" CASCADE
+                    public."Trips", public."Alerts", public."ActivityLogs", public."RobotCommandOutbox", public."ChargingSessions",
+                    public."MissionScheduleRuns", public."MissionSchedules" CASCADE
                 """);
             await db.Robots.ExecuteUpdateAsync(set => set.SetProperty(robot => robot.State, RobotState.Available).SetProperty(robot => robot.IsConnected, true)
-                .SetProperty(robot => robot.AwaitingFirstConnection, false).SetProperty(robot => robot.Battery, 90));
+                .SetProperty(robot => robot.AwaitingFirstConnection, false).SetProperty(robot => robot.Battery, 90)
+                .SetProperty(robot => robot.SuspendRequestedAt, (DateTime?)null));
         });
     }
 

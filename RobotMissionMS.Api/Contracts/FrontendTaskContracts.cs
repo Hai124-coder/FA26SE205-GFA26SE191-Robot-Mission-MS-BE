@@ -61,7 +61,7 @@ public static class FrontendTaskContractMapper
     private static bool IsFailed(FrontendTask task) => task.Status == "DELIVERY_FAILED";
 
     // mst() of engine.js.
-    private static (string Label, string Tone) Status(string status) => status switch
+    internal static (string Label, string Tone) Status(string status) => status switch
     {
         "PENDING" => ("Chờ điều phối", "muted"), "RESCHEDULED" => ("Chờ giao lại", "warn"), "ASSIGNED" => ("Đã giao robot", "accent"),
         "IN_PROGRESS" => ("Đang giao", "accent"), "COMPLETED" => ("Hoàn thành", "ok"), "COMPLETED_BY_HUMAN" => ("Người giao tay", "ok"),
