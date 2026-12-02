@@ -85,7 +85,8 @@ public sealed class ItemCatalogService(IItemCatalogRepository repository, IMissi
     {
         Id = row.Id, Code = row.Code, Name = row.Name, MissionType = row.MissionTypeCode, MissionTypeName = row.MissionTypeName,
         Unit = row.Unit, MaxQtyPerSlot = row.MaxQtyPerSlot, Description = row.Description, Packaging = row.Packaging,
-        KgPerUnit = row.KgPerUnit, CapacityLimitReason = row.CapacityLimitReason, MaxLoadPerSlotKg = row.MaxLoadPerSlotKg,
+        KgPerUnit = row.KgPerUnit, CapacityLimitReason = row.CapacityLimitReason,
+        CapacityLimitNote = row.CapacityLimitNote, MaxLoadPerSlotKg = row.MaxLoadPerSlotKg,
         MissionTypeIsActive = row.MissionTypeIsActive, IsActive = row.IsActive
     };
 }

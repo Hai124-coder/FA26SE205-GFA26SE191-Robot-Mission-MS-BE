@@ -19,7 +19,7 @@ public sealed class LocationService(ILocationRepository repository) : ILocationS
         if (!string.IsNullOrWhiteSpace(query.Kind))
         {
             if (!TryParseKind(query.Kind, out var parsedKind))
-                return LocationListResult.Failure(LocationListError.InvalidQuery);
+                return LocationListResult.Success(new PagedResponse<LocationResponse> { Items = [], Page = query.Page, PageSize = query.PageSize, Total = 0 });
 
             kind = parsedKind;
         }

@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Incidents.DTOs;
 using RobotMissionMS.DataAccess.Entities;
@@ -100,9 +101,9 @@ public sealed class IncidentReadService(RobotMissionDbContext db) : IIncidentRea
     private static DateTimeOffset Offset(DateTime value) => new(value);
     private static DateTimeOffset? Offset(DateTime? value) => value is null ? null : new DateTimeOffset(value.Value);
     private static string? Code<T>(T? value) where T : struct, Enum => value is null ? null : Code(value.Value);
-    private static string Code<T>(T value) where T : struct, Enum => value is IncidentAction action ? ActionCode(action) : value.ToString().ToUpperInvariant();
+    private static string Code<T>(T value) where T : struct, Enum => value is IncidentAction action ? ActionCode(action) : DatabaseNames.Of(value);
     private static string ActionCode(IncidentAction action) => action switch
     {
-        IncidentAction.GoOn => "GO_ON", IncidentAction.WaitMore => "WAIT_MORE", IncidentAction.GoPartial => "GO_PARTIAL", IncidentAction.HumanDone => "HUMAN_DONE", IncidentAction.WaitConn => "WAIT_CONN", IncidentAction.AsFault => "AS_FAULT", IncidentAction.BrokerUp => "BROKER_UP", _ => action.ToString().ToUpperInvariant()
+        IncidentAction.GoOn => "GO_ON", IncidentAction.WaitMore => "WAIT_MORE", IncidentAction.GoPartial => "GO_PARTIAL", IncidentAction.HumanDone => "HUMAN_DONE", IncidentAction.WaitConn => "WAIT_CONN", IncidentAction.AsFault => "AS_FAULT", IncidentAction.BrokerUp => "BROKER_UP", _ => DatabaseNames.Of(action)
     };
 }

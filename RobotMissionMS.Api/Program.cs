@@ -3,11 +3,13 @@ using Npgsql;
 using RobotMissionMS.Api.Extensions;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
+using RobotMissionMS.Api.Errors;
 using RobotMissionMS.Api.Realtime;
 using RobotMissionMS.Business.Features.Trips.Services;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
 using RobotMissionMS.Business.Features.Incidents.Services;
+using RobotMissionMS.Business.Features.Users.Services;
 using RobotMissionMS.DataAccess.Persistence;
 using RobotMissionMS.Api.Development;
 using Microsoft.AspNetCore.RateLimiting;
@@ -46,7 +48,10 @@ builder.Services.AddRateLimiter(options =>
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10), QueueLimit = 0, AutoReplenishment = true }));
 });
+builder.Services.AddExceptionHandler<FrontendExceptionHandler>();
 builder.Services.AddSignalR();
+builder.Services.AddSingleton<UserConnections>();
+builder.Services.AddSingleton<IUserConnections>(services => services.GetRequiredService<UserConnections>());
 builder.Services.AddSingleton<IOperationsRealtimePublisher, OperationsRealtimePublisher>();
 builder.Services.AddSingleton<IRobotStateRealtimePublisher, OperationsRobotRealtimePublisher>();
 builder.Services.AddScoped<ITripRealtimePublisher, OperationsTripRealtimePublisher>();
@@ -64,7 +69,7 @@ builder.Services.AddMapServices();
 builder.Services.AddConfigurationServices();
 builder.Services.AddItemCatalogServices();
 builder.Services.AddMissionTypeServices();
-builder.Services.AddRequestPreviewServices();
+builder.Services.AddRequestServices();
 builder.Services.AddTaskServices();
 builder.Services.AddPlanServices();
 builder.Services.AddIncidentServices();
@@ -109,6 +114,8 @@ builder.Services.AddSwaggerGen(options =>
 });
 
 var app = builder.Build();
+
+app.UseExceptionHandler(_ => { });
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

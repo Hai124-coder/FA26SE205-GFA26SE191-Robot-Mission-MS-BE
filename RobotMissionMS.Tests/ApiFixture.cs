@@ -3,8 +3,10 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -12,7 +14,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using RobotMissionMS.DataAccess.Entities;
+using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
+using RobotMissionMS.Seeder;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -98,7 +102,30 @@ public sealed class ApiFixture : IAsyncLifetime
             await db.SaveChangesAsync();
         });
         await AddUserAsync("Admin12345", "ADMIN", isFixed: true);
+        await DbAsync(db => new ReferenceDataSeeder(db, Password).RunAsync());
     }
+
+    /// <summary>Removes every mission, request, import, plan and trip, and makes the seeded robots ready to work.</summary>
+    public async Task ClearOperationsAsync()
+    {
+        Clock.Offset = TimeSpan.Zero;
+        await DbAsync(async db =>
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                TRUNCATE public."Missions", public."Requests", public."Batches", public."BatchRows", public."HospitalFiles", public."DispatchPlans",
+                    public."Trips", public."Alerts", public."ActivityLogs", public."RobotCommandOutbox" CASCADE
+                """);
+            await db.Robots.ExecuteUpdateAsync(set => set.SetProperty(robot => robot.State, RobotState.Available).SetProperty(robot => robot.IsConnected, true)
+                .SetProperty(robot => robot.AwaitingFirstConnection, false).SetProperty(robot => robot.Battery, 90));
+        });
+    }
+
+    public HubConnection Hub(string accessToken) => new HubConnectionBuilder().WithUrl(new Uri(factory!.Server.BaseAddress, "/hubs/ops"), options =>
+    {
+        options.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
+        options.Transports = HttpTransportType.LongPolling;
+        options.AccessTokenProvider = () => Task.FromResult<string?>(accessToken);
+    }).Build();
 
     public async Task DbAsync(Func<RobotMissionDbContext, Task> work)
     {
@@ -160,6 +187,13 @@ public sealed class TestClock : TimeProvider
 {
     public TimeSpan Offset { get; set; }
     public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + Offset;
+
+    /// <summary>Moves the clock to a time of the current Vietnamese day. Sign in first: tokens are checked against the real time.</summary>
+    public void SetLocal(int hour, int minute)
+    {
+        var now = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7));
+        Offset = now.Date.AddHours(hour).AddMinutes(minute) - now.DateTime;
+    }
 }
 
 public sealed record ApiReply(int Status, JsonNode? Body, string? MediaType)
@@ -179,11 +213,13 @@ public sealed record ApiReply(int Status, JsonNode? Body, string? MediaType)
 public sealed class ApiClient(HttpClient http)
 {
     public string? RefreshToken { get; private set; }
+    public string AccessToken { get; private set; } = string.Empty;
 
     public void Use(ApiReply session)
     {
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.Text("accessToken"));
         RefreshToken = session.Text("refreshToken");
+        AccessToken = session.Text("accessToken")!;
     }
 
     public Task<ApiReply> GetAsync(string path) => SendAsync(HttpMethod.Get, path, null);
@@ -192,11 +228,27 @@ public sealed class ApiClient(HttpClient http)
     public Task<ApiReply> PatchAsync(string path, object body) => SendAsync(HttpMethod.Patch, path, body);
     public Task<ApiReply> DeleteAsync(string path) => SendAsync(HttpMethod.Delete, path, null);
 
+    public Task<byte[]> DownloadAsync(string path) => http.GetByteArrayAsync("/api/v1" + path);
+
+    public async Task<ApiReply> UploadAsync(string path, byte[] content, string? fileName = "yeu-cau.xlsx")
+    {
+        using var form = new MultipartFormDataContent();
+        if (fileName is null) form.Add(new StringContent("x"), "other");
+        else form.Add(new ByteArrayContent(content), "file", fileName);
+        using var response = await http.PostAsync("/api/v1" + path, form);
+        return await ReadAsync(response);
+    }
+
     private async Task<ApiReply> SendAsync(HttpMethod method, string path, object? body)
     {
         using var request = new HttpRequestMessage(method, "/api/v1" + path);
         if (body is not null) request.Content = JsonContent.Create(body);
         using var response = await http.SendAsync(request);
+        return await ReadAsync(response);
+    }
+
+    private static async Task<ApiReply> ReadAsync(HttpResponseMessage response)
+    {
         var text = await response.Content.ReadAsStringAsync();
         return new ApiReply((int)response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text), response.Content.Headers.ContentType?.MediaType);
     }

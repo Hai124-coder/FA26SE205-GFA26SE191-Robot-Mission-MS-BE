@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using RobotMissionMS.Business.Features.Tasks.Services;
 
 namespace RobotMissionMS.Business.Features.Tasks.DTOs;
 
@@ -25,32 +26,42 @@ public sealed class TaskQueueQuery
     [StringLength(50)] public string? Filter { get; init; }
 }
 
-public sealed class TaskQueueItemResponse
+/// <summary>One mission as shown in the queue, in a request and in its detail.</summary>
+public sealed class TaskResponse
 {
-    public required Guid Id { get; init; }
     public required string MissionCode { get; init; }
     public string? RequestCode { get; init; }
-    public required string Floor { get; init; }
+    public required int PartNo { get; init; }
+    public required int PartCount { get; init; }
     public required string MissionType { get; init; }
     public required string MissionTypeName { get; init; }
-    public string? Department { get; init; }
-    public string? DepartmentName { get; init; }
     public string? ItemCode { get; init; }
     public string? ItemName { get; init; }
-    public string? Unit { get; init; }
     public int? Quantity { get; init; }
+    public string? Unit { get; init; }
+    public int? MaxQtyPerSlot { get; init; }
     public decimal? WeightKg { get; init; }
-    public required string Status { get; init; }
+    public string? Note { get; init; }
+    public string? Department { get; init; }
+    public string? DepartmentName { get; init; }
+    public required string Floor { get; init; }
     public required string Priority { get; init; }
-    public DateTimeOffset CreatedAt { get; init; }
-    public DateTimeOffset? DeadlineAt { get; init; }
-    public required bool IsOverdue { get; init; }
-    public required int PriorityScore { get; init; }
-    public required int PriorityPoints { get; init; }
-    public required int DeadlinePoints { get; init; }
-    public required int WaitPoints { get; init; }
-    public required int RedeliveryPoints { get; init; }
+    public DateTime? DeadlineAt { get; init; }
+    public required bool IsLate { get; init; }
+    public required long WaitedSeconds { get; init; }
+    /// <summary>Null unless the mission waits for dispatch.</summary>
+    public QueueScore? Score { get; init; }
+    public required string Status { get; init; }
+    public string? RobotCode { get; init; }
+    public int? SlotNo { get; init; }
+    public string? FailNote { get; init; }
+    public required int FailCount { get; init; }
+    public required bool IsOnboard { get; init; }
+    public required IReadOnlyList<string> Actions { get; init; }
 }
+
+public sealed record TaskQueueResponse(IReadOnlyList<TaskResponse> Items, IReadOnlyList<TaskQueueType> Types);
+public sealed record TaskQueueType(string Code, string Name);
 
 public class TaskListItemResponse
 {
@@ -71,31 +82,6 @@ public class TaskListItemResponse
     public int FailCount { get; init; }
     public string? RobotCode { get; init; }
     public string? TripCode { get; init; }
-}
-
-public sealed class TaskDetailResponse : TaskListItemResponse
-{
-    public string? FromLocation { get; init; }
-    public string? ToLocation { get; init; }
-    public decimal? KgPerUnit { get; init; }
-    public decimal? WeightKg { get; init; }
-    public int? SlotNo { get; init; }
-    public string? Note { get; init; }
-    public string? FailReason { get; init; }
-    public string? FailNote { get; init; }
-    public int FailureCount { get; init; }
-    public IReadOnlyList<TaskAlertResponse> Alerts { get; init; } = [];
-    public IReadOnlyList<string> Actions { get; init; } = [];
-}
-
-public sealed class TaskAlertResponse
-{
-    public required Guid Id { get; init; }
-    public required string Type { get; init; }
-    public required string Status { get; init; }
-    public required string Severity { get; init; }
-    public required string Message { get; init; }
-    public DateTimeOffset CreatedAt { get; init; }
 }
 
 public sealed class TaskTimelineResponse

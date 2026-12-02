@@ -28,6 +28,7 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
                 robot.RobotCode,
                 TypeCode    = robType.TypeCode,
                 TypeName    = robType.Name,
+                TypeOrder   = robType.SortOrder,
                 FloorCode   = zone.Code,
                 FloorName   = zone.Name,
                 robot.State,
@@ -60,7 +61,7 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
             query = query.Where(r => r.IsConnected == isConnected.Value);
 
         var rows = await query
-            .OrderBy(r => r.RobotCode)
+            .OrderBy(r => r.FloorCode).ThenBy(r => r.TypeOrder).ThenBy(r => r.RobotCode)
             .ToListAsync(cancellationToken);
 
         return rows.Select(r => new RobotListRow(

@@ -17,7 +17,7 @@ public sealed class LocationRepository(RobotMissionDbContext db) : ILocationRepo
         if (kind.HasValue)
             query = query.Where(location => location.Kind == kind.Value);
 
-        return await query.OrderBy(location => location.Zone.Code).ThenBy(location => location.Code)
+        return await query.OrderBy(location => location.Zone.Code).ThenBy(location => location.SortOrder).ThenBy(location => location.Code)
             .Select(location => new LocationRow(location.Id, location.Code, location.Name, location.Description,
                 location.Zone.Code, location.Zone.Name, location.Kind, location.MapNodeCode, location.IsRestrictedArea,
                 location.RestrictedHours, location.IsActive, location.RectX, location.RectY, location.RectW, location.RectH,

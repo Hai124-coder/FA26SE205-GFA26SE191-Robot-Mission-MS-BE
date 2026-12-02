@@ -34,10 +34,11 @@ thêm `--single-transaction`.
 | 021_mqtt_contract_checks | RETURNING, lệnh MQTT mới | **Đã chạy** 30/11/2026 | CHƯA |
 | 022_align_reference_data | Sửa dữ liệu mẫu cũ theo frontend (chỉ dữ liệu) | **Đã chạy** 30/11/2026 | CHƯA |
 | 023_user_soft_delete_and_reset_codes | Tên đã xoá dùng lại được, mã YM- cho yêu cầu đặt lại | **Đã chạy** 30/11/2026 | CHƯA |
+| 024_short_codes_import_text_sort_order | Mã NV-/YC-/NH-/DR-, chữ gốc của dòng import, file bệnh viện của lô nháp, thứ tự danh mục | **Đã chạy** 30/11/2026 | CHƯA |
 | Seeder `--apply` | Dữ liệu nền, tài khoản mẫu | **Đã chạy** 30/11/2026 | Không chạy |
 | Seeder `--demo` | Dữ liệu vận hành mẫu | **Đã chạy** 30/11/2026 | Không chạy |
 
-Cập nhật bảng này ngay sau mỗi lần chạy. Code của nhánh này cần 016–021 và 023: **phải chạy script trước khi triển khai code**,
+Cập nhật bảng này ngay sau mỗi lần chạy. Code của nhánh này cần 016–021, 023 và 024: **phải chạy script trước khi triển khai code**,
 nếu không EF sẽ đọc cột chưa có. Chiều ngược lại an toàn: code cũ vẫn chạy được trên schema mới.
 
 Test: `dotnet test RobotMissionMS.Tests` (cần Docker đang chạy). Test tự dựng Postgres 17 tạm từ `000` và `016` trở đi,

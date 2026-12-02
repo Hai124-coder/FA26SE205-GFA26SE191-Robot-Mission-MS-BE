@@ -36,22 +36,20 @@ public sealed class RobotsController(
     {
         var operatorFloor = OperatorFloor();
         if (User.IsInRole("OPERATOR") && operatorFloor is null)
-            return OperatorWithoutFloor();
+            return FrontendProblems.OperatorFloorNotConfigured.ToResult();
 
         var result = await robotService.GetRobotsAsync(query, operatorFloor, cancellationToken);
         if (result.IsSuccess)
         {
             // Position, battery, status and connection come from memory; a robot that has not reported yet uses the database row.
             return Ok(new FrontendRobotsResponse(result.Response!
+                .Where(robot => string.IsNullOrWhiteSpace(query.Floor) || robot.Floor == query.Floor)
                 .Select(robot => robot.ToFrontendRobot(live.Find(robot.RobotCode), liveCatalog)).ToList(), []));
         }
 
         return result.Error switch
         {
-            RobotListError.InvalidQuery => Problem(
-                type: "ROBOTS_INVALID_QUERY",
-                title: "The robot list query is invalid.",
-                statusCode: StatusCodes.Status400BadRequest),
+            RobotListError.InvalidQuery => FrontendProblems.Validation.ToResult(),
             _ => throw new InvalidOperationException("Robot service returned an invalid list result.")
         };
     }

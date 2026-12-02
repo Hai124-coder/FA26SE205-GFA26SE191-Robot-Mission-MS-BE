@@ -10,6 +10,7 @@ namespace RobotMissionMS.Business.Features.ActivityLogs.Services;
 public sealed class ActivityLogService(RobotMissionDbContext db) : IActivityLogService
 {
     private const int ExportLimit = 50_000;
+    private const int EventLimit = 60;
 
     public async Task<ActivityLogPage> GetAsync(ActivityLogQuery query, CancellationToken cancellationToken = default)
     {
@@ -30,6 +31,16 @@ public sealed class ActivityLogService(RobotMissionDbContext db) : IActivityLogS
             PageSize = query.PageSize,
             Total = total
         });
+    }
+
+    public async Task<IReadOnlyList<OperationEventResponse>> GetEventsAsync(string? floor, DateTime? since, CancellationToken cancellationToken = default)
+    {
+        // Lines without a floor are about the system or about accounts; they stay in the activity log screen.
+        var logs = db.ActivityLogs.AsNoTracking().Where(log => log.DisplayText != null && log.ZoneId != null);
+        if (floor is not null) logs = logs.Where(log => log.Zone!.Code == floor);
+        if (since is { } from) logs = logs.Where(log => log.Timestamp > from);
+        return await logs.OrderByDescending(log => log.Timestamp).ThenByDescending(log => log.Id).Take(EventLimit)
+            .Select(log => new OperationEventResponse(log.Id, log.Timestamp, log.EventKind, log.DisplayText!)).ToListAsync(cancellationToken);
     }
 
     public async Task<ActivityLogExport> ExportAsync(ActivityLogQuery query, CancellationToken cancellationToken = default)

@@ -10,10 +10,11 @@ public sealed class MissionTypeRepository(RobotMissionDbContext db) : IMissionTy
 {
     public async Task<IReadOnlyList<MissionTypeCatalogRow>> GetMissionTypesAsync(CancellationToken cancellationToken = default)
     {
-        var rows = await db.MissionTypes.AsNoTracking().OrderBy(type => type.Code)
+        var rows = await db.MissionTypes.AsNoTracking().OrderBy(type => type.SortOrder).ThenBy(type => type.Code)
             .Select(type => new MissionTypeCatalogRow(type.Id, type.Code, type.Name, type.RobotType.TypeCode,
                 type.RobotType.Name, type.Mode, type.PickupKind, type.UsesSlotSensor, type.DepartDelaySec,
-                type.WaitTimeoutSec, type.BasePriority, type.IsActive, type.RobotType.MaxLoadPerSlotKg)).ToListAsync(cancellationToken);
+                type.WaitTimeoutSec, type.BasePriority, type.IsActive, type.RobotType.MaxLoadPerSlotKg)
+            { Description = type.Description }).ToListAsync(cancellationToken);
         return await AttachPickupLocationsAsync(rows, cancellationToken);
     }
 

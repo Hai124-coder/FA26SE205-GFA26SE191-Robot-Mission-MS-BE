@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using RobotMissionMS.Business.Features.Configuration.Services;
 using RobotMissionMS.Business.Features.Robots.DTOs;
 using RobotMissionMS.Business.Features.Robots.Services;
 using RobotMissionMS.DataAccess.Enums;
@@ -27,6 +28,8 @@ public sealed class RobotCatalogWorker(IServiceScopeFactory scopes, RobotLiveSto
                         .Select(x => new { x.Zone.Code, x.HeightM }).ToDictionaryAsync(x => x.Code, x => x.HeightM, stoppingToken);
                     catalog.LocationNames = (await db.Locations.AsNoTracking().Select(x => new { x.Code, x.Name }).ToListAsync(stoppingToken))
                         .GroupBy(x => x.Code).ToDictionary(x => x.Key, x => x.First().Name);
+                    var configuration = await scope.ServiceProvider.GetRequiredService<IConfigurationService>().GetAsync(stoppingToken);
+                    catalog.LowBatteryPercent = configuration.WarningBatteryPercent;
                     catalogAt = DateTime.UtcNow;
                 }
                 var result = await scope.ServiceProvider.GetRequiredService<IRobotService>()

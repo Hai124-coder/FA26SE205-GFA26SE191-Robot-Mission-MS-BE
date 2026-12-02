@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using ClosedXML.Excel;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +11,7 @@ using RobotMissionMS.Api.Imports;
 using RobotMissionMS.Business.Features.Incidents;
 using RobotMissionMS.Business.Features.Incidents.DTOs;
 using RobotMissionMS.Business.Features.Incidents.Services;
+using RobotMissionMS.Business.Features.Requests.Services;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
 
@@ -26,13 +26,12 @@ public sealed class DevelopmentController(
     DevelopmentFixtureState state,
     RobotMissionDbContext db,
     IIncidentCommandService incidents,
-    IImportTemplateService imports) : ControllerBase
+    IImportService imports) : ControllerBase
 {
     [HttpGet("state")]
     public IActionResult GetState() => DevelopmentOnly() ?? Ok(state.Get());
 
     [HttpPatch("state")]
-    [Authorize(Policy = AuthPolicies.OperatorOnly)]
     public IActionResult SetState([FromBody] DevelopmentStatePatch patch) => DevelopmentOnly() ?? Ok(state.Update(patch));
 
     [HttpGet("scenarios")]
@@ -97,35 +96,24 @@ public sealed class DevelopmentController(
     public async Task<IActionResult> CreateImportSample(CancellationToken cancellationToken)
     {
         if (DevelopmentOnly() is { } denied) return denied;
-        if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) || OperatorFloor() is not { } floor) return Unauthorized();
-        var department = await db.Locations.AsNoTracking().Include(location => location.Zone)
-            .Where(location => location.IsActive && location.Kind == LocationKind.Dept && location.Zone.Code == floor).OrderBy(location => location.Code).FirstOrDefaultAsync(cancellationToken);
-        if (department is null) return Problem(type: "DEV_SAMPLE_DEPARTMENT_NOT_FOUND", statusCode: 409);
-        var item = await db.Items.AsNoTracking().Include(value => value.MissionType).ThenInclude(type => type.MissionTypePickupLocations)
-            .Where(value => value.IsActive && value.MissionType.IsActive && value.MissionType.Mode == MissionMode.Batch && value.MissionType.MissionTypePickupLocations.Any(link => link.ZoneId == department.ZoneId))
-            .OrderBy(value => value.Code).FirstOrDefaultAsync(cancellationToken);
-        if (item is null) return Problem(type: "DEV_SAMPLE_ITEM_NOT_FOUND", statusCode: 409);
-        var content = await imports.CreateAsync(cancellationToken);
-        using var workbook = new XLWorkbook(new MemoryStream(content));
-        var sheet = workbook.Worksheet("YeuCau");
-        for (var row = 5; row < 15; row++)
-        {
-            sheet.Cell(row, 1).Value = $"YC-DEMO-{DateTime.UtcNow:HHmmss}-{row}";
-            sheet.Cell(row, 2).Value = department.Code;
-            sheet.Cell(row, 3).Value = item.Code;
-            sheet.Cell(row, 4).Value = 1;
-            sheet.Cell(row, 5).Value = "NORMAL";
-            sheet.Cell(row, 6).Value = string.Empty;
-            sheet.Cell(row, 7).Value = "Development sample";
-        }
-        await using var output = new MemoryStream();
-        workbook.SaveAs(output); output.Position = 0;
-        var file = new FormFile(output, 0, output.Length, "file", "yeu-cau-mau-khoa.xlsx");
-        try { return Ok((await imports.ImportAsync(userId, floor, file, cancellationToken)).ToFrontendDraft()); }
-        catch (InvalidOperationException error) { return Problem(type: error.Message, statusCode: 400); }
+        if (OperatorFloor() is not { } floor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        var userId = Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+        var rows = SampleRows.Select((cells, index) => RequestRowRules.FromCells(index + 2, cells)).ToList();
+        var content = new ExcelImportFile(ExcelImportParser.CurrentTemplateVersion, rows);
+        return Ok((await imports.CreateDraftAsync(userId, floor, "yeu-cau-mau-khoa.xlsx", content, cancellationToken)).ToFrontend());
     }
 
-    private IActionResult? DevelopmentOnly() => environment.IsDevelopment() ? null : NotFound();
+    // SAMPLE_ROWS of engine.js.
+    private static readonly string[][] SampleRows =
+    [
+        ["YC-0101", "F2-WARD-A", "TH-AMOX", "45", "Cao", "10:30", "Đơn thuốc mới giường 12"], ["YC-0101", "F2-WARD-A", "VT-GAC", "100", "Cao", "10:30", ""],
+        ["YC-0102", "F2-PEDS", "TH-PARA", "20", "Thường", "", "Hạ sốt ca chiều"], ["YC-0103", "F2-ICU", "TH-NORA", "30", "Khẩn", "", "Thuốc vận mạch"],
+        ["YC-0104", "F2-ICU", "TH-NACL", "20", "Thường", "11:00", "Dịch truyền"], ["", "F2-SURG", "VT-TBANG", "25", "Cao", "", "Thay băng sau mổ"],
+        ["YC-0106", "F2-WARD-Z", "TH-PARA", "10", "Thường", "", "Gõ sai mã khoa"], ["YC-0107", "F2-CARD", "MAY-THO", "1", "Khẩn", "", "Máy thở (thiết bị lớn)"],
+        ["YC-0108", "F2-PEDS", "VT-GANG-S", "0", "Thường", "", ""], ["YC-0109", "F2-RESP", "TH-SALB", "6", "Thường", "08:00", "Hạn đã qua"]
+    ];
+
+    private IActionResult? DevelopmentOnly() => environment.IsDevelopment() ? null : FrontendProblems.NotFound.ToResult();
     private string? OperatorFloor() => User.FindFirstValue("rmms:floor");
 }
 

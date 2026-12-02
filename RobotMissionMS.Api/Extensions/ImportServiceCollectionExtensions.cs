@@ -6,7 +6,7 @@ public static class ImportServiceCollectionExtensions
 {
     public static IServiceCollection AddImportServices(this IServiceCollection services)
     {
-        services.AddScoped<IImportTemplateService, ImportTemplateService>();
+        services.AddScoped<IImportService, ImportService>();
         services.AddSingleton<IExcelImportParser, ExcelImportParser>();
         return services;
     }

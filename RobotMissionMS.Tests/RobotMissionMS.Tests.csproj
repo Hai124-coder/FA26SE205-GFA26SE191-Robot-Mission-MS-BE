@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.24" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="8.0.24" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="8.0.24" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.1.0" />
@@ -19,6 +20,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\RobotMissionMS.Api\RobotMissionMS.Api.csproj" />
+    <ProjectReference Include="..\RobotMissionMS.Seeder\RobotMissionMS.Seeder.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Files\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

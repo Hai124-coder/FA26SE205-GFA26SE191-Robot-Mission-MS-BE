@@ -4,6 +4,8 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Common.DTOs;
+using RobotMissionMS.Business.Features.Floors.DTOs;
+using RobotMissionMS.Business.Features.Floors.Services;
 using RobotMissionMS.Business.Features.Locations.DTOs;
 using RobotMissionMS.Business.Features.Locations.Services;
 using RobotMissionMS.Api.Contracts;
@@ -13,7 +15,7 @@ namespace RobotMissionMS.Api.Controllers;
 [ApiController]
 [Route("api/v1/locations")]
 [Authorize]
-public sealed class LocationsController(ILocationService locationService) : ControllerBase
+public sealed class LocationsController(ILocationService locationService, IFloorService floorService) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType(typeof(FrontendLocationsResponse), StatusCodes.Status200OK)]
@@ -24,18 +26,15 @@ public sealed class LocationsController(ILocationService locationService) : Cont
     {
         var operatorFloor = User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;
         if (User.IsInRole("OPERATOR") && string.IsNullOrWhiteSpace(operatorFloor))
-            return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: StatusCodes.Status409Conflict);
+            return FrontendProblems.OperatorFloorNotConfigured.ToResult();
 
         var result = await locationService.GetLocationsAsync(query, operatorFloor, cancellationToken);
-        if (result.IsSuccess)
-            return Ok(new FrontendLocationsResponse(result.Response!.Items.Select(location => location.ToFrontendLocation()).ToList()));
-
-        return result.Error switch
-        {
-            LocationListError.InvalidQuery => Problem(type: "LOCATIONS_INVALID_QUERY", title: "The location query is invalid.",
-                statusCode: StatusCodes.Status400BadRequest),
-            _ => throw new InvalidOperationException("Location service returned an invalid list result.")
-        };
+        if (!result.IsSuccess) return FrontendProblems.Validation.ToResult();
+        var locations = result.Response!.Items.Where(location => string.IsNullOrWhiteSpace(query.Floor) || location.Floor == query.Floor).ToList();
+        var maps = new List<FloorMapResponse>();
+        foreach (var floor in locations.Select(location => location.Floor).Distinct())
+            if (await floorService.GetPublishedMapAsync(floor, cancellationToken) is { IsSuccess: true } map) maps.Add(map.Response!);
+        return Ok(new FrontendLocationsResponse(locations.ToFrontendLocations(maps)));
     }
 
     [HttpPost]

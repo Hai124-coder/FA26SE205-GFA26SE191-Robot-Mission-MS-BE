@@ -13,6 +13,7 @@ public sealed class ItemResponse
     public string? Packaging { get; init; }
     public decimal? KgPerUnit { get; init; }
     public string? CapacityLimitReason { get; init; }
+    public string? CapacityLimitNote { get; init; }
     public decimal? MaxLoadPerSlotKg { get; init; }
     public required bool MissionTypeIsActive { get; init; }
     public required bool IsActive { get; init; }

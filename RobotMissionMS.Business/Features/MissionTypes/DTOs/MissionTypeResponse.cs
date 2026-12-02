@@ -8,6 +8,7 @@ public sealed class MissionTypeResponse
     public required string RobotType { get; init; }
     public required string RobotTypeName { get; init; }
     public required string Mode { get; init; }
+    public string? Description { get; init; }
     public string? PickupKind { get; init; }
     public required bool UsesSlotSensor { get; init; }
     public required int DepartDelaySeconds { get; init; }

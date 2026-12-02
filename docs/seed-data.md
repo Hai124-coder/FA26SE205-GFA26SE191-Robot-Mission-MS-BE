@@ -2,7 +2,7 @@
 
 Seeder là chương trình chạy tay, không phải API hay migration, không tự chạy khi mở backend.
 Nguồn dữ liệu: `capstone-project/src/legacy/engine.js` và docs/04. **Frontend là chuẩn.**
-Cần chạy script `016`–`022` trước.
+Cần chạy script `016` trở đi trước (`SortOrder` có từ `024`).
 
 ## Chế độ
 

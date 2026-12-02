@@ -1,8 +1,9 @@
-using System.ComponentModel.DataAnnotations;
 using System.Data;
-using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Plans.Services;
+using RobotMissionMS.Business.Features.Requests.Services;
 using RobotMissionMS.Business.Features.Tasks.DTOs;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -10,97 +11,157 @@ using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Business.Features.Tasks.Services;
 
-public sealed class TaskCommandService(RobotMissionDbContext db, TimeProvider? timeProvider = null, IMissionRealtimePublisher? realtime = null, IActivityRealtimePublisher? activityRealtime = null) : ITaskCommandService
+/// <summary>Rules and their order follow the frontend mock (tasks.js).</summary>
+public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandService plans, TimeProvider clock,
+    IMissionRealtimePublisher? realtime = null, IActivityRealtimePublisher? activityRealtime = null) : ITaskCommandService
 {
-    private const string CargoReturnedAction = "MISSION_CARGO_RETURNED";
-    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    private const int MaxReasonLength = 1000;
 
-    public async Task<TaskCommandResult> UpdateAsync(Guid id, Guid userId, string floor, UpdateTaskRequest request, CancellationToken cancellationToken = default)
+    public async Task<TaskCommandResult> UpdateAsync(string code, Guid userId, string floor, UpdateTaskRequest request, CancellationToken cancellationToken = default)
     {
-        if (!Valid(request) || id == Guid.Empty || userId == Guid.Empty || string.IsNullOrWhiteSpace(floor) || !HasUpdate(request)
-            || !TryPriority(request.Priority, out var priority) || !TryDeadline(request.Deadline, out var deadline)) return TaskCommandResult.Failure(TaskCommandError.InvalidRequest);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var mission = await LockMissionAsync(id, cancellationToken);
-        var access = CheckEditable(mission, floor);
-        if (access is { } error) return TaskCommandResult.Failure(error);
-        var editableMission = mission!;
-        if (request.Quantity is { } quantity)
+        var mission = await LockMissionAsync(code, cancellationToken);
+        if (Access(mission, floor) is { } denied) return TaskCommandResult.Failure(denied);
+        if (!IsWaiting(mission!)) return TaskCommandResult.Failure(TaskCommandError.NotPending);
+
+        var now = clock.GetUtcNow().UtcDateTime;
+        var changed = false;
+        if (mission!.Item is { } item)
         {
-            var item = await db.Items.AsNoTracking().SingleOrDefaultAsync(value => value.Id == editableMission.ItemId && value.IsActive, cancellationToken);
-            if (item is null || item.MaxQtyPerSlot < quantity || editableMission.KgPerUnitSnapshot is not > 0) return TaskCommandResult.Failure(TaskCommandError.ItemConfigurationInvalid);
-            editableMission.Quantity = quantity;
-            editableMission.WeightKgSnapshot = quantity * editableMission.KgPerUnitSnapshot.Value;
+            if (!RequestRowRules.TryParseQuantity(ClientText.Clean(request.Quantity), out var quantity) || quantity < 1 || quantity > item.MaxQtyPerSlot)
+                return new TaskCommandResult(false, TaskCommandError.QuantityInvalid, item.MaxQtyPerSlot, mission.UnitSnapshot ?? item.Unit);
+            if (quantity != mission.Quantity)
+            {
+                mission.Quantity = (int)quantity;
+                mission.WeightKgSnapshot = quantity * mission.KgPerUnitSnapshot;
+                changed = true;
+            }
         }
-        if (request.Priority is not null) editableMission.Priority = priority;
-        if (request.Deadline is not null) editableMission.DeadlineAt = deadline;
-        if (request.Note is not null) editableMission.Note = request.Note.Trim();
-        var now = clock.GetUtcNow().UtcDateTime;
-        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "TASK_UPDATED", TargetObject = Target(id) });
-        await db.SaveChangesAsync(cancellationToken); await transaction.CommitAsync(cancellationToken);
-        if (realtime is not null) await realtime.PublishTaskUpdatedAsync(editableMission.Zone.Code, Update(editableMission), cancellationToken);
-        if (activityRealtime is not null) await activityRealtime.PublishAsync(editableMission.Zone.Code, new ActivityRealtimeEvent(now, "TASK_UPDATED", Target(id), userId), cancellationToken);
-        return TaskCommandResult.Success(new TaskActionResponse { TaskId = id, Status = Code(editableMission.Status) });
-    }
+        if (!RequestRowRules.TryParsePriority(request.Priority, out var priority)) return TaskCommandResult.Failure(TaskCommandError.PriorityInvalid);
+        if (!TryDeadline(request.Deadline, mission.DeadlineAt, now, out var deadline, out var deadlineError)) return TaskCommandResult.Failure(deadlineError);
+        var note = ClientText.Clean(request.Note);
+        if (note.Length > RequestRowRules.MaxNoteLength) return TaskCommandResult.Failure(TaskCommandError.NoteTooLong);
+        changed |= priority != mission.Priority || deadline != mission.DeadlineAt || note != (mission.Note ?? string.Empty);
+        if (!changed) return new TaskCommandResult(false);
 
-    public async Task<TaskCommandResult> CancelAsync(Guid id, Guid userId, string floor, CancelTaskRequest request, CancellationToken cancellationToken = default)
-    {
-        if (!Valid(request) || id == Guid.Empty || userId == Guid.Empty || string.IsNullOrWhiteSpace(floor)) return TaskCommandResult.Failure(TaskCommandError.InvalidRequest);
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var mission = await LockMissionAsync(id, cancellationToken);
-        if (mission is null) return TaskCommandResult.Failure(TaskCommandError.NotFound);
-        if (mission.Zone.Code != floor) return TaskCommandResult.Failure(TaskCommandError.FloorForbidden);
-        if (mission.Status == MissionStatus.DeliveryFailed && !await HasCargoReturnedAsync(id, cancellationToken)) return TaskCommandResult.Failure(TaskCommandError.CargoNotReturned);
-        if (mission.Status is not MissionStatus.Pending and not MissionStatus.Rescheduled and not MissionStatus.DeliveryFailed) return TaskCommandResult.Failure(TaskCommandError.NotPending);
-        await TransitionAsync(mission, MissionStatus.Cancelled, userId, request.Reason!.Trim(), "TASK_CANCELLED", cancellationToken);
+        mission.Priority = priority;
+        mission.DeadlineAt = deadline;
+        mission.Note = note.Length > 0 ? note : null;
+        mission.Version++;
+        db.ActivityLogs.Add(Log("TASK_UPDATED", mission, userId, now));
+        await db.SaveChangesAsync(cancellationToken);
+        await plans.RefreshDraftAsync(userId, floor, "Lập lại vì có nhiệm vụ vừa sửa", null, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await PublishTransitionAsync(mission, request.Reason!.Trim(), "TASK_CANCELLED", userId, cancellationToken);
-        return TaskCommandResult.Success(new TaskActionResponse { TaskId = id, Status = "CANCELLED" });
+        await PublishAsync(mission, "TASK_UPDATED", userId, now, null, cancellationToken);
+        return new TaskCommandResult(true);
     }
 
-    public async Task<TaskCommandResult> RedeliverAsync(Guid id, Guid userId, string floor, CancellationToken cancellationToken = default)
+    public async Task<TaskCommandResult> CancelAsync(string code, Guid userId, string floor, CancelTaskRequest request, CancellationToken cancellationToken = default)
     {
-        if (id == Guid.Empty || userId == Guid.Empty || string.IsNullOrWhiteSpace(floor)) return TaskCommandResult.Failure(TaskCommandError.InvalidRequest);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var mission = await LockMissionAsync(id, cancellationToken);
-        if (mission is null) return TaskCommandResult.Failure(TaskCommandError.NotFound);
-        if (mission.Zone.Code != floor) return TaskCommandResult.Failure(TaskCommandError.FloorForbidden);
-        if (mission.Status != MissionStatus.DeliveryFailed) return TaskCommandResult.Failure(TaskCommandError.NotPending);
-        if (!await HasCargoReturnedAsync(id, cancellationToken)) return TaskCommandResult.Failure(TaskCommandError.CargoNotReturned);
-        var failures = await db.MissionStatusHistories.CountAsync(history => history.MissionId == id && history.ToStatus == MissionStatus.DeliveryFailed, cancellationToken);
-        await TransitionAsync(mission, MissionStatus.Rescheduled, userId, "Redelivery requested after cargo return.", "TASK_REDELIVERED", cancellationToken);
+        var mission = await LockMissionAsync(code, cancellationToken);
+        if (Access(mission, floor) is { } denied) return TaskCommandResult.Failure(denied);
+        if (!(IsWaiting(mission!) || mission!.Status == MissionStatus.DeliveryFailed) || mission.OnboardSince is not null)
+            return TaskCommandResult.Failure(TaskCommandError.NotCancellable);
+
+        var now = clock.GetUtcNow().UtcDateTime;
+        var reason = ClientText.Clean(request.Reason) is { Length: > 0 } text ? ClientText.Limit(text, MaxReasonLength) : "Không ghi lý do";
+        AddHistory(mission, MissionStatus.Cancelled, userId, reason, now);
+        db.ActivityLogs.Add(Log("TASK_CANCELLED", mission, userId, now));
+        await db.SaveChangesAsync(cancellationToken);
+        await plans.RefreshDraftAsync(userId, floor, "Lập lại vì có nhiệm vụ bị huỷ", mission.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await PublishTransitionAsync(mission, "Redelivery requested after cargo return.", "TASK_REDELIVERED", userId, cancellationToken);
-        return TaskCommandResult.Success(new TaskActionResponse { TaskId = id, Status = "RESCHEDULED", Warnings = failures >= 2 ? ["TASK_REDELIVERY_REPEATED_FAILURE"] : [] });
+        await PublishAsync(mission, "TASK_CANCELLED", userId, now, reason, cancellationToken);
+        return new TaskCommandResult(true);
     }
 
-    private async Task<Mission?> LockMissionAsync(Guid id, CancellationToken ct) => await db.Missions
-        .FromSqlInterpolated($"SELECT * FROM public.\"Missions\" WHERE \"Id\" = {id} FOR UPDATE")
-        .Include(mission => mission.Zone).SingleOrDefaultAsync(ct);
-    private async Task<bool> HasCargoReturnedAsync(Guid id, CancellationToken ct) => await db.ActivityLogs.AnyAsync(log => log.Action == CargoReturnedAction && log.TargetObject == Target(id), ct);
-    private async Task TransitionAsync(Mission mission, MissionStatus to, Guid userId, string reason, string action, CancellationToken ct)
+    public async Task<TaskCommandResult> RedeliverAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var mission = await LockMissionAsync(code, cancellationToken);
+        if (Access(mission, floor) is { } denied) return TaskCommandResult.Failure(denied);
+        if (mission!.Status != MissionStatus.DeliveryFailed) return TaskCommandResult.Failure(TaskCommandError.NotFailed);
+        if (mission.OnboardSince is not null) return TaskCommandResult.Failure(TaskCommandError.CargoOnRobot);
+
         var now = clock.GetUtcNow().UtcDateTime;
-        var from = mission.Status; mission.Status = to;
-        db.MissionStatusHistories.Add(new MissionStatusHistory { Id = Guid.NewGuid(), MissionId = mission.Id, ChangedAt = now, ChangedByUserId = userId, FromStatus = from, ToStatus = to, Reason = reason });
-        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = action, TargetObject = Target(mission.Id) });
-        await db.SaveChangesAsync(ct);
+        await KeepAttemptAsync(mission, now, cancellationToken);
+        AddHistory(mission, MissionStatus.Rescheduled, userId, "Giao lại", now);
+        (mission.TripId, mission.Trip, mission.SlotNo) = (null, null, null);
+        (mission.PickedUpAt, mission.StartedAt, mission.CompletedAt) = (null, null, null);
+        (mission.FailReason, mission.FailNote) = (null, null);
+        if (mission.Priority == MissionPriority.Normal) mission.Priority = MissionPriority.High;
+        var log = Log("TASK_REDELIVERED", mission, userId, now);
+        log.EventKind = "info";
+        log.DisplayText = $"Operator đưa {mission.MissionCode} về hàng chờ để giao lại (RESCHEDULED, ưu tiên {(mission.Priority == MissionPriority.Urgent ? "Khẩn" : "Cao")})";
+        db.ActivityLogs.Add(log);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        await PublishAsync(mission, "TASK_REDELIVERED", userId, now, "Giao lại", cancellationToken);
+        return new TaskCommandResult(true);
     }
-    private static TaskCommandError? CheckEditable(Mission? mission, string floor) => mission is null ? TaskCommandError.NotFound : mission.Zone.Code != floor ? TaskCommandError.FloorForbidden : mission.Status is MissionStatus.Pending or MissionStatus.Rescheduled ? null : TaskCommandError.NotPending;
-    private static bool Valid(object request) => Validator.TryValidateObject(request, new ValidationContext(request), null, true);
-    private static bool HasUpdate(UpdateTaskRequest request) => request.Quantity is not null || request.Priority is not null || request.Deadline is not null || request.Note is not null;
-    private static bool TryPriority(string? text, out MissionPriority priority) { priority = MissionPriority.Normal; return text is null || (Enum.TryParse<MissionPriority>(text, true, out priority) && Enum.IsDefined(priority)); }
-    private static bool TryDeadline(string? text, out DateTime? deadline) { deadline = null; if (string.IsNullOrWhiteSpace(text)) return true; if (!TimeOnly.TryParseExact(text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)) return false; var zone = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Ho_Chi_Minh"); deadline = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone).Date.Add(time.ToTimeSpan()), DateTimeKind.Unspecified), zone); return true; }
-    private static string Target(Guid id) => $"Mission:{id:D}";
-    private async Task PublishTransitionAsync(Mission mission, string reason, string action, Guid actorUserId, CancellationToken ct)
+
+    private async Task<Mission?> LockMissionAsync(string code, CancellationToken ct) => await db.Missions
+        .FromSqlInterpolated($"SELECT * FROM public.\"Missions\" WHERE \"MissionCode\" = {code} FOR UPDATE")
+        .Include(mission => mission.Zone).Include(mission => mission.Item).Include(mission => mission.Trip).ThenInclude(trip => trip!.TripStops)
+        .SingleOrDefaultAsync(ct);
+
+    // The mission leaves its trip, so the failed delivery would otherwise be lost.
+    private async Task KeepAttemptAsync(Mission mission, DateTime now, CancellationToken ct)
+    {
+        var attempts = await db.MissionDeliveryAttempts.Where(value => value.MissionId == mission.Id).Select(value => new { value.AttemptNo, value.TripId }).ToListAsync(ct);
+        if (mission.Trip is not { } trip || attempts.Any(value => value.TripId == trip.Id)) return;
+        var stop = trip.TripStops.FirstOrDefault(value => value.Action == TripStopAction.Drop && value.LocationId == mission.ToLocationId);
+        db.MissionDeliveryAttempts.Add(new MissionDeliveryAttempt { Id = Guid.NewGuid(), MissionId = mission.Id,
+            AttemptNo = attempts.Select(value => value.AttemptNo).DefaultIfEmpty().Max() + 1, TripId = trip.Id, RobotId = trip.RobotId, SlotNo = mission.SlotNo,
+            ReleasedAt = trip.DispatchedAt, ArrivedAt = stop?.ArrivedAt, ConfirmedAt = stop?.DepartedAt, ConfirmMode = stop?.ArrivedAt is null ? null : "TIMEOUT",
+            WaitSeconds = stop is { ArrivedAt: { } arrived, DepartedAt: { } departed } ? (int)(departed - arrived).TotalSeconds : null,
+            WeightKg = mission.WeightKgSnapshot, FailNote = mission.FailNote is { } text ? ClientText.Limit(text, 500) : null, ReturnedAt = mission.ReturnedAt, CreatedAt = now });
+    }
+
+    private void AddHistory(Mission mission, MissionStatus to, Guid userId, string reason, DateTime now)
+    {
+        db.MissionStatusHistories.Add(new MissionStatusHistory { Id = Guid.NewGuid(), MissionId = mission.Id, ChangedAt = now, ChangedByUserId = userId,
+            FromStatus = mission.Status, ToStatus = to, Reason = reason });
+        mission.Status = to;
+        mission.Version++;
+    }
+
+    private static TaskCommandError? Access(Mission? mission, string floor) =>
+        mission is null ? TaskCommandError.NotFound : mission.Zone.Code != floor ? TaskCommandError.FloorForbidden : null;
+
+    private static bool IsWaiting(Mission mission) => mission.Status is MissionStatus.Pending or MissionStatus.Rescheduled;
+
+    // A deadline that is not touched may already have passed.
+    private static bool TryDeadline(string? input, DateTime? current, DateTime now, out DateTime? deadline, out TaskCommandError error)
+    {
+        (deadline, error) = (null, TaskCommandError.DeadlineInvalid);
+        var text = ClientText.Clean(input);
+        if (text.Length == 0) return true;
+        if (!VietnamTime.TryParseClock(text, out var time)) return false;
+        if (current is { } value && VietnamTime.Clock(value) == time.ToString(@"hh\:mm"))
+        {
+            deadline = current;
+            return true;
+        }
+        deadline = VietnamTime.Today(time, now);
+        error = TaskCommandError.DeadlinePassed;
+        return deadline > now;
+    }
+
+    private static ActivityLog Log(string action, Mission mission, Guid userId, DateTime now) =>
+        new() { UserId = userId, Timestamp = now, Action = action, TargetObject = Target(mission), ZoneId = mission.ZoneId };
+
+    private static string Target(Mission mission) => $"Mission:{mission.Id:D}";
+
+    private async Task PublishAsync(Mission mission, string action, Guid userId, DateTime now, string? reason, CancellationToken ct)
     {
         if (realtime is not null)
         {
-            await realtime.PublishTaskUpdatedAsync(mission.Zone.Code, Update(mission, reason), ct);
-            var waiting = await db.Missions.CountAsync(value => value.ZoneId == mission.ZoneId && (value.Status == MissionStatus.Pending || value.Status == MissionStatus.Rescheduled), ct);
-            await realtime.PublishQueueChangedAsync(mission.Zone.Code, waiting, ct);
+            await realtime.PublishTaskUpdatedAsync(mission.Zone.Code,
+                new MissionRealtimeUpdate(mission.Id, DatabaseNames.Of(mission.Status), mission.Trip?.RobotId, mission.SlotNo, reason), ct);
+            await realtime.PublishQueueChangedAsync(mission.Zone.Code, await db.CountWaitingAsync(mission.ZoneId, ct), ct);
         }
-        if (activityRealtime is not null) await activityRealtime.PublishAsync(mission.Zone.Code, new ActivityRealtimeEvent(clock.GetUtcNow().UtcDateTime, action, Target(mission.Id), actorUserId), ct);
+        if (activityRealtime is not null)
+            await activityRealtime.PublishAsync(mission.Zone.Code, new ActivityRealtimeEvent(now, action, Target(mission), userId), ct);
     }
-    private static MissionRealtimeUpdate Update(Mission mission, string? reason = null) => new(mission.Id, Code(mission.Status), mission.Trip?.RobotId, mission.SlotNo, reason);
-    private static string Code<T>(T value) where T : struct, Enum => value.ToString().ToUpperInvariant();
 }

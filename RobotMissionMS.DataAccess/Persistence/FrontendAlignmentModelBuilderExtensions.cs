@@ -3,7 +3,7 @@ using RobotMissionMS.DataAccess.Entities;
 
 namespace RobotMissionMS.DataAccess.Persistence;
 
-/// <summary>Mapping for migrations 017-020. Expression and filtered indexes of 018 exist only in SQL.</summary>
+/// <summary>Mapping for migrations 017-020 and 024. Expression and filtered indexes of 018 exist only in SQL.</summary>
 internal static class FrontendAlignmentModelBuilderExtensions
 {
     public static void ConfigureFrontendAlignment(this ModelBuilder modelBuilder)
@@ -16,6 +16,20 @@ internal static class FrontendAlignmentModelBuilderExtensions
             // 0 is a real value for scheduled types: do not let the database default (10 / 180) replace it.
             entity.Property(x => x.DepartDelaySec).HasSentinel(-1);
             entity.Property(x => x.WaitTimeoutSec).HasSentinel(-1);
+        });
+        modelBuilder.Entity<RobotType>().Property(x => x.SortOrder).HasDefaultValue(1000).HasSentinel(1000);
+        modelBuilder.Entity<Item>().Property(x => x.SortOrder).HasDefaultValue(1000).HasSentinel(1000);
+        modelBuilder.Entity<MissionType>().Property(x => x.SortOrder).HasDefaultValue(1000).HasSentinel(1000);
+        modelBuilder.Entity<Location>().Property(x => x.SortOrder).HasDefaultValue(1000).HasSentinel(1000);
+        modelBuilder.Entity<BatchRow>(entity =>
+        {
+            entity.Property(x => x.QuantityText).HasMaxLength(50);
+            entity.Property(x => x.PriorityText).HasMaxLength(50);
+        });
+        modelBuilder.Entity<Batch>(entity =>
+        {
+            entity.HasIndex(x => x.HospitalFileId, "Batches_HospitalFileId_idx");
+            entity.HasOne(x => x.HospitalFile).WithMany().HasForeignKey(x => x.HospitalFileId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("Batches_HospitalFileId_fkey");
         });
         modelBuilder.Entity<Robot>().Property(x => x.Note).HasMaxLength(500);
         modelBuilder.Entity<User>().Property(x => x.IsFixed).HasDefaultValue(false);

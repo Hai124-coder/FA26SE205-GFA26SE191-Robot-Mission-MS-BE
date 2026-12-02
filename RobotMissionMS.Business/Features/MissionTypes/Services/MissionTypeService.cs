@@ -55,7 +55,7 @@ public sealed class MissionTypeService(IMissionTypeRepository repository) : IMis
             Mode = ToName(row.Mode), PickupKind = row.PickupKind is null ? null : ToName(row.PickupKind.Value),
             UsesSlotSensor = row.UsesSlotSensor, DepartDelaySeconds = row.DepartDelaySec,
             WaitTimeoutSeconds = row.WaitTimeoutSec, BasePriority = row.BasePriority, IsActive = row.IsActive,
-            MaxLoadPerSlotKg = row.MaxLoadPerSlotKg,
+            MaxLoadPerSlotKg = row.MaxLoadPerSlotKg, Description = row.Description,
             PickupLocations = row.PickupLocations.Select(value => new MissionTypePickupLocationResponse
             { Floor = value.FloorCode, LocationCode = value.LocationCode, LocationName = value.LocationName }).ToList()
         };

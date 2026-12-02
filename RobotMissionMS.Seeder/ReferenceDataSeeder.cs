@@ -26,7 +26,8 @@ public sealed class ReferenceDataSeeder(RobotMissionDbContext db, string? defaul
             var type = await EnsureAsync(new RobotType { Id = Guid.NewGuid(), TypeCode = spec.Code, Name = spec.Name, Slots = spec.Slots,
                 ColorHex = spec.ColorHex, Description = spec.Description, SlotLengthCm = spec.LengthCm, SlotWidthCm = spec.WidthCm,
                 SlotHeightCm = spec.HeightCm, SlotLiters = spec.SlotLiters, MaxLoadPerSlotKg = spec.SlotKg, MaxPayloadKg = spec.Payload,
-                PayloadUnit = spec.PayloadUnit, SpeedMs = spec.Speed, HomeStationType = spec.StationType }, x => x.TypeCode, spec.Code);
+                PayloadUnit = spec.PayloadUnit, SpeedMs = spec.Speed, HomeStationType = spec.StationType,
+                SortOrder = Array.IndexOf(ReferenceCatalog.RobotTypes, spec) + 1 }, x => x.TypeCode, spec.Code);
             type.SlotLengthCm = Fill(type.SlotLengthCm, spec.LengthCm, spec.Code, "SlotLengthCm");
             type.SlotWidthCm = Fill(type.SlotWidthCm, spec.WidthCm, spec.Code, "SlotWidthCm");
             type.SlotHeightCm = Fill(type.SlotHeightCm, spec.HeightCm, spec.Code, "SlotHeightCm");
@@ -50,7 +51,7 @@ public sealed class ReferenceDataSeeder(RobotMissionDbContext db, string? defaul
             var mission = await EnsureAsync(new MissionType { Id = Guid.NewGuid(), Code = spec.Code, Name = spec.Name,
                 RobotTypeId = robotTypes[spec.Robot].Id, Mode = mode, PickupKind = spec.Pickup, UsesSlotSensor = batch,
                 DepartDelaySec = batch ? 15 : 0, WaitTimeoutSec = spec.WaitSeconds, BasePriority = 10, IsActive = true,
-                Description = spec.Description }, x => x.Code, spec.Code);
+                Description = spec.Description, SortOrder = Array.IndexOf(ReferenceCatalog.MissionTypes, spec) + 1 }, x => x.Code, spec.Code);
             Require(mission.RobotTypeId == robotTypes[spec.Robot].Id && mission.Mode == mode && mission.PickupKind == spec.Pickup,
                 $"Mission type {spec.Code} has incompatible relationships.");
             mission.Description = Fill(mission.Description, spec.Description, spec.Code, "Description");
@@ -66,7 +67,8 @@ public sealed class ReferenceDataSeeder(RobotMissionDbContext db, string? defaul
         {
             var item = await EnsureAsync(new Item { Id = Guid.NewGuid(), Code = spec.Code, Name = spec.Name, MissionTypeId = missions[spec.Mission].Id,
                 Unit = spec.Unit, MaxQtyPerSlot = spec.Capacity, IsActive = true, Description = ReferenceCatalog.Marker, Packaging = spec.Packaging,
-                KgPerUnit = spec.Kg, CapacityLimitReason = spec.LimitReason, CapacityLimitNote = spec.LimitNote }, x => x.Code, spec.Code);
+                KgPerUnit = spec.Kg, CapacityLimitReason = spec.LimitReason, CapacityLimitNote = spec.LimitNote,
+                SortOrder = Array.IndexOf(ReferenceCatalog.Items, spec) + 1 }, x => x.Code, spec.Code);
             Require(item.MissionTypeId == missions[spec.Mission].Id, $"Item {spec.Code} belongs to a different mission type.");
             item.Packaging = Fill(item.Packaging, spec.Packaging, spec.Code, "Packaging");
             item.KgPerUnit = Fill(item.KgPerUnit, spec.Kg, spec.Code, "KgPerUnit");
@@ -126,7 +128,8 @@ public sealed class ReferenceDataSeeder(RobotMissionDbContext db, string? defaul
             Require(nodeCodes.Contains(spec.Code), $"{zone.Code} map has no node {spec.Code}.");
             var location = await EnsureAsync(new Location { Id = Guid.NewGuid(), ZoneId = zone.Id, Code = spec.Code, Name = spec.Name,
                 MapNodeCode = spec.Code, Kind = spec.Kind, IsActive = true, Description = ReferenceCatalog.Marker, RectX = spec.RectX,
-                RectY = spec.RectY, RectW = spec.RectW, RectH = spec.RectH }, x => x.Code, spec.Code);
+                RectY = spec.RectY, RectW = spec.RectW, RectH = spec.RectH,
+                SortOrder = Array.IndexOf(ReferenceCatalog.Locations(zone.Code), spec) + 1 }, x => x.Code, spec.Code);
             Require(location.ZoneId == zone.Id && location.Kind == spec.Kind && location.MapNodeCode == spec.Code,
                 $"Location {spec.Code} has incompatible floor/kind/node. Run migration 022 first.");
             location.RectX = Fill(location.RectX, spec.RectX, spec.Code, "RectX");

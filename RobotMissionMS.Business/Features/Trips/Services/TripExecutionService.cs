@@ -16,11 +16,15 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken) : null;
         await db.LockRobotAsync(input.RobotId, cancellationToken);
         var trip = await db.Trips.FromSqlInterpolated($"SELECT * FROM public.\"Trips\" WHERE \"Id\" = {input.TripId} FOR UPDATE")
-            .Include(value => value.Zone).Include(value => value.Robot).Include(value => value.TripStops).Include(value => value.Missions).SingleOrDefaultAsync(cancellationToken);
+            .Include(value => value.Zone).Include(value => value.Robot).Include(value => value.TripStops).ThenInclude(value => value.Location)
+            .Include(value => value.Missions).ThenInclude(value => value.ToLocation).Include(value => value.Missions).ThenInclude(value => value.MissionType)
+            .AsSplitQuery().SingleOrDefaultAsync(cancellationToken);
         if (trip is null) return TripExecutionResult.Failure(TripExecutionError.TripNotFound);
         if (trip.RobotId != input.RobotId) return TripExecutionResult.Failure(TripExecutionError.RobotMismatch);
         var at = input.OccurredAt.UtcDateTime;
         var previousTripStatus = trip.Status;
+        var arrivedBefore = FindStop(trip, input.StopSequence)?.ArrivedAt is not null;
+        var onboard = trip.Missions.Where(value => value.OnboardSince is not null).ToList();
         var result = input.Type switch
         {
             TripExecutionEventType.Started => Start(trip, at),
@@ -41,7 +45,10 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
             .Select(entry => new MissionRealtimeUpdate(entry.Entity.Id, DatabaseName(entry.Entity.Status), trip.RobotId, entry.Entity.SlotNo, MissionReason(input.Type)))
             .ToList();
         if (stateChanged)
+        {
             AddActivity(input, trip, at);
+            foreach (var log in TripEvents.Describe(input, trip, at, arrivedBefore, onboard)) db.ActivityLogs.Add(log);
+        }
         await db.SaveChangesAsync(cancellationToken);
         if (transaction is not null) await transaction.CommitAsync(cancellationToken);
         if (stateChanged && transaction is not null && realtime is not null)
@@ -49,8 +56,8 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         if (transaction is not null && missionRealtime is not null)
             foreach (var update in missionUpdates) await missionRealtime.PublishTaskUpdatedAsync(trip.Zone.Code, update, cancellationToken);
         var activity = Activity(input, trip, at);
-        if (transaction is not null && activityRealtime is not null && activity is not null)
-            await activityRealtime.PublishAsync(trip.Zone.Code, activity, cancellationToken);
+        if (stateChanged && transaction is not null && activityRealtime is not null)
+            await activityRealtime.PublishAsync(trip.Zone.Code, activity ?? new ActivityRealtimeEvent(at, $"TRIP_{DatabaseName(input.Type)}", $"Trip:{trip.Id:D}", null), cancellationToken);
         return result;
     }
 
@@ -79,7 +86,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         if (stop.Action != TripStopAction.Pickup) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
         foreach (var mission in trip.Missions.Where(value => value.Status == MissionStatus.Assigned))
         {
-            var previous = mission.Status; mission.Status = MissionStatus.InProgress; mission.PickedUpAt ??= at; mission.StartedAt ??= at;
+            var previous = mission.Status; mission.Status = MissionStatus.InProgress; mission.PickedUpAt ??= at; mission.StartedAt ??= at; mission.OnboardSince = at;
             AddHistory(mission, previous, at, "ROBOT_PICKUP_COMPLETED");
         }
         return TripExecutionResult.Success();
@@ -93,7 +100,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         if (mission.Status != MissionStatus.InProgress) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
         if (mission.ToLocationId is null || !trip.TripStops.Any(value => value.LocationId == mission.ToLocationId && value.Action == TripStopAction.Drop && value.Status == TripStopStatus.Arrived))
             return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
-        var previous = mission.Status; mission.Status = MissionStatus.Completed; mission.CompletedAt ??= at;
+        var previous = mission.Status; mission.Status = MissionStatus.Completed; mission.CompletedAt ??= at; mission.OnboardSince = null;
         AddHistory(mission, previous, at, "ROBOT_COMPARTMENT_EMPTY");
         return TripExecutionResult.Success();
     }
@@ -105,7 +112,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         if (mission.Status is not (MissionStatus.Assigned or MissionStatus.InProgress)) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
         var previous = mission.Status; mission.Status = MissionStatus.DeliveryFailed; mission.FailCount++;
         mission.FailReason = previous == MissionStatus.Assigned ? MissionFailReason.Other : MissionFailReason.NoRecipient;
-        mission.FailNote = previous == MissionStatus.Assigned ? "Điểm lấy không xếp đủ hàng" : "Khoa không lấy hàng";
+        mission.FailNote = previous == MissionStatus.Assigned ? "Điểm lấy không xếp đủ hàng" : TripEvents.NoRecipient(trip, mission, at);
         AddHistory(mission, previous, at, "ROBOT_DELIVERY_FAILED");
         return TripExecutionResult.Success();
     }
@@ -132,6 +139,8 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         if (trip.Missions.Any(value => !IsFinished(value))) return TripExecutionResult.Failure(TripExecutionError.MissionNotCompleted);
         if (trip.TripStops.Any(value => value.Status != TripStopStatus.Done)) return TripExecutionResult.Failure(TripExecutionError.InvalidTransition);
         trip.Status = TripStatus.Completed; trip.CompletedAt ??= at;
+        // Until the RETURN stop exists, cargo nobody took leaves the robot at its station, where the trip ends.
+        foreach (var mission in trip.Missions.Where(value => value.OnboardSince is not null)) { mission.OnboardSince = null; mission.ReturnedAt = at; }
         return TripExecutionResult.Success();
     }
 
@@ -151,7 +160,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
     private static string DatabaseName<T>(T value) where T : struct, Enum => System.Text.Json.JsonNamingPolicy.SnakeCaseUpper.ConvertName(value.ToString());
     private void AddActivity(TripExecutionEvent input, Trip trip, DateTime at)
     {
-        var item = Activity(input, trip, at); var entry = item is null ? null : new ActivityLog { Timestamp = item.Timestamp, Action = item.Action, TargetObject = item.TargetObject };
+        var item = Activity(input, trip, at); var entry = item is null ? null : new ActivityLog { Timestamp = item.Timestamp, Action = item.Action, TargetObject = item.TargetObject, ZoneId = trip.ZoneId };
         if (entry is not null) db.ActivityLogs.Add(entry);
     }
     private static ActivityRealtimeEvent? Activity(TripExecutionEvent input, Trip trip, DateTime at) => input.Type switch

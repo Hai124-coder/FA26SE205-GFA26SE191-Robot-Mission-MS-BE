@@ -18,4 +18,7 @@ public sealed record RobotTypeResponse(
     decimal? MaxPayloadKg,
     decimal? SpeedMs,
     string? HomeStationType
-);
+)
+{
+    public string PayloadUnit { get; init; } = "kg";
+}

@@ -11,10 +11,11 @@ public sealed class ItemCatalogRepository(RobotMissionDbContext db) : IItemCatal
         CancellationToken cancellationToken = default) => await db.Items.AsNoTracking()
             .Where(item => missionTypeCode == null || item.MissionType.Code == missionTypeCode)
             .Where(item => isActive == null || item.IsActive == isActive)
-            .OrderBy(item => item.MissionType.Code).ThenBy(item => item.Code)
+            .OrderBy(item => item.SortOrder).ThenBy(item => item.Code)
             .Select(item => new ItemCatalogRow(item.Id, item.Code, item.Name, item.Unit, item.MaxQtyPerSlot, item.IsActive,
                 item.Description, item.Packaging, item.KgPerUnit, item.CapacityLimitReason, item.MissionTypeId,
-                item.MissionType.Code, item.MissionType.Name, item.MissionType.IsActive, item.MissionType.RobotType.MaxLoadPerSlotKg))
+                item.MissionType.Code, item.MissionType.Name, item.MissionType.IsActive, item.MissionType.RobotType.MaxLoadPerSlotKg)
+            { CapacityLimitNote = item.CapacityLimitNote })
             .ToListAsync(cancellationToken);
 
     public Task<ItemCatalogRow?> FindByCodeAsync(string code, CancellationToken cancellationToken = default) => db.Items.AsNoTracking()

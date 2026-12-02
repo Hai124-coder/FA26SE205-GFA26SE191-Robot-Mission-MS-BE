@@ -1,20 +1,23 @@
-using RobotMissionMS.Business.Features.Requests.DTOs;
+using System.Text.Json;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Tasks.DTOs;
+using RobotMissionMS.Business.Features.Tasks.Services;
 
 namespace RobotMissionMS.Api.Contracts;
 
-public sealed record FrontendRequestPreview(bool Valid, string? Error, string Department, string? DepartmentName,
-    string ItemCode, string ItemName, string Unit, int Quantity, string Priority, string? Deadline, string? Note,
-    string MissionType, string? TypeName, string Floor, string PickupName, int CapPerSlot, IReadOnlyList<FrontendSplit> Parts);
-public sealed record FrontendSplit(int Quantity, decimal WeightKg);
-public sealed record FrontendRequestDetail(string RequestCode, IReadOnlyList<FrontendTask> Tasks);
+public sealed record FrontendTaskForm(JsonElement Quantity, string? Priority, string? Deadline, string? Note)
+{
+    public UpdateTaskRequest ToRequest() => new() { Quantity = FrontendJson.Text(Quantity), Priority = Priority, Deadline = Deadline, Note = Note };
+}
+
 public sealed record FrontendTaskQueue(string Filter, IReadOnlyList<FrontendQueueFilter> Filters,
     IReadOnlyList<FrontendTask> Items, FrontendQueueStats Stats, int PendingCount);
 public sealed record FrontendQueueFilter(string Key, string Label, int Count);
 public sealed record FrontendQueueStats(int Waiting, long OldestWaitSeconds, int Running, int Overdue, int FailedOpen);
-public sealed record FrontendTaskAction(FrontendTask Task, bool Changed);
+public sealed record FrontendTaskResponse(FrontendTask Task);
+public sealed record FrontendTaskMutation(FrontendTask Task, bool Changed);
 public sealed record FrontendTask(string Id, string? RequestCode, int Part, int Parts, string Type, string TypeName,
-    string? ItemCode, string ItemText, int? Quantity, string? Unit, int? CapPerSlot, decimal? WeightKg, string Note,
+    string? ItemCode, string ItemText, int? Quantity, string? Unit, int? CapPerSlot, decimal WeightKg, string Note,
     string UserNote, string? Department, string? DepartmentName, string Floor, string Priority, string? Deadline,
     bool Late, long WaitedSeconds, FrontendScore? Score, string Status, string StatusLabel, string StatusTone,
     string? RobotId, int? Slot, string FailReason, int FailCount, bool Onboard, IReadOnlyList<string> Actions);
@@ -22,46 +25,46 @@ public sealed record FrontendScore(int Level, int Deadline, int Wait, int Requeu
 
 public static class FrontendTaskContractMapper
 {
-    public static FrontendRequestPreview ToFrontendPreview(this RequestPreviewResponse response) => new(true, null,
-        response.Department.Code, response.Department.Name, response.Item.Code, response.Item.Name, response.Item.Unit,
-        response.Quantity, response.Priority, Clock(response.DeadlineAt), response.Note, response.Item.MissionType,
-        response.Item.MissionTypeName, response.Floor, response.PickupLocation.Name, response.Item.MaxQtyPerSlot,
-        response.Splits.Select(split => new FrontendSplit(split.Quantity, split.WeightKg)).ToList());
-
-    public static FrontendRequestDetail ToFrontendRequest(this RequestDetailResponse response) => new(response.RequestCode,
-        response.Missions.Select((mission, index) => new FrontendTask(mission.MissionCode, response.RequestCode, index + 1,
-            response.Missions.Count, mission.MissionType, mission.MissionTypeName, mission.ItemCode, mission.ItemName,
-            mission.Quantity, mission.Unit, null, mission.WeightKg, string.Empty, response.Note ?? string.Empty,
-            mission.Department.Code, mission.Department.Name, response.Floor, mission.Priority, Clock(mission.DeadlineAt), false,
-            0, null, mission.Status, StatusLabel(mission.Status), StatusTone(mission.Status), null, mission.SlotNo,
-            string.Empty, 0, false, PendingActions(mission.Status))).ToList());
-
-    public static FrontendTask ToFrontendTask(this TaskQueueItemResponse task, DateTimeOffset now) => new(task.MissionCode,
-        task.RequestCode, 1, 1, task.MissionType, task.MissionTypeName, task.ItemCode, task.ItemName ?? task.MissionTypeName,
-        task.Quantity, task.Unit, null, task.WeightKg, string.Empty, string.Empty, task.Department, task.DepartmentName,
-        task.Floor, task.Priority, Clock(task.DeadlineAt), task.IsOverdue,
-        Math.Max(0, (long)(now - task.CreatedAt).TotalSeconds), new FrontendScore(task.PriorityPoints, task.DeadlinePoints,
-            task.WaitPoints, task.RedeliveryPoints, task.PriorityScore), task.Status, StatusLabel(task.Status), StatusTone(task.Status),
-        null, null, string.Empty, 0, false, PendingActions(task.Status));
-
-    public static FrontendTask ToFrontendTask(this TaskDetailResponse task, DateTimeOffset now) => new(task.MissionCode,
-        task.RequestCode, 1, 1, task.MissionType, task.MissionType, task.ItemCode, task.ItemName ?? task.MissionType,
-        task.Quantity, null, null, task.WeightKg, task.Note ?? string.Empty, task.Note ?? string.Empty, task.Department,
-        task.Department, task.Floor, task.Priority, Clock(task.DeadlineAt), task.DeadlineAt is { } due && due < now,
-        Math.Max(0, (long)(now - task.CreatedAt).TotalSeconds), null, task.Status, StatusLabel(task.Status), StatusTone(task.Status),
-        task.RobotCode, task.SlotNo, task.FailReason ?? string.Empty, task.FailureCount, false, task.Actions);
-
-    private static IReadOnlyList<string> PendingActions(string status) => status is "PENDING" or "RESCHEDULED" ? ["EDIT", "CANCEL"] : [];
-    private static string? Clock(DateTimeOffset? value) => value?.ToLocalTime().ToString("HH:mm");
-    private static string StatusLabel(string status) => status switch
+    public static FrontendTaskQueue ToFrontend(this TaskQueueResponse queue, string? filter)
     {
-        "PENDING" => "Chờ điều phối", "RESCHEDULED" => "Chờ giao lại", "ASSIGNED" => "Đã phát lệnh",
-        "IN_PROGRESS" => "Đang thực hiện", "COMPLETED" => "Hoàn thành", "COMPLETED_BY_HUMAN" => "Đã giao tay",
-        "DELIVERY_FAILED" => "Giao không thành công", "CANCELLED" => "Đã huỷ", _ => status
-    };
-    private static string StatusTone(string status) => status switch
+        var all = queue.Items.Select(task => task.ToFrontend()).ToList();
+        var groups = new List<(string Key, string Label, List<FrontendTask> Items)>
+        {
+            ("all", "Tất cả", all), ("wait", "Chờ điều phối", all.Where(IsWaiting).ToList()),
+            ("run", "Đang thực hiện", all.Where(IsRunning).ToList()), ("fail", "Giao không thành công", all.Where(IsFailed).ToList())
+        };
+        groups.AddRange(queue.Types.Select(type => (type.Code, type.Name, all.Where(task => task.Type == type.Code).ToList())));
+        var selected = groups.FirstOrDefault(group => group.Key == filter, groups[0]);
+        var waiting = groups[1].Items;
+        return new FrontendTaskQueue(selected.Key, groups.Select(group => new FrontendQueueFilter(group.Key, group.Label, group.Items.Count)).ToList(),
+            selected.Items, new FrontendQueueStats(waiting.Count, waiting.Select(task => task.WaitedSeconds).DefaultIfEmpty().Max(), groups[2].Items.Count,
+                all.Count(task => task.Late), groups[3].Items.Count), waiting.Count);
+    }
+
+    public static FrontendTask ToFrontend(this TaskResponse task)
     {
-        "PENDING" or "RESCHEDULED" => "warn", "ASSIGNED" or "IN_PROGRESS" => "accent",
-        "COMPLETED" or "COMPLETED_BY_HUMAN" => "ok", "DELIVERY_FAILED" => "crit", "CANCELLED" => "muted", _ => "muted"
+        var (label, tone) = Status(task.Status);
+        var item = task.ItemCode is null ? null : $"{task.ItemName} × {task.Quantity} {task.Unit}".Trim();
+        var note = task.Note ?? string.Empty;
+        return new FrontendTask(task.MissionCode, task.RequestCode, task.PartNo, task.PartCount, task.MissionType, task.MissionTypeName, task.ItemCode,
+            item ?? (note.Length > 0 ? note : task.MissionTypeName), task.Quantity, task.Unit, task.MaxQtyPerSlot, task.WeightKg ?? 0,
+            item is null ? note : note.Length > 0 ? $"{item} · {note}" : item, item is null ? string.Empty : note, task.Department, task.DepartmentName, task.Floor,
+            task.Priority, task.DeadlineAt is { } deadline ? VietnamTime.Clock(deadline) : null, task.IsLate, task.WaitedSeconds, ToFrontend(task.Score),
+            task.Status, label, tone, task.RobotCode, task.SlotNo, task.FailNote ?? string.Empty, task.FailCount, task.IsOnboard, task.Actions);
+    }
+
+    private static FrontendScore? ToFrontend(QueueScore? score) =>
+        score is null ? null : new FrontendScore(score.Level, score.Deadline, score.Wait, score.Requeue, score.Total);
+
+    private static bool IsWaiting(FrontendTask task) => task.Status is "PENDING" or "RESCHEDULED";
+    private static bool IsRunning(FrontendTask task) => task.Status is "ASSIGNED" or "IN_PROGRESS";
+    private static bool IsFailed(FrontendTask task) => task.Status == "DELIVERY_FAILED";
+
+    // mst() of engine.js.
+    private static (string Label, string Tone) Status(string status) => status switch
+    {
+        "PENDING" => ("Chờ điều phối", "muted"), "RESCHEDULED" => ("Chờ giao lại", "warn"), "ASSIGNED" => ("Đã giao robot", "accent"),
+        "IN_PROGRESS" => ("Đang giao", "accent"), "COMPLETED" => ("Hoàn thành", "ok"), "COMPLETED_BY_HUMAN" => ("Người giao tay", "ok"),
+        "DELIVERY_FAILED" => ("Giao không thành công", "warn"), "CANCELLED" => ("Đã huỷ", "muted"), _ => (status, "muted")
     };
 }

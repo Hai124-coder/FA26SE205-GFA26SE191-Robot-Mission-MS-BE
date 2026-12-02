@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Business.Features.Auth.Services;
+using RobotMissionMS.Business.Features.Requests.Services;
+using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.Users.Services;
 
 namespace RobotMissionMS.Api.Contracts;
@@ -28,6 +30,35 @@ public static class FrontendProblems
     public static readonly FrontendProblem Validation = new(400, "VALIDATION", "Dữ liệu gửi lên không hợp lệ");
     public static readonly FrontendProblem TooManyRequests = new(429, "TOO_MANY_REQUESTS", "Gửi quá nhiều yêu cầu. Hãy thử lại sau ít phút.");
     public static readonly FrontendProblem ResetRequestNotOpen = new(404, "NOT_FOUND", "Yêu cầu không còn mở");
+
+    public static readonly FrontendProblem InternalError = new(500, "INTERNAL_ERROR", "Máy chủ gặp lỗi. Hãy thử lại, nếu vẫn lỗi thì báo Administrator.");
+    public static readonly FrontendProblem ConcurrentUpdate = new(409, "CONCURRENT_UPDATE", "Dữ liệu vừa được người khác thay đổi. Hãy tải lại rồi thử lại.");
+    public static readonly FrontendProblem FloorNotFound = new(404, "NOT_FOUND", "Tầng này không còn tồn tại");
+    public static readonly FrontendProblem MapNotPublished = new(404, "MAP_NOT_PUBLISHED", "Tầng này chưa có bản đồ được phát hành");
+    public static readonly FrontendProblem FloorForbidden = new(403, "FLOOR_FORBIDDEN", "Dữ liệu này thuộc tầng khác với tầng bạn phụ trách");
+    public static readonly FrontendProblem OperatorFloorNotConfigured = new(409, "OPERATOR_FLOOR_NOT_CONFIGURED", "Tài khoản Operator chưa được gán tầng hoặc tầng đã ngừng dùng");
+    public static readonly FrontendProblem NotFound = new(404, "NOT_FOUND", "Không tìm thấy");
+    public static readonly FrontendProblem RequestNotFound = new(404, "NOT_FOUND", "Không có yêu cầu này");
+    public static readonly FrontendProblem TaskNotFound = new(404, "NOT_FOUND", "Nhiệm vụ không còn");
+    public static readonly FrontendProblem HospitalFileNotFound = new(404, "NOT_FOUND", "File này không còn trong hộp thư");
+    public static readonly FrontendProblem ImportNoFile = new(400, "IMPORT_NO_FILE", "Chưa chọn file");
+    public static readonly FrontendProblem ImportNotFound = new(404, "IMPORT_NOT_FOUND", "Lô import này không còn (đã tạo nhiệm vụ hoặc đã bỏ)");
+
+    public static readonly FrontendProblem ImportUnreadable = new(400, "IMPORT_UNREADABLE", "Không đọc được file Excel này. File có thể bị hỏng hoặc có mật khẩu.");
+    public static readonly FrontendProblem ImportTooLarge = new(413, "IMPORT_TOO_LARGE", "File lớn hơn 10 MB. Hãy tách thành nhiều file.");
+    public static readonly FrontendProblem ImportNoValidRows = new(400, "IMPORT_NO_VALID_ROWS", "Không còn dòng hợp lệ");
+    public static readonly FrontendProblem ImportForbidden = new(403, "IMPORT_FORBIDDEN", "Lô import này do người khác tạo");
+    public static readonly FrontendProblem HospitalFileImported = new(409, "HOSPITAL_FILE_ALREADY_IMPORTED", "File này đã được import");
+
+    public static FrontendProblem ImportNotXlsx(string name) => new(400, "IMPORT_NOT_XLSX",
+        $"RMMS chỉ nhận file Excel theo mẫu (.xlsx). “{name}” không phải file mẫu. Hãy dùng file mẫu tải từ RMMS, điền rồi gửi lại.");
+    public static FrontendProblem ImportNoHeader(string sheet, IEnumerable<string> titles) => new(400, "IMPORT_NO_HEADER",
+        $"Không thấy dòng tiêu đề của mẫu trong sheet “{sheet}”. Cần các cột: {string.Join(", ", titles)}.");
+    public static FrontendProblem ImportMissingColumns(IEnumerable<string> titles) => new(400, "IMPORT_MISSING_COLUMNS",
+        $"File thiếu cột: {string.Join(", ", titles)}. Hãy dùng đúng file mẫu.");
+    public static FrontendProblem ImportTooManyRows(int limit) => new(400, "IMPORT_TOO_MANY_ROWS", $"File có hơn {limit} dòng. Hãy tách thành nhiều file.");
+
+    public static FrontendProblem InvalidRequestRow(string error) => new(400, "VALIDATION", error);
 
     public static FrontendProblem Forbidden(string? role) =>
         new(403, "FORBIDDEN", $"{role ?? "Tài khoản"} không có quyền thực hiện thao tác này (BR-30).");
@@ -78,5 +109,30 @@ public static class FrontendProblems
         UserError.ProtectedDelete => new(400, "ADMIN_FIXED", "Không thể xoá tài khoản này"),
         UserError.UseChangePassword => new(400, "USE_CHANGE_PASSWORD", "Dùng “Đổi mật khẩu” cho tài khoản của bạn"),
         _ => throw new ArgumentOutOfRangeException(nameof(error))
+    };
+
+    public static FrontendProblem From(TaskReadError error) => error switch
+    {
+        TaskReadError.InvalidQuery => Validation,
+        TaskReadError.NotFound => TaskNotFound,
+        TaskReadError.FloorForbidden => FloorForbidden,
+        _ => throw new ArgumentOutOfRangeException(nameof(error))
+    };
+
+    public static FrontendProblem From(TaskCommandResult result) => result.Error switch
+    {
+        TaskCommandError.NotFound => TaskNotFound,
+        TaskCommandError.FloorForbidden => FloorForbidden,
+        TaskCommandError.NotPending => new(409, "TASK_NOT_PENDING", "Nhiệm vụ đã phát lệnh, không sửa được (C4)"),
+        TaskCommandError.NotCancellable => new(409, "TASK_NOT_CANCELLABLE", "Không huỷ được nhiệm vụ này (C4)"),
+        TaskCommandError.NotFailed => new(409, "TASK_NOT_FAILED", "Chỉ giao lại được đơn giao không thành công"),
+        TaskCommandError.CargoOnRobot => new(409, "CARGO_ON_ROBOT", "Hàng còn trên robot, chờ robot mang về điểm lấy"),
+        TaskCommandError.QuantityInvalid => new(400, "VALIDATION",
+            $"Số lượng từ 1 đến {result.MaxQuantity} {result.Unit} (một ngăn). Cần nhiều hơn thì tạo thêm nhiệm vụ."),
+        TaskCommandError.PriorityInvalid => new(400, "VALIDATION", "Ưu tiên không hợp lệ"),
+        TaskCommandError.DeadlineInvalid => new(400, "VALIDATION", "Hạn giao phải có dạng HH:MM"),
+        TaskCommandError.DeadlinePassed => new(400, "VALIDATION", "Hạn giao đã qua"),
+        TaskCommandError.NoteTooLong => new(400, "VALIDATION", $"Ghi chú tối đa {RequestRowRules.MaxNoteLength} ký tự"),
+        _ => throw new ArgumentOutOfRangeException(nameof(result))
     };
 }

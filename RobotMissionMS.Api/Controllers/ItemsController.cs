@@ -22,7 +22,7 @@ public sealed class ItemsController(IItemCatalogService itemCatalogService) : Co
         var result = await itemCatalogService.GetItemsAsync(query, cancellationToken);
         return result.IsSuccess
             ? Ok(result.Response!.ToFrontendItems())
-            : Problem(type: "ITEMS_INVALID_QUERY", title: "The item query is invalid.", statusCode: StatusCodes.Status400BadRequest);
+            : FrontendProblems.Validation.ToResult();
     }
 
     [HttpPost]

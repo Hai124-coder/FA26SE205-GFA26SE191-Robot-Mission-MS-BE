@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Features.Incidents.DTOs;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
@@ -107,7 +108,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             var updates = await db.Missions.AsNoTracking().Where(mission => affectedMissionIds.Contains(mission.Id))
                 .Select(mission => new { mission.Id, mission.Status, mission.TripId, mission.SlotNo }).ToListAsync(cancellationToken);
             foreach (var update in updates)
-                await realtime.PublishTaskUpdatedAsync(alertFloor, new MissionRealtimeUpdate(update.Id, update.Status.ToString().ToUpperInvariant(), update.TripId, update.SlotNo, ActionCode(action.Value)), cancellationToken);
+                await realtime.PublishTaskUpdatedAsync(alertFloor, new MissionRealtimeUpdate(update.Id, DatabaseNames.Of(update.Status), update.TripId, update.SlotNo, ActionCode(action.Value)), cancellationToken);
             if (updates.Any(update => update.Status == MissionStatus.Rescheduled))
             {
                 var waiting = await db.Missions.AsNoTracking().CountAsync(mission => mission.ZoneId == alert.ZoneId && (mission.Status == MissionStatus.Pending || mission.Status == MissionStatus.Rescheduled), cancellationToken);
@@ -151,6 +152,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             {
                 mission.TripId = null;
                 mission.SlotNo = null;
+                mission.OnboardSince = null;
                 mission.StartedAt = null;
                 mission.FailReason = null;
                 mission.FailNote = null;
@@ -158,6 +160,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             if (targetStatus is MissionStatus.CompletedByHuman)
             {
                 mission.CompletedAt ??= now;
+                mission.OnboardSince = null;
                 mission.FailReason = null;
                 mission.FailNote = null;
             }
@@ -175,7 +178,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
                 _ => "Incident action applied."
             };
             db.MissionStatusHistories.Add(new MissionStatusHistory { Id = Guid.NewGuid(), MissionId = mission.Id, FromStatus = from, ToStatus = targetStatus, ChangedByUserId = actorUserId, ChangedAt = now, Reason = reason });
-            db.ActivityLogs.Add(new ActivityLog { UserId = actorUserId, Timestamp = now, Action = $"MISSION_{targetStatus.ToString().ToUpperInvariant()}_BY_INCIDENT", TargetObject = $"Mission:{mission.Id:D}" });
+            db.ActivityLogs.Add(new ActivityLog { UserId = actorUserId, Timestamp = now, Action = $"MISSION_{DatabaseNames.Of(targetStatus)}_BY_INCIDENT", TargetObject = $"Mission:{mission.Id:D}" });
         }
         return null;
     }
@@ -214,8 +217,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
     {
         IncidentAction.GoOn => "GO_ON", IncidentAction.WaitMore => "WAIT_MORE", IncidentAction.GoPartial => "GO_PARTIAL",
         IncidentAction.HumanDone => "HUMAN_DONE", IncidentAction.WaitConn => "WAIT_CONN", IncidentAction.AsFault => "AS_FAULT",
-        IncidentAction.BrokerUp => "BROKER_UP", _ => action.ToString().ToUpperInvariant()
+        IncidentAction.BrokerUp => "BROKER_UP", _ => DatabaseNames.Of(action)
     };
-    private static IncidentActionResponse Response(Alert alert) => new() { AlertId = alert.Id, Status = alert.Status.ToString().ToUpperInvariant(), Phase = alert.Phase?.ToString().ToUpperInvariant(), SuggestedAction = alert.SuggestedAction is { } action ? ActionCode(action) : null };
-    private static IncidentRealtimeUpdate Realtime(Alert alert) => new(alert.Id, alert.ScenarioCode, alert.AlertType, alert.Status.ToString().ToUpperInvariant(), alert.Phase?.ToString().ToUpperInvariant(), alert.Message, alert.RobotId, alert.TripId);
+    private static IncidentActionResponse Response(Alert alert) => new() { AlertId = alert.Id, Status = DatabaseNames.Of(alert.Status), Phase = alert.Phase is { } phase ? DatabaseNames.Of(phase) : null, SuggestedAction = alert.SuggestedAction is { } action ? ActionCode(action) : null };
+    private static IncidentRealtimeUpdate Realtime(Alert alert) => new(alert.Id, alert.ScenarioCode, alert.AlertType, DatabaseNames.Of(alert.Status), alert.Phase is { } phase ? DatabaseNames.Of(phase) : null, alert.Message, alert.RobotId, alert.TripId);
 }

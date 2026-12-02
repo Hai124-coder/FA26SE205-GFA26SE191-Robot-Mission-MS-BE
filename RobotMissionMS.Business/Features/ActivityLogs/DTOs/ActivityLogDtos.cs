@@ -34,6 +34,8 @@ public sealed class ActivityLogEntryResponse
     public required string Message { get; init; }
 }
 
+public sealed record OperationEventResponse(long Id, DateTime Timestamp, string? Kind, string Text);
+
 public sealed class ActivityLogActorResponse
 {
     public required Guid Id { get; init; }

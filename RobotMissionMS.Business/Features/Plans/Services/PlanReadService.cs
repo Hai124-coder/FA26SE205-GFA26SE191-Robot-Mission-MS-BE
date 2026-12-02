@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Plans.DTOs;
 using RobotMissionMS.DataAccess.Entities;
@@ -128,11 +129,11 @@ public sealed class PlanReadService(RobotMissionDbContext db) : IPlanReadService
         values = null; if (string.IsNullOrWhiteSpace(input)) return true;
         var result = new List<T>();
         foreach (var text in input.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-            if (!Enum.TryParse<T>(text, true, out var value) || !Enum.IsDefined(value)) return false; else result.Add(value);
+            if (!DatabaseNames.TryParse<T>(text, out var value)) return false; else result.Add(value);
         if (result.Count == 0) return false; values = result.Distinct().ToList(); return true;
     }
     private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static DateTimeOffset Offset(DateTime value) => new(value);
     private static DateTimeOffset? Offset(DateTime? value) => value is null ? null : new DateTimeOffset(value.Value);
-    private static string Code<T>(T value) where T : struct, Enum => value.ToString().ToUpperInvariant();
+    private static string Code<T>(T value) where T : struct, Enum => DatabaseNames.Of(value);
 }

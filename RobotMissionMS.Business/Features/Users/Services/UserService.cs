@@ -9,7 +9,7 @@ namespace RobotMissionMS.Business.Features.Users.Services;
 
 /// <summary>Rules and their order follow the frontend mock (users.js).</summary>
 public sealed partial class UserService(IUserRepository repository, IPasswordService passwords,
-    ITemporaryPasswordGenerator temporaryPasswords, TimeProvider clock) : IUserService
+    ITemporaryPasswordGenerator temporaryPasswords, IUserConnections connections, TimeProvider clock) : IUserService
 {
     private const string AdminRole = "ADMIN";
     private const string OperatorRole = "OPERATOR";
@@ -91,6 +91,7 @@ public sealed partial class UserService(IUserRepository repository, IPasswordSer
         if (actorId == user.Id) return UserError.SelfLock;
         var error = await repository.UpdateUserStatusAsync(user.Id, active, actorId, Now(), cancellationToken);
         if (error is not null) return error == UserWriteError.ProtectedAdmin ? UserError.ProtectedAdminLock : UserError.NotFound;
+        if (!active) connections.CloseAll(user.Id);
         return await ReadAsync(user.Id, cancellationToken);
     }
 
@@ -111,8 +112,9 @@ public sealed partial class UserService(IUserRepository repository, IPasswordSer
         if (user is null) return UserError.NotFound;
         if (actorId == user.Id) return UserError.ProtectedDelete;
         var error = await repository.SoftDeleteUserAsync(user.Id, actorId, Now(), cancellationToken);
-        if (error is null) return null;
-        return error == UserWriteError.ProtectedAdmin ? UserError.ProtectedDelete : UserError.NotFound;
+        if (error is not null) return error == UserWriteError.ProtectedAdmin ? UserError.ProtectedDelete : UserError.NotFound;
+        connections.CloseAll(user.Id);
+        return null;
     }
 
     [GeneratedRegex(@"\A[A-Za-z0-9._-]{3,32}\z")]

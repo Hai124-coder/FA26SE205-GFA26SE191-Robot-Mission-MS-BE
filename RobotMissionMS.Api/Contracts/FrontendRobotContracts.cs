@@ -26,8 +26,6 @@ public static class FrontendMapScale
 /// <summary>Combines the database row with the latest telemetry (docs/06 decision 3), following robotDto of the mock.</summary>
 public static class FrontendRobotMapper
 {
-    private const int LowBatteryPercent = 20;
-
     public static FrontendRobot ToFrontendRobot(this RobotListItemResponse robot, RobotLiveView? live, RobotLiveCatalog catalog)
     {
         // Until the robot confirmed INIT its battery and status are start-up defaults.
@@ -41,7 +39,7 @@ public static class FrontendRobotMapper
         var (label, tone) = StatePresentation(display);
         var waiting = connected ? Await(synced, catalog) : null;
         return new FrontendRobot(robot.RobotCode, robot.Type, robot.TypeName, Color(robot.Type), robot.Floor,
-            robot.HomeCode ?? string.Empty, robot.HomeName ?? string.Empty, robot.Slots, battery, battery < LowBatteryPercent,
+            robot.HomeCode ?? string.Empty, robot.HomeName ?? string.Empty, robot.Slots, battery, battery < catalog.LowBatteryPercent,
             FrontendMapScale.X(reported?.X ?? robot.CurrentX ?? 0), FrontendMapScale.Y(reported?.Y ?? robot.CurrentY ?? 0, height),
             Status(state, robot), connected, display, label, tone,
             robot.SuspendRequested || state == "suspended", display == "charging" ? robot.HomeCode : null, false,

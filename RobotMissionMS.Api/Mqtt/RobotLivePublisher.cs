@@ -6,6 +6,7 @@ namespace RobotMissionMS.Api.Mqtt;
 /// <summary>Map heights and location names needed to describe a robot without a database query.</summary>
 public sealed class RobotLiveCatalog
 {
+    public volatile int LowBatteryPercent = 20;
     public volatile IReadOnlyDictionary<string, double> MapHeights = new Dictionary<string, double>();
     public volatile IReadOnlyDictionary<string, string> LocationNames = new Dictionary<string, string>();
 }
