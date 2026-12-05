@@ -7,6 +7,9 @@ public interface IPlanCommandService
     /// <summary>Replaces the draft of the floor with a new one (fallback algorithm, BR-15). userId null: made by the system.</summary>
     Task<PlanCommandResult> CreateFallbackAsync(Guid? userId, string floor, CancellationToken cancellationToken = default, string? reason = null);
 
+    /// <summary>Same as CreateFallbackAsync, but asks the AI scheduler first; AI off, down or too slow → fallback algorithm.</summary>
+    Task<PlanCommandResult> CreatePlanAsync(Guid? userId, string floor, CancellationToken cancellationToken = default, string? reason = null);
+
     /// <summary>Plans again when the floor has a draft, or drops the draft when nothing waits. With a mission: only when the draft contains it.</summary>
     Task RefreshDraftAsync(Guid userId, string floor, string reason, Guid? missionId, CancellationToken cancellationToken = default);
 

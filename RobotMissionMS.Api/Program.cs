@@ -73,7 +73,7 @@ builder.Services.AddItemCatalogServices();
 builder.Services.AddMissionTypeServices();
 builder.Services.AddRequestServices();
 builder.Services.AddTaskServices();
-builder.Services.AddPlanServices();
+builder.Services.AddPlanServices(builder.Configuration);
 builder.Services.AddIncidentServices();
 builder.Services.AddDashboardServices();
 builder.Services.AddReportServices();

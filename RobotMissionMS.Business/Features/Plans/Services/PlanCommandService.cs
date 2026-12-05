@@ -12,14 +12,92 @@ using RobotMissionMS.DataAccess.Persistence;
 namespace RobotMissionMS.Business.Features.Plans.Services;
 
 public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? timeProvider = null, IMissionRealtimePublisher? realtime = null,
-    IActivityRealtimePublisher? activityRealtime = null, IPlanRealtimePublisher? planRealtime = null, ITripRealtimePublisher? tripRealtime = null) : IPlanCommandService
+    IActivityRealtimePublisher? activityRealtime = null, IPlanRealtimePublisher? planRealtime = null, ITripRealtimePublisher? tripRealtime = null,
+    IAiPlannerClient? ai = null) : IPlanCommandService
 {
     private const string OperatorReason = "Lập lại theo yêu cầu Operator", StaleReason = "Lập lại vì robot thay đổi";
+    private const string AiDownReason = "AI không trả lời, dùng luật dự phòng";
     /// <summary>autoDraft of engine.js does not announce a new draft again within 45 seconds.</summary>
     private static readonly TimeSpan QuietDraft = TimeSpan.FromSeconds(45);
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
-    public async Task<PlanCommandResult> CreateFallbackAsync(Guid? userId, string floor, CancellationToken cancellationToken = default, string? reason = null)
+    public Task<PlanCommandResult> CreateFallbackAsync(Guid? userId, string floor, CancellationToken cancellationToken = default, string? reason = null) =>
+        CreateDraftAsync(userId, floor, null, false, cancellationToken, reason);
+
+    /// <summary>
+    /// Asks the AI first (decision 16: when the Operator plans and when a robot becomes free). The HTTP call happens
+    /// before the transaction so no row stays locked while waiting; the proposal is checked again inside the transaction.
+    /// </summary>
+    public async Task<PlanCommandResult> CreatePlanAsync(Guid? userId, string floor, CancellationToken cancellationToken = default, string? reason = null)
+    {
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floor)) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
+        var (asked, suggestion) = await SuggestAsync(floor, cancellationToken);
+        return await CreateDraftAsync(userId, floor, suggestion, asked, cancellationToken, reason);
+    }
+
+    /// <summary>Asked = the AI had work to plan; asked with no suggestion = the AI failed (fallback + incident E3).</summary>
+    private async Task<(bool Asked, AiPlanSuggestion? Suggestion)> SuggestAsync(string floor, CancellationToken ct)
+    {
+        if (ai is null) return (false, null);
+        var zone = await db.Zones.AsNoTracking().SingleOrDefaultAsync(value => value.Code == floor.Trim(), ct);
+        if (zone is null || !zone.IsActive) return (false, null);
+        var context = await PlanningContext.LoadAsync(db, zone, clock.GetUtcNow().UtcDateTime, ct);
+        if (context is null || context.Map is null || !ai.HasWork(context)) return (false, null);
+        var ids = context.Ready.Select(robot => robot.Id).ToList();
+        var battery = await db.Robots.AsNoTracking().Where(robot => ids.Contains(robot.Id)).ToDictionaryAsync(robot => robot.Id, robot => robot.Battery, ct);
+        return (true, await ai.PlanAsync(context, battery, ct));
+    }
+
+    /// <summary>
+    /// Turns the AI proposal into the same shape as Fallback(): one trip per robot (the first one the AI gives it),
+    /// missions kept in the AI order while they still fit (type, free slot, same pickup). Null when nothing usable is left.
+    /// </summary>
+    private static Dictionary<Guid, List<PlannerMission>>? FromAi(AiPlanSuggestion suggestion, PlanningContext context)
+    {
+        var robots = context.Ready.ToDictionary(robot => robot.Code, StringComparer.OrdinalIgnoreCase);
+        var missions = context.Pending.ToDictionary(mission => mission.Code, StringComparer.OrdinalIgnoreCase);
+        var assign = context.Ready.ToDictionary(robot => robot.Id, _ => new List<PlannerMission>());
+        var used = new HashSet<Guid>();
+        foreach (var trip in suggestion.Trips)
+        {
+            if (!robots.TryGetValue(trip.RobotCode, out var robot) || assign[robot.Id].Count > 0) continue;
+            foreach (var code in trip.TaskCodes)
+                if (missions.TryGetValue(code, out var mission) && !used.Contains(mission.Id) && DispatchPlanner.Fits(robot, assign[robot.Id], mission))
+                {
+                    assign[robot.Id].Add(mission); used.Add(mission.Id);
+                }
+        }
+        return used.Count > 0 ? assign : null;
+    }
+
+    /// <summary>
+    /// Incident E3 (AI_DOWN): one open incident per floor while the AI does not answer; closed by itself at the first answer.
+    /// </summary>
+    private async Task TrackAiOutageAsync(Guid zoneId, bool aiAnswered, DateTime now, CancellationToken ct)
+    {
+        var open = await db.Alerts.Where(alert => alert.ZoneId == zoneId && alert.ScenarioCode == "E3" && alert.Status != AlertStatus.Resolved).ToListAsync(ct);
+        if (aiAnswered)
+        {
+            foreach (var alert in open)
+            {
+                (alert.Status, alert.ResolvedAt, alert.AutoResolvedAt, alert.ResolutionNote) = (AlertStatus.Resolved, now, now, "AI trả lời lại");
+                db.AlertTimelineEntries.Add(new AlertTimelineEntry { Id = Guid.NewGuid(), AlertId = alert.Id, EventType = IncidentTimelineEventType.Resolved, OccurredAt = now, Note = "AI trả lời lại, tự đóng." });
+            }
+            return;
+        }
+        if (open.Count > 0) return;
+        var rule = Incidents.IncidentContract.Rules["E3"];
+        var created = new Alert
+        {
+            Id = Guid.NewGuid(), AlertType = rule.AlertType, Category = rule.Category, Severity = rule.Severity, Status = AlertStatus.Open,
+            ScenarioCode = rule.ScenarioCode, Phase = rule.InitialPhase, CargoState = rule.CargoState, SuggestedAction = rule.SuggestedAction,
+            Message = "AI điều phối không trả lời: kế hoạch tạm dùng luật dự phòng (mỗi chuyến một việc).", ZoneId = zoneId, CreatedAt = now
+        };
+        db.Alerts.Add(created);
+        db.AlertTimelineEntries.Add(new AlertTimelineEntry { Id = Guid.NewGuid(), AlertId = created.Id, EventType = IncidentTimelineEventType.Detected, OccurredAt = now, Note = "AI không trả lời trong thời gian chờ." });
+    }
+
+    private async Task<PlanCommandResult> CreateDraftAsync(Guid? userId, string floor, AiPlanSuggestion? suggestion, bool aiTried, CancellationToken cancellationToken, string? reason)
     {
         if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floor)) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
         await using var transaction = await BeginAsync(cancellationToken);
@@ -42,17 +120,24 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         }
 
         var planner = context.Planner();
-        var evaluation = planner.Evaluate(planner.Fallback(context.Ready), fixedOrder: true);
+        // The robots and missions may have changed since the AI was asked: FromAi keeps only what is still valid.
+        var fromAi = suggestion is null ? null : FromAi(suggestion, context);
+        var evaluation = planner.Evaluate(fromAi ?? planner.Fallback(context.Ready), fixedOrder: true);
         var baseline = planner.Evaluate(planner.Baseline(context.Ready), fixedOrder: true);
+        var source = fromAi is null ? DispatchPlanSource.Fallback : DispatchPlanSource.Ai;
+        var why = reason ?? OperatorReason;
+        if (fromAi is not null) why += $" · AI {suggestion!.Algorithm ?? "scheduler"}, {suggestion.ElapsedMs ?? 0:0} ms";
+        else if (aiTried) why += $" · {AiDownReason}";
         var plan = new DispatchPlan
         {
-            Id = Guid.NewGuid(), ZoneId = zone.Id, Status = DispatchPlanStatus.Draft, Source = DispatchPlanSource.Fallback, Reason = reason ?? OperatorReason,
+            Id = Guid.NewGuid(), ZoneId = zone.Id, Status = DispatchPlanStatus.Draft, Source = source, Reason = why,
             CreatedByUserId = userId, CreatedAt = now, Version = 1, CandidateRobotIds = context.Ready.Select(robot => robot.Id).ToArray(),
             BaselineLateMinutes = Round(baseline.Late), BaselineScore = Round(baseline.Sum), BaselineDistanceM = Round(baseline.DistanceM),
             BaselineDurationSec = Seconds(baseline.Finish, now), BaselineLateCount = baseline.Reasons.Count
         };
         db.DispatchPlans.Add(plan);
         Write(plan, context, evaluation, []);
+        if (aiTried) await TrackAiOutageAsync(zone.Id, suggestion is not null, now, cancellationToken);
         db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "PLAN_DRAFT_CREATED", TargetObject = Target(plan), ZoneId = zone.Id });
         await db.SaveChangesAsync(cancellationToken);
         if (transaction is not null)
@@ -82,6 +167,8 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         if (!await db.Missions.AnyAsync(mission => mission.ZoneId == robot.ZoneId && mission.MissionType.RobotTypeId == robot.RobotTypeId
                 && (mission.Status == MissionStatus.Pending || mission.Status == MissionStatus.Rescheduled), cancellationToken)) return;
 
+        // Asked before the transaction: no lock is held while the AI thinks (at most TimeoutSeconds).
+        var (asked, suggestion) = await SuggestAsync(robot.Zone.Code, cancellationToken);
         await using var transaction = await BeginAsync(cancellationToken);
         await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {robot.ZoneId} FOR UPDATE").SingleAsync(cancellationToken);
         var now = clock.GetUtcNow().UtcDateTime;
@@ -94,7 +181,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         else
         {
             var quiet = await db.ActivityLogs.AnyAsync(entry => entry.ZoneId == robot.ZoneId && entry.Action == "PLAN_AUTO_DRAFTED" && entry.Timestamp > now - QuietDraft, cancellationToken);
-            var created = await CreateFallbackAsync(null, robot.Zone.Code, cancellationToken, $"Tự soạn vì {robot.RobotCode} vừa rảnh");
+            var created = await CreateDraftAsync(null, robot.Zone.Code, suggestion, asked, cancellationToken, $"Tự soạn vì {robot.RobotCode} vừa rảnh");
             if (!created.IsSuccess) return;
             var trips = await db.DispatchPlanTrips.CountAsync(trip => trip.PlanId == created.PlanId, cancellationToken);
             log = new ActivityLog { Timestamp = now, Action = "PLAN_AUTO_DRAFTED", TargetObject = $"DispatchPlan:{created.PlanId:D}", ZoneId = robot.ZoneId };

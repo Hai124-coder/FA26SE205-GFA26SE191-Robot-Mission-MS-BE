@@ -24,7 +24,7 @@ public sealed class PlansController(IPlanReadService plans, IPlanCommandService 
     {
         if (OperatorWithoutFloor()) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
         if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) || OperatorFloor() is not { } floor) return FrontendProblems.Unauthenticated.ToResult();
-        var created = await commands.CreateFallbackAsync(userId, floor, cancellationToken);
+        var created = await commands.CreatePlanAsync(userId, floor, cancellationToken);
         if (!created.IsSuccess) return FrontendProblems.From(created).ToResult();
         var result = await plans.GetPlanAsync(created.PlanId!.Value, floor, cancellationToken);
         return CreatedAtAction(nameof(Get), new { id = created.PlanId }, await ToFrontendAsync(result.Response!, cancellationToken));
