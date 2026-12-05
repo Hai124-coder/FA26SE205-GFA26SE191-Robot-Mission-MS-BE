@@ -11,8 +11,18 @@ namespace RobotMissionMS.Api.Controllers;
 [ApiController]
 [Route("api/v1/reports")]
 [Authorize(Policy = AuthPolicies.SupervisorOnly)]
-public sealed class ReportsController(IOperationsReportService reports) : ControllerBase
+public sealed class ReportsController(IOperationsReportService reports, IRobotPerformanceService performance) : ControllerBase
 {
+    /// <summary>SC-23: trips, missions done / failed, on time, incidents and charging per robot. Default: today.</summary>
+    [HttpGet("robot-performance")]
+    [ProducesResponseType(typeof(RobotPerformanceResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<RobotPerformanceResponse>> RobotPerformance([FromQuery] RobotPerformanceQuery query, CancellationToken cancellationToken)
+    {
+        var result = await performance.GetAsync(query, cancellationToken);
+        return result is null ? Problem(type: "ROBOT_PERFORMANCE_INVALID_RANGE", statusCode: StatusCodes.Status400BadRequest) : Ok(result);
+    }
+
     [HttpGet("operations")]
     [ProducesResponseType(typeof(OperationsReportResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
