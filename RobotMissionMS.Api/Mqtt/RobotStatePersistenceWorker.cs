@@ -10,7 +10,8 @@ namespace RobotMissionMS.Api.Mqtt;
 
 /// <summary>
 /// Writes the in-memory state: a telemetry row when the reported status changed (at most one per 30 seconds and robot), and the
-/// Robots row on a status or connection change, otherwise at most every 30 seconds. An open charging session follows the status.
+/// Robots row on a status or connection change, otherwise at most every 30 seconds. An open charging session follows the status, and
+/// a robot charging on its own gets one.
 /// </summary>
 public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, RobotLiveStore store, IOptions<MqttOptions> options,
     ILogger<RobotStatePersistenceWorker> logger) : BackgroundService
@@ -71,8 +72,11 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
             }
         }
         // A11: there is no charge command; the robot charges at its station on its own and reports CHARGING, then IDLE.
-        var freed = item.IsConnected && await services.GetRequiredService<IChargingSessionService>()
-            .FollowRobotAsync(robot.Id, state.Status, state.Battery, item.ReceivedAt, ct);
+        var charging = services.GetRequiredService<IChargingSessionService>();
+        var freed = item.IsConnected && await charging.FollowRobotAsync(robot.Id, state.Status, state.Battery, item.ReceivedAt, ct);
+        // Charging without a session (back from a trip, or after INIT): the database follows, so the robot is not planned meanwhile.
+        if (item.IsConnected && state.Status == "CHARGING" && robot.State == RobotState.Available)
+            await charging.StartBySelfAsync(robot.Id, item.ReceivedAt, ct);
         if (item.WriteTelemetry)
             db.TelemetrySnapshots.Add(new TelemetrySnapshot
             {

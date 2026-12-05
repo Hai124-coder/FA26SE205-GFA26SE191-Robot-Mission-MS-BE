@@ -32,7 +32,26 @@ SELF → SELF, tự xử lý thất bại là PHASE_CHANGED SELF → DECIDE. Pay
 
 Lệnh gửi robot: xem `mqtt-webots-contract.md` mục 5.
 
-## Chưa làm (Giai đoạn 6)
+## Hệ thống tự tạo và tự đóng (phiên 6b)
 
-Tự phát hiện sự cố từ event robot (PICKUP_SHORT, NOT_RECEIVED, BATTERY_*, mất kết nối) và bộ đếm giờ; A1 tự đi sau 2 phút; điểm RETURN.
-Hiện chỉ `/dev/scenarios` (Development) tạo sự cố. Robot kết nối lại thì sự cố DISCONNECTED (chưa "coi như hỏng", chưa giao tay) tự đóng.
+Ngoài `/dev/scenarios` và `AiDownReporter`, sự cố được tạo từ những gì robot báo (`Api/Mqtt/RobotIncidentDetector`, gọi trong
+`RobotEventWorker`) và từ bộ đếm của backend (`Api/Mqtt/RobotConnectionMonitor`). Bộ đếm ở điểm dừng do robot làm, backend chỉ phản ứng
+theo event (`contracts/mqtt.md` 1d).
+
+| Nguồn | Sự cố | Tự đóng khi |
+| --- | --- | --- |
+| `NOT_RECEIVED` (A1) | NOT_RECEIVED, đề xuất GO_ON, hàng ONBOARD | `STOP_DONE` ở điểm giao ("Khoa đã lấy hàng…"); `DELIVERY_FAILED` ("Operator không phản hồi trong 2 phút…") |
+| `PICKUP_SHORT` (A5) | PICKUP_SHORT, đề xuất WAIT_MORE, hàng PICKUP | `STOP_DONE` ở điểm lấy; `PICKUP_FAILED` (xử lý như GO_PARTIAL) |
+| `BATTERY_LOW` khi có chuyến, robot chưa có sự cố mở (B6) | LOW_BATTERY cảnh báo, đề xuất NOTIFY | Operator đóng; bị thay khi pin nguy hiểm |
+| `BATTERY_CRITICAL` (B6C) | LOW_BATTERY "coi như hỏng", robot ERROR | Operator xử lý |
+| `state` ERROR `OBSTACLE` | OBSTACLE, giai đoạn SELF, không gửi `STOP` | lần tự thử sau `RECOVERED {error: OBSTACLE}`; không có thì sau 3 lần sang DECIDE |
+| `state` ERROR mã khác | FAULT (B1/B2) | Operator xử lý |
+| quá `Robot.HeartbeatTimeoutSeconds` (5 s) không có `state` (B5) | DISCONNECTED | robot báo lại (RECONNECTED) |
+| mất broker quá timeout | một BROKER_DOWN cho cả hệ thống | Operator bấm "Broker đã chạy lại" |
+
+Chống trùng: `RaiseIncidentRequest.SkipIfOpen` (robot đã có sự cố mở cùng loại thì không tạo thêm, kể cả sự cố của `/dev/scenarios`);
+AI_DOWN và BROKER_DOWN chỉ có một sự cố mở. Đóng tự động không đụng sự cố đang ở HUMAN hoặc đã "coi như hỏng". Người đóng là hệ thống
+(`AutoResolvedAt`). `IncidentSelfFixWorker` chạy ở mọi môi trường.
+
+Hàng giao hụt (A10): điểm giao cuối xong mà còn hàng trên robot thì có điểm RETURN tại điểm lấy (`mqtt-webots-contract.md` mục 5);
+robot trả hàng ở đó thì nhiệm vụ vẫn DELIVERY_FAILED, Operator giao lại hoặc huỷ.

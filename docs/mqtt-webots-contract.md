@@ -2,7 +2,7 @@
 
 ## 1. Mục đích và phạm vi
 
-> **Chuẩn là `contracts/mqtt.md` v0.7 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
+> **Chuẩn là `contracts/mqtt.md` v0.8 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
 > và phải khớp với chuẩn. Thư mục `webots/` trong repo này chỉ để tham khảo.
 
 Tài liệu này mô tả hợp đồng giữa backend RMMS, broker MQTT và controller Webots. Nó cụ thể hóa phần MQTT trong
@@ -47,13 +47,17 @@ bản ghi này tới `rmms/v1/{robotCode}/order`.
       "seq": 1,
       "nodeId": "F2-PHARM",
       "action": "PICKUP",
-      "taskIds": ["MS-001"]
+      "taskIds": ["MS-001"],
+      "timeoutSec": 60
     },
     {
       "seq": 2,
       "nodeId": "F2-ICU",
       "action": "DELIVER",
-      "taskIds": ["MS-001"]
+      "taskIds": ["MS-001"],
+      "timeoutSec": 180,
+      "graceSec": 120,
+      "departSec": 15
     }
   ],
   "compartments": [
@@ -78,6 +82,12 @@ của điểm đến. `taskIds` và `taskId` dùng `MissionCode`, theo payload b
 hiện tại. `mapVersionId` là trường mở rộng hợp lệ để controller kiểm tra rằng
 bản đồ Webots phù hợp với bản đồ đã phát hành.
 
+Số giây ở điểm dừng (v0.8, dựng ở `Business/Features/Robots/Services/RobotOrderStops`, dùng chung cho phát lệnh và giao lại B1):
+`PICKUP` có `timeoutSec` = setting `Pickup.LoadingSeconds`, không có `graceSec` (hết giờ thì robot chờ Operator, A5); `DELIVER` có
+`timeoutSec` = `WaitTimeoutSec` lớn nhất của loại nhiệm vụ ở điểm (không gửi khi bằng 0), `graceSec` = 120 (A1_GRACE), `departSec` =
+`DepartDelaySec` lớn nhất hoặc 15 (A2). **Robot đếm các mốc này và là chuẩn**; backend chỉ phản ứng theo event (bảng ở `contracts/mqtt.md` 1d).
+Backend đếm mất kết nối 5 giây (setting `Robot.HeartbeatTimeoutSeconds`) và mất broker.
+
 Controller chỉ chấp nhận order khi:
 
 1. `robotId` khớp mã robot của controller.
@@ -101,8 +111,8 @@ Payload hiện hỗ trợ:
 }
 ```
 
-`command` trên topic này là `STOP`, `RESUME`, `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT` (qua outbox, có thêm `robotId`) hoặc `INIT`
-(backend gửi thẳng, không qua outbox). Robot xử lý `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT` giống hệt trên topic `order`; backend gửi
+`command` trên topic này là `STOP`, `RESUME`, `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT`, `RETURN` (qua outbox, có thêm `robotId`) hoặc
+`INIT` (backend gửi thẳng, không qua outbox). `BUTTON` do y tá giả trong Webots gửi, backend không gửi. Robot xử lý `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT` giống hệt trên topic `order`; backend gửi
 trên `command` để có `commandId` chống lặp (v0.7).
 
 - `STOP`: dừng ngay, giữ lệnh đang dở; robot báo `ERROR`, `error: OPERATOR_STOP`.
@@ -112,9 +122,12 @@ trên `command` để có `commandId` chống lặp (v0.7).
 - `EXTEND` + `seconds`: sau khi hết giờ chờ, chờ thêm.
 - `FAULT` + `fault` (`OFFLINE` kèm `seconds`, `BATTERY` kèm `value`): chỉ dùng khi demo, do `/dev/scenarios` gửi.
 - `INIT`: trạng thái đầu, xem mục 6.
+- `RETURN` + `orderId` + `addStop {seq, nodeId, action: "RETURN", taskIds, timeoutSec: 60}` (v0.8): khi điểm giao cuối xong mà còn
+  hàng giao hụt trên robot, `TripExecutionService` thêm `TripStop` RETURN tại điểm lấy và ghi lệnh này cùng transaction. Gửi trên
+  `command` (không phải `order`) vì CHECK của outbox chỉ cho `DISPATCH_TRIP` dùng `order`; `commandId` chống thêm điểm hai lần.
 
 Sự cố (docs/03) dùng các lệnh này như sau: robot báo lỗi hoặc không còn đường → `STOP`; cho chạy tiếp (B4, robot tự vượt được) →
-`RESUME`; chuyến bị cắt (giao lại cho robot khác, về hàng chờ, giao tay xong, bảo trì, sạc) → `CANCEL`; A1 "Cho robot đi tiếp", A5
+`RESUME` (vật cản: robot đã tự đứng nên không gửi `STOP`); chuyến bị cắt (giao lại cho robot khác, về hàng chờ, giao tay xong, bảo trì, sạc) → `CANCEL`; A1 "Cho robot đi tiếp", A5
 "Đi với phần đã có" → `CONFIRM`; A1 "Chờ thêm 2 phút" → `EXTEND 120`, A5 "Chờ thêm" → `EXTEND 60`. Lệnh của cùng một lần xử lý được
 gửi theo thứ tự (`NextAttemptAt` tăng dần), ví dụ `STOP` trước `CANCEL`.
 - `commandId` phải là UUID. Controller chỉ xử lý một lần trong cửa sổ các ID
@@ -138,11 +151,16 @@ Dạng tin, quy tắc và bảng xử lý: `contracts/mqtt.md` mục 2 tới 3. 
   Không tự gửi lại `order` của chuyến cũ.
 - `atNodeId`: mã điểm đang dừng khi `AT_STOP`, còn lại `null`. `wait.timeoutSec`: tổng thời gian chờ, `wait.leftSec`: còn lại.
 - `STOP_DONE` có `stopSeq`, `by`, `action`, `taskIds`. `by: SENSOR` cảm biến đủ; `by: OPERATOR` lệnh `CONFIRM`;
-  `by: TIMER` điểm dừng không biết ngăn (lệnh không có `compartments`, robot rác, robot lau), robot đứng cứng 5 giây.
+  `by: TIMER` điểm dừng không biết ngăn (lệnh không có `compartments`, robot rác, robot lau), robot đứng cứng 5 giây, hoặc điểm
+  `RETURN` hết 60 giây mà hàng còn trên robot. Điểm giao `by: SENSOR` có `button` (A2, v0.8).
 - `COMMAND_DONE`: backend hiện **chỉ ghi log**. Outbox thành SENT khi broker nhận tin; đánh dấu outbox đã giao theo
-  `COMMAND_DONE` là việc của Giai đoạn 6.
-- `event` có `orderId`. STARTED (tin `MOVING` đầu tiên của một `orderId`), ARRIVED và RETURNED do backend tự suy từ `state`,
-  không nhận từ broker.
+  `COMMAND_DONE` là việc của phiên 6c.
+- `event` có `orderId`. STARTED (tin `MOVING` đầu tiên của một `orderId`), ARRIVED, RETURNED (kèm `status` mới) và FAULTED (`ERROR`
+  với mã khác `OPERATOR_STOP`, `BATTERY_CRITICAL`) do backend tự suy từ `state`, không nhận từ broker.
+- Tạo và đóng sự cố theo event: `Api/Mqtt/RobotIncidentDetector`, bảng ở `contracts/mqtt.md` 2d. Mất kết nối và mất broker:
+  `Api/Mqtt/RobotConnectionMonitor` (chạy mỗi 500 ms trong `RobotHeartbeatMonitorWorker`). Robot chưa báo lần nào từ khi backend chạy
+  thì không tạo `DISCONNECTED`; mất broker thì một `BROKER_DOWN`, không tạo `DISCONNECTED` từng robot.
+- Robot tự sạc (`CHARGING` khi rảnh): `ChargingSessionService.StartBySelfAsync` mở phiên sạc của hệ thống; `IDLE` thì phiên xong.
 - `connection` `OFFLINE`: mất kết nối ngay. `ONLINE`: chờ tin `state` kế tiếp.
 
 ## 7. Toạ độ
@@ -159,10 +177,11 @@ Kết quả chạy thử: `capstone-project/docs/06-hien-trang-tich-hop.md` mụ
 | `state`, heartbeat, `connection`, `INIT` | Có |
 | `event`: ngăn, điểm dừng, chuyến | Có |
 | Outbox `order`, `STOP`, `RESUME` | Có |
-| Tạo sự cố từ event, điểm RETURN | Chưa làm (Giai đoạn 6) |
-| `path`, `timeoutSec` trong `order` | Chưa làm |
-| Chạy chuyến thật từ phát lệnh tới hoàn thành | Chưa chạy (Giai đoạn 5, phiên 5c) |
-| Dùng `COMMAND_DONE` để đánh dấu outbox đã giao | Chưa làm, chỉ ghi log (Giai đoạn 6) |
+| Tạo sự cố từ event, B5, BROKER_DOWN, điểm RETURN, theo robot tự sạc | Có (phiên 6b) |
+| `timeoutSec`, `graceSec`, `departSec` trong `order` | Có (phiên 6b) |
+| `path` trong `order` | Chưa làm, robot tự tìm đường |
+| Chạy chuyến thật từ phát lệnh tới hoàn thành | Có (phiên 5c) |
+| Dùng `COMMAND_DONE` để đánh dấu outbox đã giao | Chưa làm, chỉ ghi log (phiên 6c) |
 
 Một chuyến được xem là hoàn
 thành khi telemetry và các event làm Trip chuyển tuần tự

@@ -29,11 +29,13 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         if (!IncidentRules.IsKnown(request.Type)) return IncidentCommandResult.Failure(IncidentCommandError.InvalidRequest);
         var work = await StartAsync(request.ActorUserId, cancellationToken);
         await using var transaction = await BeginAsync(cancellationToken);
-        if (request.Type == "AI_DOWN" && await db.Alerts.Where(alert => alert.AlertType == "AI_DOWN" && alert.Status != AlertStatus.Resolved)
-                .Select(alert => alert.AlertCode).FirstOrDefaultAsync(cancellationToken) is { } open)
+        // One open AI_DOWN and one BROKER_DOWN at a time.
+        if (request.Type is "AI_DOWN" or "BROKER_DOWN" && await OpenAsync(request.Type, null, cancellationToken) is { } open)
             return IncidentCommandResult.Success(open, work.Messages);
         var robot = request.RobotId is { } robotId ? await db.LockRobotAsync(robotId, cancellationToken) : null;
         if (request.RobotId is not null && robot is null) return IncidentCommandResult.Failure(IncidentCommandError.RobotNotFound);
+        if (request.SkipIfOpen && robot is not null && await OpenAsync(request.Type, robot.Id, cancellationToken) is { } same)
+            return IncidentCommandResult.Success(same, work.Messages);
 
         var type = request.Type;
         var self = request.SelfFixSucceeds is not null && robot is not null;
@@ -85,7 +87,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         }
         else if (self)
         {
-            if (!request.StopRobot) Halt(robot!, work, error: false);
+            if (!request.StopRobot && !request.RobotStopped) Halt(robot!, work, error: false);
             Note(alert, IncidentTimelineEventType.Suggested, $"{robotCode} dừng lại và tự xử lý (tối đa {IncidentRules.SelfMax} lần)", work);
             Audit(work, alert, "INCIDENT_SELF_FIXING");
             work.Toast($"{robotCode}: {name.ToLowerInvariant()}, robot đang tự xử lý");
@@ -185,6 +187,65 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             db.ChangeTracker.Clear();
         }
     }
+
+    public Task<IReadOnlyList<string>> CloseBySystemAsync(Guid robotId, string type, string resolution, string? timeline = null, CancellationToken cancellationToken = default) =>
+        CloseOpenAsync(robotId, type, (item, work) => { Close(item, work, resolution, null, timeline); return Task.CompletedTask; }, cancellationToken);
+
+    public Task<IReadOnlyList<string>> PickupAbandonedAsync(Guid robotId, CancellationToken cancellationToken = default) =>
+        CloseOpenAsync(robotId, "PICKUP_SHORT", (item, work) =>
+        {
+            var pickup = item.Trip is null ? null : PickupStop(item.Trip);
+            var codes = string.Join(", ", item.Remaining.Select(mission => mission.MissionCode));
+            if (item.Robot is null || pickup is null || pickup.Status == TripStopStatus.Done) Close(item, work, "Robot đã rời điểm lấy", null);
+            else
+            {
+                Close(item, work, $"Operator không phản hồi, robot đi với phần đã có; {codes} về hàng chờ (RESCHEDULED)", null);
+                GoPartial(item, work, pickup);
+            }
+            return Task.CompletedTask;
+        }, cancellationToken);
+
+    public async Task RobotClearedAsync(Guid robotId, string error, CancellationToken cancellationToken = default)
+    {
+        var codes = await db.Alerts.AsNoTracking().Where(alert => alert.RobotId == robotId && alert.Status != AlertStatus.Resolved && alert.Phase == IncidentPhase.Self)
+            .Select(alert => alert.AlertCode).ToListAsync(cancellationToken);
+        foreach (var code in codes)
+        {
+            var work = await StartAsync(null, cancellationToken);
+            await using var transaction = await BeginAsync(cancellationToken);
+            var item = await LoadAsync(code, cancellationToken);
+            if (item is null || item.Alert.Phase != IncidentPhase.Self || IncidentFlags.Cleared(item.Alert.TimelineEntries)) continue;
+            Note(item.Alert, IncidentTimelineEventType.Suggested, $"{item.Robot?.RobotCode} báo đã gỡ {IncidentRules.TypeName(item.Alert.AlertType).ToLowerInvariant()} ({error})", work,
+                payload: IncidentFlags.ClearedPayload, system: true);
+            await FinishAsync(transaction, item, work, created: false, cancellationToken);
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    /// <summary>closeInc(…, true) of engine.js for every open incident of this type of the robot, except one handed to a person.</summary>
+    private async Task<IReadOnlyList<string>> CloseOpenAsync(Guid robotId, string type, Func<Case, Work, Task> close, CancellationToken ct)
+    {
+        var codes = await db.Alerts.AsNoTracking().Where(alert => alert.RobotId == robotId && alert.AlertType == type && alert.Status != AlertStatus.Resolved
+            && alert.Phase != IncidentPhase.Human).Select(alert => alert.AlertCode).ToListAsync(ct);
+        var closed = new List<string>();
+        foreach (var code in codes)
+        {
+            var work = await StartAsync(null, ct);
+            await using var transaction = await BeginAsync(ct);
+            var item = await LoadAsync(code, ct);
+            // Handled as a broken robot: only the Operator closes it.
+            if (item is null || item.Alert.Status == AlertStatus.Resolved || item.Alert.Phase == IncidentPhase.Human || item.AsFault) continue;
+            await close(item, work);
+            await FinishAsync(transaction, item, work, created: false, ct);
+            db.ChangeTracker.Clear();
+            closed.Add(code);
+        }
+        return closed;
+    }
+
+    private Task<string?> OpenAsync(string type, Guid? robotId, CancellationToken ct) => db.Alerts
+        .Where(alert => alert.AlertType == type && alert.Status != AlertStatus.Resolved && (robotId == null || alert.RobotId == robotId))
+        .Select(alert => alert.AlertCode).FirstOrDefaultAsync(ct);
 
     // ---------- Operator choices ----------
 
@@ -455,7 +516,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
     }
 
     /// <summary>closeInc() of engine.js.</summary>
-    private void Close(Case item, Work work, string text, IncidentAction action, string? timeline = null)
+    private void Close(Case item, Work work, string text, IncidentAction? action, string? timeline = null)
     {
         var system = work.ActorId is null;
         Note(item.Alert, Event(system), timeline ?? text, work, action: action, toPhase: IncidentPhase.Done, system: system);
@@ -501,7 +562,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var steps = IncidentRules.SelfSteps[alert.AlertType];
         var step = steps[Math.Min(tries - 1, steps.Length - 1)];
         var robot = item.Robot;
-        if (IncidentFlags.Detected(alert.TimelineEntries).SelfFixSucceeds == true && tries >= 2)
+        // A robot that reported the way clear (Webots OBSTACLE) succeeds at the next try; a scenario decides it beforehand.
+        if (IncidentFlags.Cleared(alert.TimelineEntries) || IncidentFlags.Detected(alert.TimelineEntries).SelfFixSucceeds == true && tries >= 2)
         {
             var resolution = $"{robot?.RobotCode} tự xử lý thành công sau {tries} lần ({step.ToLowerInvariant()}), tiếp tục chuyến";
             Note(alert, IncidentTimelineEventType.AutoResolved, $"Lần {tries}/{IncidentRules.SelfMax}: {step} → thành công, tiếp tục chuyến", work, fromPhase: IncidentPhase.Self, toPhase: IncidentPhase.Done, system: true);
@@ -584,14 +646,11 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         }
         foreach (var (stop, _, _) in stops) db.TripStops.Add(stop);
         target.State = RobotState.OnTrip;
+        var orderStops = await RobotOrderStops.LoadAsync(db, ct);
         var order = new
         {
             orderId = trip.TripCode, robotId = target.RobotCode, mapVersionId = trip.MapVersionId, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
-            stops = stops.Select(value => new
-            {
-                seq = value.Stop.Seq, nodeId = value.Location.MapNodeCode, action = value.Stop.Action switch { TripStopAction.Pickup => "PICKUP", TripStopAction.Drop => "DELIVER", _ => "ROUTE_POINT" },
-                taskIds = value.Missions.Select(mission => mission.MissionCode).ToList()
-            }).ToList(),
+            stops = stops.Select(value => orderStops.Stop(value.Stop.Seq, value.Location.MapNodeCode, value.Stop.Action, value.Missions)).ToList(),
             compartments = stops.Where(value => value.Stop.Action == TripStopAction.Pickup).SelectMany(value => value.Missions)
                 .Select(mission => new { slot = mission.SlotNo, taskId = mission.MissionCode, item = mission.ItemCodeSnapshot, qty = mission.Quantity, expectedKg = mission.WeightKgSnapshot }).ToList()
         };

@@ -88,7 +88,7 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_failed_delivery_keeps_the_cargo_until_the_trip_ends()
+    public async Task A_failed_delivery_keeps_the_cargo_until_it_is_back_at_the_pickup()
     {
         var code = await AddAsync();
         var trip = await ReleaseAsync();
@@ -100,7 +100,25 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
         var running = Active(await BoardAsync());
         Assert.Equal("FAILED_ONBOARD", running["slots"]![0]!["state"]!.ToString());
         Assert.EndsWith(" · giao không thành công", running["stops"]![1]!["tasks"]![0]!.ToString());
+        var back = running["stops"]![2]!;
+        Assert.Equal(("return", "Mang hàng về", "Phòng thuốc"), (back["kind"]!.ToString(), back["label"]!.ToString(), back["locationName"]!.ToString()));
+        Assert.StartsWith(code + " · ", back["tasks"]![0]!.ToString());
+        var command = await DbAsync(db => db.RobotCommandOutbox.Where(value => value.CommandType == "RETURN").SingleAsync());
+        var payload = System.Text.Json.Nodes.JsonNode.Parse(command.PayloadJson)!;
+        Assert.Equal(($"rmms/v1/MED-01/command", trip.TripCode, 3, "RETURN", code), (command.Topic, payload["orderId"]!.ToString(), (int)payload["addStop"]!["seq"]!,
+            payload["addStop"]!["action"]!.ToString(), payload["addStop"]!["taskIds"]![0]!.ToString()));
+        Assert.Equal("F2-PHARM", payload["addStop"]!["nodeId"]!.ToString());
+        // The robot cannot go home before the cargo is handed back.
+        Assert.False((await api.ServiceAsync<ITripExecutionService, TripExecutionResult>(service =>
+            service.ApplyAsync(new TripExecutionEvent(trip.Id, trip.RobotId, TripExecutionEventType.Completed, DateTimeOffset.UtcNow)))).IsSuccess);
+        Assert.Equal(1, await DbAsync(db => db.TripStops.CountAsync(value => value.TripId == trip.Id && value.Action == TripStopAction.Return)));
 
+        await ApplyAsync(trip, TripExecutionEventType.Arrived, 3);
+        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 3);
+        var mission = await DbAsync(db => db.Missions.SingleAsync(value => value.MissionCode == code));
+        Assert.Equal((MissionStatus.DeliveryFailed, (DateTime?)null), (mission.Status, mission.OnboardSince));
+        Assert.NotNull(mission.ReturnedAt);
+        Assert.Equal(["REDELIVER", "CANCEL"], (await oper.GetAsync($"/tasks/{code}")).Body!["actions"]!.AsArray().Select(value => value!.ToString()));
         await ApplyAsync(trip, TripExecutionEventType.Completed);
         Assert.Equal("DELIVERY_FAILED", (await oper.GetAsync($"/tasks/{code}")).Text("status"));
         var done = await DbAsync(db => db.Trips.Include(value => value.Robot).SingleAsync(value => value.Id == trip.Id));

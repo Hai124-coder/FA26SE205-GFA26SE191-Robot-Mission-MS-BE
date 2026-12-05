@@ -220,6 +220,14 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
         await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 2);
     }
 
+    // A10: the cargo goes back to the pickup on the RETURN stop added after the last department, then the robot goes home.
+    private async Task ReturnAsync(Trip trip)
+    {
+        await ApplyAsync(trip, TripExecutionEventType.Arrived, 3);
+        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 3);
+        await ApplyAsync(trip, TripExecutionEventType.Completed);
+    }
+
     [Fact]
     public async Task A_failed_delivery_can_be_redelivered_after_its_trip_and_released_again()
     {
@@ -233,7 +241,7 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(trip.RobotId, await api.DbAsync(db => db.Robots.Where(robot => robot.RobotCode == task["robotId"]!.ToString()).Select(robot => robot.Id).SingleAsync()));
         (await oper.PostAsync($"/tasks/{code}/redeliver")).IsProblem(409, "CARGO_ON_ROBOT");
 
-        await ApplyAsync(trip, TripExecutionEventType.Completed);
+        await ReturnAsync(trip);
         Assert.NotNull((await ReadAsync(code)).ReturnedAt);
         Assert.Equal(200, (await oper.PostAsync($"/tasks/{code}/redeliver")).Status);
         var mission = await ReadAsync(code);
@@ -245,12 +253,12 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
         var again = await ReleaseAsync();
         Assert.Equal((again.Id, MissionStatus.Assigned), ((await ReadAsync(code)).TripId, (await ReadAsync(code)).Status));
         await FailTripAsync(again);
-        await ApplyAsync(again, TripExecutionEventType.Completed);
+        await ReturnAsync(again);
         Assert.Equal(2, (int)(await TaskAsync(code))["failCount"]!);
         var feed = (await oper.GetAsync("/events")).Body!["items"]!.AsArray().Select(line => line!["text"]!.ToString()).ToList();
         Assert.Contains(feed, text => text.Contains($"{code} đã giao không thành công 2 lần"));
         Assert.Contains(feed, text => text.Contains("nhận chuyến"));
-        Assert.Contains(feed, text => text.Contains($"mang 1 ngăn chưa giao được về trạm ({code})"));
+        Assert.Contains(feed, text => text.Contains($"đã trả 1 ngăn về Phòng thuốc ({code})"));
     }
 
     [Fact]

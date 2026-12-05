@@ -114,6 +114,29 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
         return ChargingSessionCommandResult.Success(ToResponse(session, now));
     }
 
+    public async Task<bool> StartBySelfAsync(Guid robotId, DateTime now, CancellationToken cancellationToken = default)
+    {
+        var ownsTransaction = db.Database.CurrentTransaction is null;
+        await using var transaction = ownsTransaction ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken) : null;
+        var robot = await db.LockRobotAsync(robotId, cancellationToken);
+        if (robot is not { State: RobotState.Available, HomeChargingStationId: { } stationId } || !robot.IsAvailableForWork()
+            || await db.HasRobotWorkAsync(robot.Id, cancellationToken)) return false;
+        var session = new ChargingSession
+        {
+            Id = Guid.NewGuid(), RobotId = robot.Id, ChargingStationId = stationId, QueuedAt = now, StartedAt = now, BatteryAtStart = robot.Battery, Status = ChargingSessionStatus.Charging
+        };
+        robot.State = RobotState.Charging;
+        db.ChargingSessions.Add(session);
+        db.ActivityLogs.Add(new ActivityLog
+        {
+            Timestamp = now, Action = "CHARGING_SESSION_STARTED", TargetObject = $"ChargingSession:{session.Id:D}", ZoneId = robot.ZoneId, EventKind = "info",
+            DisplayText = $"{robot.RobotCode} về trạm, tự sạc pin ({robot.Battery}%)"
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        if (ownsTransaction) await transaction!.CommitAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<bool> FollowRobotAsync(Guid robotId, string reportedStatus, int battery, DateTime now, CancellationToken cancellationToken = default)
     {
         var session = await db.ChargingSessions.AsNoTracking().Where(x => x.RobotId == robotId && (x.Status == ChargingSessionStatus.Queued || x.Status == ChargingSessionStatus.Charging))

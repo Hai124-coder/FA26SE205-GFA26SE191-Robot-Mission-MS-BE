@@ -46,7 +46,15 @@ internal static class TripEvents
                 if (mission.FailCount >= 2)
                     yield return Event("MISSION_REPEATED_FAILURE", "warn", $"{mission.MissionCode} đã giao không thành công {mission.FailCount} lần, hệ thống không tự giao lại (đề xuất A1). Operator gọi khoa trước khi quyết định.");
                 break;
-            case TripExecutionEventType.StopCompleted when trip.Kind is TripKind.Delivery or TripKind.Reassign && trip.TripStops.All(value => value.Status == TripStopStatus.Done):
+            case TripExecutionEventType.StopCompleted when stop is { Action: TripStopAction.Return }:
+                var handed = onboard.Where(value => value.ReturnedAt == at).ToList();
+                if (handed.Count > 0)
+                    yield return Event("MISSION_CARGO_RETURNED", "warn", $"{robot} đã trả {handed.Count} ngăn về {stop.Location.Name} ({string.Join(", ", handed.Select(value => value.MissionCode))}). "
+                        + "Operator chọn giao lại hoặc huỷ ở Hàng chờ (A1).");
+                if (trip.TripStops.All(value => value.Status is TripStopStatus.Done or TripStopStatus.Skipped))
+                    yield return Event("TRIP_STOPS_COMPLETED", "info", $"{robot} xong chuyến {trip.TripCode}, quay về trạm");
+                break;
+            case TripExecutionEventType.StopCompleted when trip.Kind is TripKind.Delivery or TripKind.Reassign && trip.TripStops.All(value => value.Status is TripStopStatus.Done or TripStopStatus.Skipped):
                 yield return Event("TRIP_STOPS_COMPLETED", "info", $"{robot} xong chuyến {trip.TripCode}, quay về trạm");
                 break;
             case TripExecutionEventType.Completed:
@@ -54,7 +62,8 @@ internal static class TripEvents
                 if (returned.Count > 0)
                     yield return Event("MISSION_CARGO_RETURNED", "warn", $"{robot} đã mang {returned.Count} ngăn chưa giao được về trạm ({string.Join(", ", returned.Select(value => value.MissionCode))}). "
                         + "Operator chọn giao lại hoặc huỷ ở Hàng chờ (A1).");
-                yield return Event("TRIP_ROBOT_READY", "info", $"{robot} đã về trạm, sẵn sàng");
+                // Back to charge on its own: the charging session writes the line (CHARGING_SESSION_STARTED).
+                if (input.ReportedStatus != "CHARGING") yield return Event("TRIP_ROBOT_READY", "info", $"{robot} đã về trạm, sẵn sàng");
                 break;
         }
 

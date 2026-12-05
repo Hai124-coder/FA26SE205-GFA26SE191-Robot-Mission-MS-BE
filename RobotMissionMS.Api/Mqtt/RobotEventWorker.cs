@@ -137,6 +137,7 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
             return;
         }
         var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
+        var detector = new RobotIncidentDetector(scope.ServiceProvider, db, robot);
         // Orders sent by hand (send_order.py) have no trip: compartments are still recorded, trips are left alone.
         var trip = await FindTripAsync(db, robot.Id, item, ct);
         switch (item.Type)
@@ -153,24 +154,58 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
                 break;
             case "STOP_DONE" when trip is not null:
                 await StopDoneAsync(trip, item, view, ct);
+                await detector.StopDoneAsync(trip, item, ct);
                 break;
             case "PICKUP_FAILED" or "DELIVERY_FAILED":
                 if (trip is not null)
                 {
+                    // A5 like goPartial: the missions not loaded go back to the queue. A robot without its incident keeps the old rule.
+                    var partial = item.Type == "PICKUP_FAILED" && (await detector.PickupAbandonedAsync(ct)).Count > 0;
+                    if (item.Type == "DELIVERY_FAILED") await detector.GraceOverAsync(ct);
+                    if (!partial)
+                        foreach (var id in MissionIds(trip, item.TaskIds))
+                            await ApplyAsync(trip, TripExecutionEventType.DeliveryFailed, item, ct, missionId: id);
                     // The rest of the pickup stop was loaded and continues.
-                    foreach (var id in MissionIds(trip, item.TaskIds))
-                        await ApplyAsync(trip, TripExecutionEventType.DeliveryFailed, item, ct, missionId: id);
                     if (item.Type == "PICKUP_FAILED") await ApplyAsync(trip, TripExecutionEventType.PickupCompleted, item, ct, item.StopSeq);
                     await ApplyAsync(trip, TripExecutionEventType.StopCompleted, item, ct, item.StopSeq);
                 }
                 await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
                 break;
             case "RETURNED":
-                if (trip is not null && trip.TripStops.Count > 0
-                    && trip.TripStops.All(stop => stop.Status is TripStopStatus.Done or TripStopStatus.Skipped))
-                    await ApplyAsync(trip, TripExecutionEventType.Completed, item, ct);
+                if (trip is not null && trip.TripStops.Count > 0)
+                {
+                    // A robot that went home without the RETURN stop (order sent by hand, older controller): the stop is skipped.
+                    var open = trip.TripStops.Where(stop => stop.Status is not (TripStopStatus.Done or TripStopStatus.Skipped)).ToList();
+                    if (open.Count == 1 && open[0].Action == TripStopAction.Return)
+                        await ApplyAsync(trip, TripExecutionEventType.ReturnSkipped, item, ct, open[0].Seq);
+                    if (open.Count == 0 || open.Count == 1 && open[0].Action == TripStopAction.Return)
+                        await ApplyAsync(trip, TripExecutionEventType.Completed, item, ct, reportedStatus: item.Status);
+                }
                 break;
-            case "PICKUP_SHORT" or "NOT_RECEIVED" or "BATTERY_LOW" or "BATTERY_CRITICAL" or "RECOVERED":
+            case "NOT_RECEIVED" when trip is not null:
+                await detector.NotReceivedAsync(trip, item, ct);
+                await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
+                break;
+            case "PICKUP_SHORT" when trip is not null:
+                await detector.PickupShortAsync(trip, item, ct);
+                await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
+                break;
+            case "BATTERY_LOW":
+                await detector.BatteryLowAsync(trip, item, ct);
+                await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
+                break;
+            case "BATTERY_CRITICAL":
+                await detector.BatteryCriticalAsync(item, ct);
+                await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
+                break;
+            case "RECOVERED":
+                if (item.Error == "OBSTACLE") await detector.ClearedAsync(item, ct);
+                await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
+                break;
+            case "FAULTED":
+                await detector.FaultedAsync(item, ct);
+                break;
+            case "PICKUP_SHORT" or "NOT_RECEIVED":
                 await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
                 break;
         }
@@ -217,12 +252,12 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
         trip.Missions.Where(x => codes?.Contains(x.MissionCode) == true).Select(x => x.Id).ToList();
 
     private async Task ApplyAsync(Trip trip, TripExecutionEventType type, RobotEventMessage item, CancellationToken ct,
-        int? stop = null, Guid? missionId = null)
+        int? stop = null, Guid? missionId = null, string? reportedStatus = null)
     {
         // Each step is one transaction with its own change tracker.
         await using var scope = scopes.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<ITripExecutionService>()
-            .ApplyAsync(new TripExecutionEvent(trip.Id, trip.RobotId, type, item.Timestamp, stop, missionId), ct);
+            .ApplyAsync(new TripExecutionEvent(trip.Id, trip.RobotId, type, item.Timestamp, stop, missionId, reportedStatus), ct);
         // A repeated event (MQTT QoS 1) or a sensor change away from the delivery point is not an error.
         if (!result.IsSuccess)
             logger.LogInformation("Trip {Trip}: {Type} from {Event} was not applied ({Error}).", trip.TripCode, type, item.Type, result.Error);

@@ -17,6 +17,10 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
 
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<string, Entry> robots = new(StringComparer.Ordinal);
+    private readonly object broker = new();
+    private DateTime? brokerLostAt;
+    private DateTime brokerBackAt;
+    private bool brokerReported;
 
     private sealed class Entry
     {
@@ -31,6 +35,8 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
         public DateTime RobotRowAt;
         public (double X, double Y, int Battery)? RobotRowValues;
         public DateTime InitSentAt;
+        public bool Seen;                    // reported since the backend started
+        public bool DisconnectReported;      // DISCONNECTED raised (or covered by BROKER_DOWN) for this silence
     }
 
     public DateTime Now => clock.GetUtcNow().UtcDateTime;
@@ -77,6 +83,8 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
             var reconnected = !entry.IsConnected;
             entry.LastSeenAt = Now;
             entry.IsConnected = true;
+            entry.Seen = true;
+            entry.DisconnectReported = false;
             entry.State = state;
             derived = Derive(previous, state);
             if (reconnected) derived.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "RECONNECTED", state.OrderId));
@@ -94,7 +102,11 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
         if (state.Status == "AT_STOP" && state.AtStopSeq is not null && state.OrderId is not null && !sameStop)
             events.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "ARRIVED", state.OrderId, state.AtStopSeq));
         if (state.IsSynced && state.Status is "IDLE" or "CHARGING" && previous?.Status is null or "RETURNING")
-            events.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "RETURNED", previous?.OrderId));
+            events.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "RETURNED", previous?.OrderId, Status: state.Status));
+        // BATTERY_CRITICAL comes as an event of its own; OPERATOR_STOP is the STOP of the backend.
+        if (state.Status == "ERROR" && state.Error is { } error && error is not ("OPERATOR_STOP" or "BATTERY_CRITICAL")
+            && (previous?.Status != "ERROR" || previous.Error != error))
+            events.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "FAULTED", state.OrderId, Error: error));
         return events;
     }
 
@@ -122,6 +134,75 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
             }
         return changed;
     }
+
+    /// <summary>B5: robots silent for longer than the timeout, once per silence. A robot not heard since the backend started is left out.</summary>
+    public IReadOnlyList<RobotLiveView> TakeDisconnected(TimeSpan timeout)
+    {
+        var due = new List<RobotLiveView>();
+        DateTime back;
+        lock (broker)
+        {
+            if (brokerLostAt is not null) return due;
+            back = brokerBackAt;
+        }
+        foreach (var entry in robots.Values)
+            lock (entry)
+            {
+                // After the backend's own link to the broker came back, robots get a full window to report again.
+                var silentSince = entry.LastSeenAt > back ? entry.LastSeenAt : back;
+                if (!entry.Seen || entry.IsConnected || entry.DisconnectReported || Now - silentSince <= timeout) continue;
+                entry.DisconnectReported = true;
+                due.Add(View(entry));
+            }
+        return due;
+    }
+
+    /// <summary>The incident could not be written: the silence is reported again on the next check.</summary>
+    public void Unreport(string robotCode)
+    {
+        if (!robots.TryGetValue(robotCode, out var entry)) return;
+        lock (entry) entry.DisconnectReported = false;
+    }
+
+    public bool IsBrokerLost { get { lock (broker) return brokerLostAt is not null; } }
+
+    public void BrokerLost() { lock (broker) brokerLostAt ??= Now; }
+
+    public void BrokerBack()
+    {
+        lock (broker)
+        {
+            if (brokerLostAt is null) return;
+            (brokerLostAt, brokerReported, brokerBackAt) = (null, false, Now);
+        }
+    }
+
+    /// <summary>
+    /// brokerDown() of engine.js: true once when the broker has been gone longer than the timeout. Every robot is offline from then and
+    /// counted as reported, so no DISCONNECTED is raised for each of them. changed: robots that were still shown online.
+    /// </summary>
+    public bool TakeBrokerDown(TimeSpan timeout, out IReadOnlyList<RobotLiveView> changed)
+    {
+        var list = new List<RobotLiveView>();
+        changed = list;
+        lock (broker)
+        {
+            if (brokerLostAt is not { } lost || brokerReported || Now - lost <= timeout) return false;
+            brokerReported = true;
+        }
+        foreach (var entry in robots.Values)
+            lock (entry)
+            {
+                entry.DisconnectReported = true;
+                if (!entry.IsConnected) continue;
+                entry.IsConnected = false;
+                list.Add(View(entry));
+            }
+        return true;
+    }
+
+    /// <summary>Lets the broker check be undone when its incident could not be written.</summary>
+    public void UnreportBroker() { lock (broker) brokerReported = false; }
 
     public RobotLiveView? Find(string robotCode)
     {

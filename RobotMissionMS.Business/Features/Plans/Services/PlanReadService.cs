@@ -239,6 +239,9 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
                 Sequence = stop.Seq, Action = Code(stop.Action), LocationName = stop.Location.Name, Done = stop.Status is TripStopStatus.Done or TripStopStatus.Skipped,
                 DoneAt = Offset(stop.DepartedAt), EstimatedAt = Offset(estimate(stop.Seq)), WaitDeadlineAt = Offset(stop.WaitDeadlineAt),
                 MissionCodes = stop.Action == TripStopAction.Pickup ? []
+                    : stop.Action == TripStopAction.Return
+                    ? trip.Missions.Where(mission => mission.Status == MissionStatus.DeliveryFailed && (mission.OnboardSince is not null || mission.ReturnedAt is not null))
+                        .OrderBy(mission => mission.SlotNo).Select(mission => mission.MissionCode).ToList()
                     : trip.Missions.Where(mission => mission.ToLocationId == stop.LocationId).OrderBy(mission => mission.SlotNo).Select(mission => mission.MissionCode).ToList()
             }).ToList(),
             Missions = trip.Missions.OrderBy(value => value.SlotNo).Select(value => new TripBoardMissionResponse

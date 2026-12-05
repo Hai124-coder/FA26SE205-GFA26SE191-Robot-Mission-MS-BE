@@ -20,7 +20,7 @@ public sealed class ApplyIncidentActionRequest
 }
 
 /// <summary>
-/// raiseIncident() and raiseAlert() of engine.js. Detection from robot events and timers comes in stage 6; today only /dev/scenarios raises.
+/// raiseIncident() and raiseAlert() of engine.js, raised by robot events and the connection monitor, or by /dev/scenarios.
 /// </summary>
 public sealed record RaiseIncidentRequest
 {
@@ -34,7 +34,7 @@ public sealed record RaiseIncidentRequest
     public string? Why { get; init; }
     public string? StopLocationCode { get; init; }
     public bool AsFault { get; init; }
-    /// <summary>The robot clears the way itself (B3, B7): true succeeds at the second try, false gives up after three.</summary>
+    /// <summary>The robot clears the way itself (B3, B7): true succeeds at the second try, false gives up after three unless the robot reports it cleared.</summary>
     public bool? SelfFixSucceeds { get; init; }
     /// <summary>The robot stands still with an error (FAULT, NO_ROUTE): ERROR in the database and STOP to the robot.</summary>
     public bool StopRobot { get; init; }
@@ -42,6 +42,10 @@ public sealed record RaiseIncidentRequest
     public bool RobotError { get; init; }
     /// <summary>S.sim.noSpare of engine.js: the proposal is made as if no robot of the same type were free.</summary>
     public bool IgnoreSpare { get; init; }
+    /// <summary>Raised by the system from what the robot reported: nothing is raised while the robot has an open incident of the same type.</summary>
+    public bool SkipIfOpen { get; init; }
+    /// <summary>The robot already stands still on its own (OBSTACLE reported by Webots): no STOP is sent.</summary>
+    public bool RobotStopped { get; init; }
     public IReadOnlyList<string>? Notes { get; init; }
     public string? ScenarioCode { get; init; }
     public Guid? ActorUserId { get; init; }

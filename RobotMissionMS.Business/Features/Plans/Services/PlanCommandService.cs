@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Common;
+using RobotMissionMS.Business.Features.Robots.Services;
 using RobotMissionMS.Business.Features.Plans.DTOs;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
@@ -256,6 +257,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         var missionUpdates = new List<MissionRealtimeUpdate>();
         var tripUpdates = new List<TripRealtimeUpdate>();
         var logs = new List<ActivityLog>();
+        var orderStops = await RobotOrderStops.LoadAsync(db, cancellationToken);
         foreach (var planTrip in trips)
         {
             var robot = robots[planTrip.RobotId];
@@ -279,7 +281,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
             db.RobotCommandOutbox.Add(new RobotCommandOutbox
             {
                 Id = Guid.NewGuid(), CommandType = "DISPATCH_TRIP", RobotId = robot.Id, TripId = trip.Id, PlanId = plan.Id,
-                Topic = $"rmms/v1/{robot.RobotCode}/order", PayloadJson = BuildDispatchPayload(trip, robot, stops, tasks, locations, now),
+                Topic = $"rmms/v1/{robot.RobotCode}/order", PayloadJson = BuildDispatchPayload(trip, robot, stops, tasks, locations, orderStops, now),
                 Status = RobotCommandOutboxStatus.Pending, AttemptCount = 0, NextAttemptAt = now, CreatedAt = now, UpdatedAt = now
             });
             tripUpdates.Add(new TripRealtimeUpdate(trip.Id, stops[0].Seq, stops.Select(stop => new TripRealtimeStop(stop.Seq, DatabaseNames.Of(stop.Action), "PENDING")).ToList(),
@@ -463,17 +465,8 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
     private static decimal Round(double value) => Math.Round((decimal)value, 2);
     private static int Seconds(DateTime at, DateTime now) => (int)Math.Max(0, (at - now).TotalSeconds);
 
-    // contracts/mqtt.md names the delivery stop DELIVER; DROP is only the database name.
-    private static string ToMqttAction(TripStopAction action) => action switch
-    {
-        TripStopAction.Pickup => "PICKUP",
-        TripStopAction.Drop => "DELIVER",
-        TripStopAction.RoutePoint => "ROUTE_POINT",
-        TripStopAction.Return => "RETURN",
-        _ => throw new ArgumentOutOfRangeException(nameof(action))
-    };
-
-    private static string BuildDispatchPayload(Trip trip, Robot robot, IReadOnlyList<DispatchPlanStop> stops, IReadOnlyList<DispatchPlanTask> tasks, IReadOnlyDictionary<Guid, Location> locations, DateTime now)
+    private static string BuildDispatchPayload(Trip trip, Robot robot, IReadOnlyList<DispatchPlanStop> stops, IReadOnlyList<DispatchPlanTask> tasks, IReadOnlyDictionary<Guid, Location> locations,
+        RobotOrderStops orderStops, DateTime now)
     {
         var payload = new
         {
@@ -481,13 +474,9 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
             robotId = robot.RobotCode,
             mapVersionId = trip.MapVersionId,
             issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
-            stops = stops.Select(stop => new
-            {
-                seq = stop.Seq,
-                nodeId = locations[stop.LocationId].MapNodeCode,
-                action = ToMqttAction(stop.Action),
-                taskIds = (stop.Action == TripStopAction.Pickup ? tasks : tasks.Where(task => task.DeliveryPlanStopId == stop.Id)).Select(task => task.Mission.MissionCode).ToList()
-            }).ToList(),
+            // contracts/mqtt.md names the delivery stop DELIVER; DROP is only the database name.
+            stops = stops.Select(stop => orderStops.Stop(stop.Seq, locations[stop.LocationId].MapNodeCode, stop.Action,
+                (stop.Action == TripStopAction.Pickup ? tasks : tasks.Where(task => task.DeliveryPlanStopId == stop.Id)).Select(task => task.Mission).ToList())).ToList(),
             compartments = tasks.Select(task => new
             {
                 slot = task.SlotNo, taskId = task.Mission.MissionCode, item = task.Mission.ItemCodeSnapshot ?? task.Mission.Item?.Code, qty = task.Mission.Quantity,

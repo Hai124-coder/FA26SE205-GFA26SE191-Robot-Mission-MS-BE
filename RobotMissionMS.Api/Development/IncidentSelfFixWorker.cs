@@ -3,14 +3,12 @@ using RobotMissionMS.Business.Features.Incidents.Services;
 namespace RobotMissionMS.Api.Development;
 
 /// <summary>
-/// Plays the tries of a robot clearing its way itself (B3, B7), every 8 seconds. Webots has no obstacles, so only scenarios raise such
-/// incidents, and the worker runs in Development only.
+/// Plays the tries of a robot clearing its way itself (B3, B7), every 8 seconds: OBSTACLE reported by Webots, or a scenario.
 /// </summary>
-public sealed class IncidentSelfFixWorker(IServiceScopeFactory scopes, IWebHostEnvironment environment, ILogger<IncidentSelfFixWorker> logger) : BackgroundService
+public sealed class IncidentSelfFixWorker(IServiceScopeFactory scopes, ILogger<IncidentSelfFixWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!environment.IsDevelopment()) return;
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         try
         {

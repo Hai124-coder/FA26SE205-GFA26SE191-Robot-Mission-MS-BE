@@ -17,6 +17,15 @@ public interface IIncidentCommandService
 
     /// <summary>selfTick of engine.js: one try every 8 seconds for the incidents the robot is clearing itself.</summary>
     Task AdvanceSelfFixAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>closeInc(…, true) of engine.js when the robot reports the cause is gone (department took the cargo, grace ran out). Returns the codes closed.</summary>
+    Task<IReadOnlyList<string>> CloseBySystemAsync(Guid robotId, string type, string resolution, string? timeline = null, CancellationToken cancellationToken = default);
+
+    /// <summary>The robot left the pickup on its own (PICKUP_FAILED): the open A5 closes and the missions not loaded go back to the queue (goPartial).</summary>
+    Task<IReadOnlyList<string>> PickupAbandonedAsync(Guid robotId, CancellationToken cancellationToken = default);
+
+    /// <summary>The robot reported it cleared the way (OBSTACLE): its next own try succeeds.</summary>
+    Task RobotClearedAsync(Guid robotId, string error, CancellationToken cancellationToken = default);
 }
 
 public enum IncidentCommandError

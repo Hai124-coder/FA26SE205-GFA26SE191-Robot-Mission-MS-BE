@@ -27,6 +27,11 @@ internal static class IncidentFlags
 
     public static string Payload(Detection detection) => JsonSerializer.Serialize(detection, Json);
 
+    /// <summary>The robot reported it cleared the way on its own (RECOVERED of Webots).</summary>
+    public const string ClearedPayload = "{\"cleared\":true}";
+    // jsonb gives the text back reformatted.
+    public static bool Cleared(IEnumerable<AlertTimelineEntry> entries) => entries.Any(entry => entry.PayloadJson?.Contains("\"cleared\"") == true);
+
     private static bool Chose(IEnumerable<AlertTimelineEntry> entries, IncidentAction action) =>
         entries.Any(entry => entry.EventType == IncidentTimelineEventType.ActionRequested && entry.Action == action);
 

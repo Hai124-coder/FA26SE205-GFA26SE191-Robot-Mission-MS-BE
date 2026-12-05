@@ -7,6 +7,12 @@ public interface IChargingSessionService
 {
     Task<ChargingSessionListResult> ListAsync(ChargingSessionListQuery query, string? operatorFloor, CancellationToken cancellationToken = default);
     Task<ChargingSessionCommandResult> QueueToHomeStationAsync(Guid robotId, Guid? actorUserId, DateTime now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The robot reports CHARGING at its station on its own (Webots charges after every trip below 95 %): a session of the system opens and the
+    /// robot is CHARGING, so it is not planned until it reports IDLE. False when the robot is not free or already has a session.
+    /// </summary>
+    Task<bool> StartBySelfAsync(Guid robotId, DateTime now, CancellationToken cancellationToken = default);
     Task<ChargingSessionCommandResult> QueueAsync(Guid robotId, Guid stationId, Guid? actorUserId, DateTime now, CancellationToken cancellationToken = default);
     Task<ChargingSessionCommandResult> StartAsync(Guid sessionId, DateTime now, CancellationToken cancellationToken = default);
     Task<ChargingSessionCommandResult> CompleteAsync(Guid sessionId, int batteryAtEnd, DateTime now, CancellationToken cancellationToken = default);

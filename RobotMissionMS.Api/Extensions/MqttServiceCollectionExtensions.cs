@@ -14,6 +14,7 @@ public static class MqttServiceCollectionExtensions
         services.AddSingleton<RobotLiveStore>();
         services.AddSingleton<RobotLiveCatalog>();
         services.AddSingleton<RobotLivePublisher>();
+        services.AddSingleton<RobotConnectionMonitor>();
         services.AddScoped<FrontendRobotLookup>();
         services.AddSingleton<RobotEventQueue>();
         services.AddHostedService<RobotCommandOutboxWorker>();

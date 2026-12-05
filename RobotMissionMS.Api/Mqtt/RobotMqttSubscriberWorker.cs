@@ -26,6 +26,7 @@ public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, Rob
             {
                 if (!client.IsConnected)
                 {
+                    store.BrokerLost();
                     // A persistent session keeps QoS 1 events for one hour while the backend is down; state is QoS 0 and is not replayed.
                     var builder = new MqttClientOptionsBuilder().WithClientId($"{settings.ClientId}-state").WithTcpServer(settings.Host, settings.Port)
                         .WithProtocolVersion(MQTTnet.Formatter.MqttProtocolVersion.V500).WithCleanSession(false).WithSessionExpiryInterval(3600);
@@ -35,6 +36,7 @@ public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, Rob
                     await client.SubscribeAsync("rmms/v1/+/state", MqttQualityOfServiceLevel.AtMostOnce, stoppingToken);
                     await client.SubscribeAsync("rmms/v1/+/event", MqttQualityOfServiceLevel.AtLeastOnce, stoppingToken);
                     await client.SubscribeAsync("rmms/v1/+/connection", MqttQualityOfServiceLevel.AtLeastOnce, stoppingToken);
+                    store.BrokerBack();
                     logger.LogInformation("Subscribed to robot state, event and connection at {Host}:{Port}.", settings.Host, settings.Port);
                 }
                 await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
@@ -42,6 +44,7 @@ public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, Rob
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception exception)
             {
+                store.BrokerLost();
                 logger.LogError(exception, "MQTT subscriber connection failed; retrying.");
                 try { if (client.IsConnected) await client.DisconnectAsync(); } catch (Exception) { /* retried below */ }
                 await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken);
@@ -96,9 +99,9 @@ public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, Rob
     private void HandleEvent(string code, string payload)
     {
         var item = JsonSerializer.Deserialize<RobotEventMessage>(payload, RobotMessageJson.Options);
-        // STARTED, ARRIVED, RETURNED and RECONNECTED are derived by the backend and never accepted from the wire.
+        // STARTED, ARRIVED, RETURNED, RECONNECTED and FAULTED are derived by the backend and never accepted from the wire.
         if (item is null || item.RobotId != code || item.Timestamp == default || string.IsNullOrWhiteSpace(item.Type)
-            || item.Type is "STARTED" or "ARRIVED" or "RETURNED" or "RECONNECTED")
+            || item.Type is "STARTED" or "ARRIVED" or "RETURNED" or "RECONNECTED" or "FAULTED")
         {
             logger.LogWarning("Rejected invalid event of {RobotCode}.", code);
             return;
