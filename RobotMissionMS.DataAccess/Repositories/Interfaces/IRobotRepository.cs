@@ -193,7 +193,10 @@ public sealed record RobotListRow(
     string?   HomeName,
     int       Slots,
     bool      SuspendRequested,
-    bool      AwaitingFirstConnection
+    bool      AwaitingFirstConnection,
+    string?   IncidentCode = null,
+    string?   IncidentType = null,
+    IncidentPhase? IncidentPhase = null
 );
 
 public sealed record RobotDetailRow(

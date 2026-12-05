@@ -2,7 +2,7 @@
 
 ## 1. Mục đích và phạm vi
 
-> **Chuẩn là `contracts/mqtt.md` v0.5 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
+> **Chuẩn là `contracts/mqtt.md` v0.7 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
 > và phải khớp với chuẩn. Thư mục `webots/` trong repo này chỉ để tham khảo.
 
 Tài liệu này mô tả hợp đồng giữa backend RMMS, broker MQTT và controller Webots. Nó cụ thể hóa phần MQTT trong
@@ -101,11 +101,22 @@ Payload hiện hỗ trợ:
 }
 ```
 
-`command` trên topic này là `STOP`, `RESUME` (qua outbox) hoặc `INIT` (backend gửi thẳng, không qua outbox).
+`command` trên topic này là `STOP`, `RESUME`, `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT` (qua outbox, có thêm `robotId`) hoặc `INIT`
+(backend gửi thẳng, không qua outbox). Robot xử lý `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT` giống hệt trên topic `order`; backend gửi
+trên `command` để có `commandId` chống lặp (v0.7).
 
 - `STOP`: dừng ngay, giữ lệnh đang dở; robot báo `ERROR`, `error: OPERATOR_STOP`.
 - `RESUME`: chạy tiếp lệnh đang dở (quyết định 14).
+- `CANCEL`: bỏ lệnh đang dở, đứng yên `IDLE`, xoá lỗi (`STOP` hay `BATTERY_CRITICAL`).
+- `CONFIRM`: thôi chờ cảm biến ở điểm dừng, đi tiếp (`STOP_DONE` với `by: OPERATOR`).
+- `EXTEND` + `seconds`: sau khi hết giờ chờ, chờ thêm.
+- `FAULT` + `fault` (`OFFLINE` kèm `seconds`, `BATTERY` kèm `value`): chỉ dùng khi demo, do `/dev/scenarios` gửi.
 - `INIT`: trạng thái đầu, xem mục 6.
+
+Sự cố (docs/03) dùng các lệnh này như sau: robot báo lỗi hoặc không còn đường → `STOP`; cho chạy tiếp (B4, robot tự vượt được) →
+`RESUME`; chuyến bị cắt (giao lại cho robot khác, về hàng chờ, giao tay xong, bảo trì, sạc) → `CANCEL`; A1 "Cho robot đi tiếp", A5
+"Đi với phần đã có" → `CONFIRM`; A1 "Chờ thêm 2 phút" → `EXTEND 120`, A5 "Chờ thêm" → `EXTEND 60`. Lệnh của cùng một lần xử lý được
+gửi theo thứ tự (`NextAttemptAt` tăng dần), ví dụ `STOP` trước `CANCEL`.
 - `commandId` phải là UUID. Controller chỉ xử lý một lần trong cửa sổ các ID
   gần nhất.
 

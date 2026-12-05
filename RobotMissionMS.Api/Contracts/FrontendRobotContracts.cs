@@ -43,7 +43,8 @@ public static class FrontendRobotMapper
             FrontendMapScale.X(reported?.X ?? robot.CurrentX ?? 0), FrontendMapScale.Y(reported?.Y ?? robot.CurrentY ?? 0, height),
             Status(state, robot), connected, display, label, tone,
             robot.SuspendRequested || state == "suspended", display == "charging" ? robot.HomeCode : null, false,
-            robot.ActiveTripCode, Activity(robot, synced, display, waiting, catalog), waiting, null, null,
+            robot.ActiveTripCode, Activity(robot, synced, display, waiting, catalog), waiting,
+            FrontendIncidentMapper.ToFrontendRobotIncident(robot.IncidentCode, robot.IncidentType, robot.IncidentPhase), null,
             synced?.NextNodeId, synced?.AtStopSeq, live?.State is null ? robot.LastHeartbeatAt : live.LastSeenAt);
     }
 
@@ -91,6 +92,7 @@ public static class FrontendRobotMapper
     {
         var home = robot.HomeName ?? robot.HomeCode ?? string.Empty;
         var trip = robot.ActiveTripCode is { } code ? $" · {code}" : string.Empty;
+        if (robot.IncidentCode is { } incident) return $"{incident} · {Business.Features.Incidents.IncidentRules.TypeName(robot.IncidentType ?? string.Empty)}";
         return display switch
         {
             "offline" => "Không nhận được trạng thái",

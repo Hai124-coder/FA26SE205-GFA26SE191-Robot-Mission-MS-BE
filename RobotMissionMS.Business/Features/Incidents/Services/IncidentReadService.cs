@@ -1,7 +1,5 @@
-using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Common;
-using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Incidents.DTOs;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -9,101 +7,140 @@ using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Business.Features.Incidents.Services;
 
-public sealed class IncidentReadService(RobotMissionDbContext db) : IIncidentReadService
+/// <summary>The incidents screen of the mock (incidents.js). An Operator sees the floor and the incidents of the whole system.</summary>
+public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? timeProvider = null) : IIncidentReadService
 {
-    public async Task<IncidentListResult> GetIncidentsAsync(IncidentListQuery query, string? operatorFloor, CancellationToken cancellationToken = default)
+    /// <summary>The list keeps the most recent incidents; the mock shows the whole simulated day.</summary>
+    private const int ListLimit = 300;
+    private const string SystemName = "Hệ thống";
+    private static readonly string[] FilterKeys = ["open", "ROBOT", "MISSION", "SYSTEM", "all"];
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+
+    public async Task<IncidentListResponse> GetIncidentsAsync(string? filter, string? operatorFloor, CancellationToken cancellationToken = default)
     {
-        var status = string.IsNullOrWhiteSpace(query.Status) && string.Equals(query.Filter, "open", StringComparison.OrdinalIgnoreCase) ? "Open,Acknowledged" : query.Status;
-        if (!Valid(query) || !TryEnums(status, out IReadOnlyList<AlertStatus>? statuses) || !TryEnums(query.Category, out IReadOnlyList<AlertCategory>? categories))
-            return IncidentListResult.Failure(IncidentReadError.InvalidQuery);
-        var floor = operatorFloor ?? Text(query.Floor);
-        var alerts = Filter(db.Alerts.AsNoTracking(), query.Type, query.RobotId, query.From, query.To, floor, statuses, categories);
-        var total = await alerts.CountAsync(cancellationToken);
-        var rows = await alerts.Include(alert => alert.Zone).Include(alert => alert.Robot).Include(alert => alert.Trip)
-            .OrderByDescending(alert => alert.CreatedAt).ThenBy(alert => alert.Id)
-            .Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(cancellationToken);
-        return IncidentListResult.Success(new PagedResponse<IncidentListItemResponse> { Items = rows.Select(ToListItem).ToList(), Page = query.Page, PageSize = query.PageSize, Total = total });
+        var all = await ListAsync(operatorFloor, cancellationToken);
+        var key = FilterKeys.FirstOrDefault(value => value == filter?.Trim()) ?? "open";
+        bool In(string tab, IncidentSummaryResponse item) => tab switch
+        {
+            "open" => item.Open, "all" => true, _ => DatabaseNames.Of(item.Category) == tab
+        };
+        var items = all.Where(item => In(key, item)).OrderBy(item => item.Open ? 0 : 1).ThenByDescending(item => item.DetectedAt).ToList();
+        var oldestOpen = all.Where(item => item.Open).OrderBy(item => item.DetectedAt).FirstOrDefault();
+        return new IncidentListResponse
+        {
+            Filter = key, Filters = FilterKeys.Select(tab => new IncidentFilterCount(tab, all.Count(item => In(tab, item)))).ToList(), Items = items,
+            DefaultId = (oldestOpen ?? items.FirstOrDefault())?.Id, Stats = await StatsAsync(all, operatorFloor, cancellationToken)
+        };
     }
 
-    public async Task<IncidentDetailResult> GetIncidentAsync(Guid id, string? operatorFloor, CancellationToken cancellationToken = default)
+    public async Task<IncidentStatsResponse> GetStatsAsync(string? operatorFloor, CancellationToken cancellationToken = default) =>
+        await StatsAsync(await ListAsync(operatorFloor, cancellationToken), operatorFloor, cancellationToken);
+
+    public async Task<IncidentDetailResult> GetIncidentAsync(string code, string? operatorFloor, Guid? userId, CancellationToken cancellationToken = default)
     {
-        if (id == Guid.Empty) return IncidentDetailResult.Failure(IncidentReadError.NotFound);
-        var alert = await db.Alerts.AsNoTracking().Include(value => value.Zone).Include(value => value.Robot).Include(value => value.Trip)
-            .Include(value => value.Mission).Include(value => value.ResolvedByUser)
-            .Include(value => value.TimelineEntries).ThenInclude(value => value.ActorUser)
-            .Include(value => value.AlertMissions).ThenInclude(value => value.Mission)
-            .AsSplitQuery().SingleOrDefaultAsync(value => value.Id == id, cancellationToken);
+        var alert = await Scope(operatorFloor).Include(value => value.Robot).Include(value => value.Zone).Include(value => value.ResolvedByUser)
+            .Include(value => value.ReplacementRobot).Include(value => value.TimelineEntries).ThenInclude(value => value.ActorUser)
+            .Include(value => value.AlertMissions).ThenInclude(value => value.Mission).ThenInclude(value => value.ToLocation)
+            .AsSplitQuery().SingleOrDefaultAsync(value => value.AlertCode == code.Trim(), cancellationToken);
         if (alert is null) return IncidentDetailResult.Failure(IncidentReadError.NotFound);
-        if (operatorFloor is not null && alert.Zone?.Code is { } floor && !string.Equals(floor, operatorFloor, StringComparison.OrdinalIgnoreCase)) return IncidentDetailResult.Failure(IncidentReadError.FloorForbidden);
-        var missions = alert.AlertMissions.Select(link => link.Mission).Append(alert.Mission).Where(mission => mission is not null).Cast<Mission>().GroupBy(mission => mission.Id).Select(group => group.First()).OrderBy(mission => mission.MissionCode)
-            .Select(mission => new IncidentMissionResponse { Id = mission.Id, MissionCode = mission.MissionCode, Status = Code(mission.Status) }).ToList();
+
+        var summary = Summary(alert);
+        var detection = IncidentFlags.Detected(alert.TimelineEntries);
+        var trip = alert.TripId is { } tripId ? await db.Trips.AsNoTracking().Include(value => value.TripStops).ThenInclude(value => value.Location)
+            .SingleOrDefaultAsync(value => value.Id == tripId, cancellationToken) : null;
+        var pickup = trip?.TripStops.OrderBy(stop => stop.Seq).FirstOrDefault(stop => stop.Action == TripStopAction.Pickup)?.Location;
+        var stopsLeft = summary.Cargo == IncidentCargoState.Route && trip is not null
+            ? trip.TripStops.Where(stop => stop.Status is not (TripStopStatus.Done or TripStopStatus.Skipped)).OrderBy(stop => stop.Seq).Select(stop => stop.Location.Name).ToList() : [];
+        var stopLocation = detection.StopLocation is { } stopCode
+            ? await db.Locations.AsNoTracking().Where(value => value.Code == stopCode).Select(value => value.Name).FirstOrDefaultAsync(cancellationToken) : null;
+        var decide = summary.Open && summary.Phase == IncidentPhase.Decide;
+        var hasSpare = decide && alert.Robot is { } robot && await db.SpareRobotAsync(robot, cancellationToken) is not null;
+        var timeline = alert.TimelineEntries.Where(entry => entry.Note is not null).OrderBy(entry => entry.OccurredAt).ThenBy(entry => entry.Id)
+            .Select(entry => new IncidentTimelineResponse(entry.OccurredAt, entry.Note!, entry.ActorUser?.FullName)).ToList();
+        var tries = IncidentFlags.SelfTries(alert.TimelineEntries);
         return IncidentDetailResult.Success(new IncidentDetailResponse
         {
-            Id = alert.Id, ScenarioCode = alert.ScenarioCode, Type = alert.AlertType, Category = Code(alert.Category), Severity = Code(alert.Severity), Status = Code(alert.Status), Phase = Code(alert.Phase), CargoState = Code(alert.CargoState),
-            Floor = alert.Zone?.Code, RobotId = alert.RobotId, RobotCode = alert.Robot?.RobotCode, TripId = alert.TripId, TripCode = alert.Trip?.TripCode, Message = alert.Message, CreatedAt = Offset(alert.CreatedAt), ResolvedAt = Offset(alert.ResolvedAt),
-            SuggestedAction = Code(alert.SuggestedAction), ResolutionNote = alert.ResolutionNote, ResolvedBy = alert.ResolvedByUser?.FullName, AllowedActions = AllowedActions(alert), Missions = missions,
-            Timeline = alert.TimelineEntries.OrderBy(value => value.OccurredAt).ThenBy(value => value.Id).Select(value => new IncidentTimelineItemResponse { Id = value.Id, EventType = Code(value.EventType), Action = Code(value.Action), FromPhase = Code(value.FromPhase), ToPhase = Code(value.ToPhase), Actor = value.ActorUser?.FullName, Note = value.Note, OccurredAt = Offset(value.OccurredAt) }).ToList()
+            Id = summary.Id, Type = summary.Type, Category = summary.Category, RobotCode = summary.RobotCode, Open = summary.Open, DetectedAt = summary.DetectedAt,
+            Severity = summary.Severity, Phase = summary.Phase, Cargo = summary.Cargo, AsFault = summary.AsFault, SelfFailed = summary.SelfFailed,
+            RobotExists = alert.Robot is { DecommissionedAt: null }, ResolvedAt = alert.ResolvedAt, Resolution = alert.ResolutionNote,
+            ResolvedBy = alert.ResolvedByUser?.FullName ?? (alert.Status == AlertStatus.Resolved ? SystemName : null),
+            Proposal = alert.SuggestedAction, ProposalTarget = alert.SuggestedAction == IncidentAction.Reassign ? alert.ReplacementRobot?.RobotCode : null,
+            ProposalTargetBattery = alert.SuggestedAction == IncidentAction.Reassign ? alert.ReplacementRobot?.Battery : null, HasSpare = hasSpare,
+            Options = IncidentRules.Options(alert.AlertType, summary.Cargo, summary.AsFault),
+            Remaining = alert.AlertMissions.Select(link => link.Mission).OrderBy(mission => mission.SlotNo ?? int.MaxValue).ThenBy(mission => mission.MissionCode, StringComparer.Ordinal)
+                .Select(mission => new IncidentMissionResponse(mission.MissionCode, mission.ToLocation?.Name, mission.Priority, mission.SlotNo, mission.ItemNameSnapshot, mission.Quantity, mission.UnitSnapshot)).ToList(),
+            StopsLeft = stopsLeft, Timeline = timeline, StopLocationCode = detection.StopLocation, StopLocationName = stopLocation, PickupName = pickup?.Name,
+            HumanName = alert.AssignedToName, HumanSince = alert.AssignedAt, SelfTries = tries,
+            SelfNextTryAt = summary.Phase == IncidentPhase.Self && summary.Open ? alert.CreatedAt.AddSeconds(IncidentRules.SelfSeconds * (tries + 1)) : null,
+            Operators = decide ? await OperatorsAsync(userId, cancellationToken) : [],
+            HeartbeatTimeoutSeconds = await db.HeartbeatTimeoutAsync(cancellationToken)
         });
     }
 
-    public async Task<IncidentStatsResult> GetStatsAsync(IncidentStatsQuery query, string? operatorFloor, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<IncidentHumanMarker>> GetHumanMarkersAsync(string? floor, CancellationToken cancellationToken = default)
     {
-        if (!Valid(query)) return IncidentStatsResult.Failure(IncidentReadError.InvalidQuery);
-        var floor = operatorFloor ?? Text(query.Floor);
-        var alerts = Filter(db.Alerts.AsNoTracking(), null, null, query.From, query.To, floor, null, null);
-        var openCount = await alerts.CountAsync(alert => alert.Status != AlertStatus.Resolved, cancellationToken);
-        var resolved = await alerts.Where(alert => alert.Status == AlertStatus.Resolved).Select(alert => new { alert.Id, alert.CreatedAt, alert.ResolvedAt, alert.ResolvedByUserId }).ToListAsync(cancellationToken);
-        var ids = resolved.Select(value => value.Id).ToArray();
-        var humanCompletedMissionCount = ids.Length == 0 ? 0 : await db.AlertMissions.AsNoTracking().Where(link => ids.Contains(link.AlertId) && link.Mission.Status == MissionStatus.CompletedByHuman).Select(link => link.MissionId).Distinct().CountAsync(cancellationToken);
-        var durations = resolved.Where(value => value.ResolvedAt is not null).Select(value => (value.ResolvedAt!.Value - value.CreatedAt).TotalMinutes).ToArray();
-        return IncidentStatsResult.Success(new IncidentStatsResponse
+        var rows = await db.Alerts.AsNoTracking().Where(alert => alert.Status != AlertStatus.Resolved && alert.Phase == IncidentPhase.Human && alert.Robot != null
+                && (floor == null || alert.Robot.Zone.Code == floor))
+            .Select(alert => new
+            {
+                alert.AlertCode, Floor = alert.Robot!.Zone.Code, alert.Robot.RobotCode, alert.AssignedToName, alert.CargoState,
+                Pickup = alert.Trip == null ? null : alert.Trip.TripStops.Where(stop => stop.Action == TripStopAction.Pickup).Select(stop => stop.Location.Code).FirstOrDefault()
+            }).OrderBy(alert => alert.AlertCode).ToListAsync(cancellationToken);
+        return rows.Select(row => new IncidentHumanMarker(row.AlertCode, row.Floor, row.RobotCode, row.AssignedToName ?? string.Empty,
+            row.CargoState == IncidentCargoState.Pickup ? row.Pickup : null)).ToList();
+    }
+
+    private IQueryable<Alert> Scope(string? operatorFloor)
+    {
+        // Alerts of the first API design have no workflow; the screen only knows the incidents of engine.js.
+        var query = db.Alerts.AsNoTracking().Where(alert => alert.Phase != null);
+        return operatorFloor is null ? query : query.Where(alert => alert.ZoneId == null || alert.Zone!.Code == operatorFloor);
+    }
+
+    private async Task<List<IncidentSummaryResponse>> ListAsync(string? operatorFloor, CancellationToken ct)
+    {
+        var alerts = await Scope(operatorFloor).Include(alert => alert.Robot).Include(alert => alert.TimelineEntries)
+            .OrderByDescending(alert => alert.CreatedAt).Take(ListLimit).AsSplitQuery().ToListAsync(ct);
+        return alerts.Select(Summary).ToList();
+    }
+
+    private async Task<IncidentStatsResponse> StatsAsync(IReadOnlyList<IncidentSummaryResponse> all, string? operatorFloor, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        var open = all.Where(item => item.Open).ToList();
+        var codes = all.Where(item => !item.Open).Select(item => item.Id).ToList();
+        var resolved = await db.Alerts.AsNoTracking().Where(alert => codes.Contains(alert.AlertCode) && alert.ResolvedAt != null)
+            .Select(alert => new { alert.CreatedAt, ResolvedAt = alert.ResolvedAt!.Value, alert.ResolvedByUserId }).ToListAsync(ct);
+        var byOperator = resolved.Where(alert => alert.ResolvedByUserId is not null).Select(alert => (alert.ResolvedAt - alert.CreatedAt).TotalSeconds).ToList();
+        var today = VietnamTime.StartOfDay(now);
+        var human = db.Missions.AsNoTracking().Where(mission => mission.Status == MissionStatus.CompletedByHuman && mission.CompletedAt >= today);
+        if (operatorFloor is not null) human = human.Where(mission => mission.Zone.Code == operatorFloor);
+        return new IncidentStatsResponse
         {
-            OpenCount = openCount, ResolvedCount = resolved.Count, ResolvedByOperatorCount = resolved.Count(value => value.ResolvedByUserId is not null), AutoResolvedCount = resolved.Count(value => value.ResolvedByUserId is null),
-            AverageResolutionMinutes = durations.Length == 0 ? null : Math.Round(durations.Average(), 2), HumanCompletedMissionCount = humanCompletedMissionCount
-        });
+            Open = open.Count, OldestOpenSeconds = open.Count == 0 ? null : (int)Math.Round((now - open.Min(item => item.DetectedAt)).TotalSeconds),
+            Resolved = codes.Count, ByOperator = byOperator.Count, Auto = resolved.Count - byOperator.Count,
+            AvgOperatorSeconds = byOperator.Count == 0 ? null : byOperator.Average(), DeliveredByHuman = await human.CountAsync(ct), Total = all.Count
+        };
     }
 
-    private static IQueryable<Alert> Filter(IQueryable<Alert> query, string? type, Guid? robotId, DateTime? from, DateTime? to, string? floor, IReadOnlyList<AlertStatus>? statuses, IReadOnlyList<AlertCategory>? categories)
+    private async Task<IReadOnlyList<IncidentOperatorResponse>> OperatorsAsync(Guid? userId, CancellationToken ct)
     {
-        if (floor is not null) query = query.Where(alert => alert.ZoneId == null || (alert.Zone != null && alert.Zone.Code == floor));
-        if (statuses is not null) query = query.Where(alert => statuses.Contains(alert.Status));
-        if (categories is not null) query = query.Where(alert => categories.Contains(alert.Category));
-        if (Text(type) is { } alertType) query = query.Where(alert => alert.AlertType == alertType);
-        if (robotId is { } robot) query = query.Where(alert => alert.RobotId == robot);
-        if (from is { } start) query = query.Where(alert => alert.CreatedAt >= start);
-        if (to is { } end) query = query.Where(alert => alert.CreatedAt < end.AddDays(1));
-        return query;
+        var operators = await db.Users.AsNoTracking().Where(user => user.Role.Name == "OPERATOR" && user.IsActive && user.DeletedAt == null)
+            .OrderBy(user => user.CreatedAt).Select(user => new { user.Id, user.FullName }).ToListAsync(ct);
+        var busy = await db.Alerts.AsNoTracking().Where(alert => alert.Status != AlertStatus.Resolved && alert.Phase == IncidentPhase.Human && alert.AssignedToName != null)
+            .GroupBy(alert => alert.AssignedToName!).Select(group => new { Name = group.Key, Count = group.Count() }).ToDictionaryAsync(group => group.Name, group => group.Count, ct);
+        return operators.Select(user => new IncidentOperatorResponse(user.FullName, busy.GetValueOrDefault(user.FullName), user.Id == userId)).ToList();
     }
 
-    private static IReadOnlyList<string> AllowedActions(Alert alert)
+    private static IncidentSummaryResponse Summary(Alert alert)
     {
-        if (alert.Status == AlertStatus.Resolved || alert.ScenarioCode is null || !IncidentContract.Rules.TryGetValue(alert.ScenarioCode, out var rule)) return [];
-        if (alert.Phase == IncidentPhase.Human) return [ActionCode(IncidentAction.HumanDone)];
-        if (alert.Phase != IncidentPhase.Decide) return [];
-        var values = rule.AllowedActions.Select(ActionCode).ToList();
-        if (alert.SuggestedAction is not null) values.Insert(0, ActionCode(IncidentAction.Accept));
-        return values.Distinct(StringComparer.Ordinal).ToList();
+        var selfFailed = IncidentFlags.SelfFailed(alert.TimelineEntries);
+        return new IncidentSummaryResponse
+        {
+            Id = alert.AlertCode, Type = alert.AlertType, Category = alert.Category, RobotCode = alert.Robot?.RobotCode, Open = alert.Status != AlertStatus.Resolved,
+            DetectedAt = alert.CreatedAt, Severity = IncidentRules.Severity(alert.AlertType, selfFailed),
+            Phase = alert.Status == AlertStatus.Resolved ? IncidentPhase.Done : alert.Phase ?? IncidentPhase.Decide, Cargo = alert.CargoState ?? IncidentCargoState.None,
+            AsFault = IncidentFlags.AsFault(alert.TimelineEntries), SelfFailed = selfFailed
+        };
     }
-    private static bool Valid(object query) => Validator.TryValidateObject(query, new ValidationContext(query), null, true) && query switch { IncidentListQuery value => !value.From.HasValue || !value.To.HasValue || value.From <= value.To, IncidentStatsQuery value => !value.From.HasValue || !value.To.HasValue || value.From <= value.To, _ => false };
-    private static bool TryEnums<T>(string? input, out IReadOnlyList<T>? values) where T : struct, Enum
-    {
-        values = null;
-        if (string.IsNullOrWhiteSpace(input)) return true;
-        var parsed = new List<T>();
-        foreach (var text in input.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-            if (!Enum.TryParse<T>(text, true, out var value) || !Enum.IsDefined(value)) return false; else parsed.Add(value);
-        if (parsed.Count == 0) return false;
-        values = parsed.Distinct().ToList();
-        return true;
-    }
-    private static IncidentListItemResponse ToListItem(Alert alert) => new() { Id = alert.Id, ScenarioCode = alert.ScenarioCode, Type = alert.AlertType, Category = Code(alert.Category), Severity = Code(alert.Severity), Status = Code(alert.Status), Phase = Code(alert.Phase), CargoState = Code(alert.CargoState), Floor = alert.Zone?.Code, RobotId = alert.RobotId, RobotCode = alert.Robot?.RobotCode, TripId = alert.TripId, TripCode = alert.Trip?.TripCode, Message = alert.Message, CreatedAt = Offset(alert.CreatedAt), ResolvedAt = Offset(alert.ResolvedAt) };
-    private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    private static DateTimeOffset Offset(DateTime value) => new(value);
-    private static DateTimeOffset? Offset(DateTime? value) => value is null ? null : new DateTimeOffset(value.Value);
-    private static string? Code<T>(T? value) where T : struct, Enum => value is null ? null : Code(value.Value);
-    private static string Code<T>(T value) where T : struct, Enum => value is IncidentAction action ? ActionCode(action) : DatabaseNames.Of(value);
-    private static string ActionCode(IncidentAction action) => action switch
-    {
-        IncidentAction.GoOn => "GO_ON", IncidentAction.WaitMore => "WAIT_MORE", IncidentAction.GoPartial => "GO_PARTIAL", IncidentAction.HumanDone => "HUMAN_DONE", IncidentAction.WaitConn => "WAIT_CONN", IncidentAction.AsFault => "AS_FAULT", IncidentAction.BrokerUp => "BROKER_UP", _ => DatabaseNames.Of(action)
-    };
 }

@@ -1,44 +1,50 @@
 using System.ComponentModel.DataAnnotations;
+using RobotMissionMS.DataAccess.Enums;
 
 namespace RobotMissionMS.Business.Features.Incidents.DTOs;
 
-public sealed class CreateIncidentRequest
-{
-    [Required, StringLength(20)]
-    public string? ScenarioCode { get; init; }
-
-    [Required, StringLength(2000)]
-    public string? Message { get; init; }
-
-    public Guid? ZoneId { get; init; }
-    public Guid? RobotId { get; init; }
-    public Guid? MissionId { get; init; }
-    public Guid? TripId { get; init; }
-    public IReadOnlyCollection<Guid>? AffectedMissionIds { get; init; }
-}
-
+/// <summary>Body of POST /incidents/{id}/actions (docs/02 section 9).</summary>
 public sealed class ApplyIncidentActionRequest
 {
-    [Required, StringLength(30)]
-    public string? Action { get; init; }
-
-    [StringLength(2000)]
-    public string? Note { get; init; }
-
-    [StringLength(200)]
-    public string? Assignee { get; init; }
-
-    [StringLength(30)]
-    public string? After { get; init; }
-
-    public Guid? TargetRobotId { get; init; }
-    public IReadOnlyCollection<Guid>? AffectedMissionIds { get; init; }
+    [StringLength(30)] public string? Action { get; init; }
+    /// <summary>Name of the Operator sent for HUMAN.</summary>
+    [StringLength(200)] public string? Assignee { get; init; }
+    /// <summary>HUMAN_DONE: MAINTENANCE or CHARGE.</summary>
+    [StringLength(30)] public string? After { get; init; }
+    /// <summary>REASSIGN: code of the replacement robot. targetRobotId is the name in docs/02.</summary>
+    [StringLength(50)] public string? RobotId { get; init; }
+    [StringLength(50)] public string? TargetRobotId { get; init; }
+    /// <summary>FAIL and GO_ON.</summary>
+    [StringLength(500)] public string? Reason { get; init; }
+    [StringLength(2000)] public string? Note { get; init; }
 }
 
-public sealed class IncidentActionResponse
+/// <summary>
+/// raiseIncident() and raiseAlert() of engine.js. Detection from robot events and timers comes in stage 6; today only /dev/scenarios raises.
+/// </summary>
+public sealed record RaiseIncidentRequest
 {
-    public Guid AlertId { get; init; }
-    public string Status { get; init; } = null!;
-    public string? Phase { get; init; }
-    public string? SuggestedAction { get; init; }
+    public required string Type { get; init; }
+    public Guid? RobotId { get; init; }
+    /// <summary>raiseAlert: the robot keeps going and the cargo, missions and proposal are given. Otherwise they come from the trip.</summary>
+    public bool Alert { get; init; }
+    public IncidentAction? Proposal { get; init; }
+    public IncidentCargoState? Cargo { get; init; }
+    public IReadOnlyList<Guid>? MissionIds { get; init; }
+    public string? Why { get; init; }
+    public string? StopLocationCode { get; init; }
+    public bool AsFault { get; init; }
+    /// <summary>The robot clears the way itself (B3, B7): true succeeds at the second try, false gives up after three.</summary>
+    public bool? SelfFixSucceeds { get; init; }
+    /// <summary>The robot stands still with an error (FAULT, NO_ROUTE): ERROR in the database and STOP to the robot.</summary>
+    public bool StopRobot { get; init; }
+    /// <summary>The robot stopped by itself (battery under 10 %): ERROR in the database only.</summary>
+    public bool RobotError { get; init; }
+    /// <summary>S.sim.noSpare of engine.js: the proposal is made as if no robot of the same type were free.</summary>
+    public bool IgnoreSpare { get; init; }
+    public IReadOnlyList<string>? Notes { get; init; }
+    public string? ScenarioCode { get; init; }
+    public Guid? ActorUserId { get; init; }
 }
+
+public sealed record IncidentMessage(string Message, string Kind);

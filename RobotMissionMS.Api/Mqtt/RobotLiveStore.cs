@@ -51,7 +51,18 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
             robots.TryRemove(code, out _);
     }
 
-    public RobotStateAcceptance Accept(RobotStateMessage state, out RobotLiveView? view, out IReadOnlyList<RobotEventMessage> derived)
+    /// <summary>Takes over the business data of one robot right after a change, without waiting for the next catalog read.</summary>
+    public RobotLiveView? Update(RobotListItemResponse item)
+    {
+        if (!robots.TryGetValue(item.RobotCode, out var entry)) return null;
+        lock (entry)
+        {
+            entry.Robot = item;
+            return View(entry);
+        }
+    }
+
+    public RobotStateAcceptance Accept(RobotStateMessage state, out RobotLiveView? view, out List<RobotEventMessage> derived)
     {
         view = null;
         derived = [];
@@ -63,10 +74,12 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
             if (previous is not null && entry.IsConnected && state.Timestamp < previous.Timestamp)
                 return RobotStateAcceptance.Stale;
 
+            var reconnected = !entry.IsConnected;
             entry.LastSeenAt = Now;
             entry.IsConnected = true;
             entry.State = state;
             derived = Derive(previous, state);
+            if (reconnected) derived.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "RECONNECTED", state.OrderId));
             view = View(entry);
             return RobotStateAcceptance.Accepted;
         }

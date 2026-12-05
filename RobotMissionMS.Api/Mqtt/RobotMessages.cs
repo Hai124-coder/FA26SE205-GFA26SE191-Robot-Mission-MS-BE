@@ -21,7 +21,7 @@ public sealed record RobotCompartmentMessage(int Slot, bool Occupied, string? Ta
 public sealed record RobotWaitMessage(int StopSeq, string Expect, IReadOnlyList<int>? Slots, string Phase, int LeftSec, int? TimeoutSec = null);
 public sealed record RobotConnectionMessage(string RobotId, string Connection);
 
-/// <summary>A message of the event topic, or a STARTED/ARRIVED/RETURNED event derived from a state change.</summary>
+/// <summary>A message of the event topic, or a STARTED/ARRIVED/RETURNED/RECONNECTED event derived from a state change.</summary>
 public sealed record RobotEventMessage(string RobotId, [property: JsonPropertyName("ts")] DateTimeOffset Timestamp, string Type,
     string? OrderId = null, int? StopSeq = null, string? By = null, string? Action = null, IReadOnlyList<string>? TaskIds = null,
     int? Slot = null, bool? Occupied = null, string? TaskId = null, int? Battery = null, string? Error = null,

@@ -6,6 +6,7 @@ using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Business.Features.Robots.DTOs;
 using RobotMissionMS.Business.Features.Robots.Services;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
+using RobotMissionMS.Business.Features.Incidents.Services;
 using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Mqtt;
 
@@ -19,7 +20,8 @@ public sealed class RobotsController(
     RobotLiveStore live,
     RobotLiveCatalog liveCatalog,
     IChargingSessionService chargingSessions,
-    IRobotControlCommandService controlCommands) : ControllerBase
+    IRobotControlCommandService controlCommands,
+    IIncidentReadService incidents) : ControllerBase
 {
     /// <summary>
     /// Returns robots with their current state snapshot (SC-05, SC-13, SC-14).
@@ -42,9 +44,16 @@ public sealed class RobotsController(
         if (result.IsSuccess)
         {
             // Position, battery, status and connection come from memory; a robot that has not reported yet uses the database row.
-            return Ok(new FrontendRobotsResponse(result.Response!
+            var robots = result.Response!
                 .Where(robot => string.IsNullOrWhiteSpace(query.Floor) || robot.Floor == query.Floor)
-                .Select(robot => robot.ToFrontendRobot(live.Find(robot.RobotCode), liveCatalog)).ToList(), []));
+                .Select(robot => robot.ToFrontendRobot(live.Find(robot.RobotCode), liveCatalog)).ToList();
+            // humanMarkers() of the mock: the person sent by an Operator stands next to the robot.
+            var humans = (await incidents.GetHumanMarkersAsync(operatorFloor, cancellationToken))
+                .Join(robots, marker => marker.RobotCode, robot => robot.Id, (marker, robot) => (object)new
+                {
+                    incidentId = marker.IncidentId, floor = marker.Floor, x = robot.X, y = robot.Y, name = marker.Name.Split(' ').Last()
+                }).ToList();
+            return Ok(new FrontendRobotsResponse(robots, humans));
         }
 
         return result.Error switch

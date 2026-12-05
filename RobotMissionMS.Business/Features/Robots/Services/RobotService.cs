@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Robots.DTOs;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Repositories.Interfaces;
@@ -53,6 +54,9 @@ public sealed class RobotService(IRobotRepository repository) : IRobotService
                 Slots           = r.Slots,
                 SuspendRequested = r.SuspendRequested,
                 AwaitingFirstConnection = r.AwaitingFirstConnection,
+                IncidentCode    = r.IncidentCode,
+                IncidentType    = r.IncidentType,
+                IncidentPhase   = r.IncidentPhase is { } phase ? DatabaseNames.Of(phase) : null,
             })
             .ToList();
 

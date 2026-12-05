@@ -3,17 +3,11 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Development;
 using RobotMissionMS.Api.Imports;
-using RobotMissionMS.Business.Features.Incidents;
-using RobotMissionMS.Business.Features.Incidents.DTOs;
-using RobotMissionMS.Business.Features.Incidents.Services;
 using RobotMissionMS.Business.Features.Requests.Services;
-using RobotMissionMS.DataAccess.Enums;
-using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -24,8 +18,7 @@ namespace RobotMissionMS.Api.Controllers;
 public sealed class DevelopmentController(
     IWebHostEnvironment environment,
     DevelopmentFixtureState state,
-    RobotMissionDbContext db,
-    IIncidentCommandService incidents,
+    DevelopmentScenarios scenarios,
     IImportService imports) : ControllerBase
 {
     [HttpGet("state")]
@@ -34,34 +27,14 @@ public sealed class DevelopmentController(
     [HttpPatch("state")]
     public IActionResult SetState([FromBody] DevelopmentStatePatch patch) => DevelopmentOnly() ?? Ok(state.Update(patch));
 
+    /// <summary>Khung "Giả lập tình huống": scenarios by group, robots in the needed state, hint and the table of the document.</summary>
     [HttpGet("scenarios")]
+    [Authorize(Policy = AuthPolicies.OperatorOnly)]
     public async Task<IActionResult> Scenarios([FromQuery] string? code, CancellationToken cancellationToken)
     {
         if (DevelopmentOnly() is { } denied) return denied;
-        var selected = IncidentContract.Rules.ContainsKey(code ?? string.Empty) ? code!.ToUpperInvariant() : "B2";
-        if (!IncidentContract.Rules.ContainsKey(selected)) selected = IncidentContract.Rules.Keys.First();
-        var floor = OperatorFloor();
-        var robotQuery = db.Robots.AsNoTracking().Include(robot => robot.Zone).AsQueryable();
-        if (floor is not null) robotQuery = robotQuery.Where(robot => robot.Zone.Code == floor);
-        var robots = await robotQuery.OrderBy(robot => robot.RobotCode).ToListAsync(cancellationToken);
-        var rule = IncidentContract.Rules[selected];
-        var needsRobot = rule.Category == AlertCategory.Robot || rule.Category == AlertCategory.Mission;
-        var ready = needsRobot ? robots.Select(robot => new { id = robot.RobotCode, label = $"{robot.RobotCode} · {robot.Zone.Code} · {robot.State}" }).ToList() : [];
-        return Ok(new
-        {
-            scenario = selected,
-            groups = new[]
-            {
-                new { label = "Vận hành", items = IncidentContract.Rules.Values.Where(rule => rule.ScenarioCode.StartsWith("A") || rule.ScenarioCode.StartsWith("B")).Select(rule => new { code = rule.ScenarioCode, label = rule.AlertType }).ToList() },
-                new { label = "Hệ thống", items = IncidentContract.Rules.Values.Where(rule => rule.ScenarioCode.StartsWith("E")).Select(rule => new { code = rule.ScenarioCode, label = rule.AlertType }).ToList() }
-            },
-            needsRobot,
-            autoLabel = "Tự chọn robot",
-            ready,
-            forward = Array.Empty<object>(),
-            hint = needsRobot ? "Chọn một robot của tầng hiện tại hoặc để Backend tự chọn." : "Tình huống hệ thống không cần robot.",
-            docRows = IncidentContract.Rules.Values.Select(rule => new { code = rule.ScenarioCode, name = rule.AlertType, state = "Có thể tạo", tone = "accent", how = "Tạo fixture trong môi trường Development." }).ToList()
-        });
+        if (OperatorFloor() is not { } floor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        return Ok(await scenarios.DescribeAsync(code, floor, cancellationToken));
     }
 
     [HttpPost("scenarios")]
@@ -69,26 +42,11 @@ public sealed class DevelopmentController(
     public async Task<IActionResult> CreateScenario([FromBody] DevelopmentScenarioRequest request, CancellationToken cancellationToken)
     {
         if (DevelopmentOnly() is { } denied) return denied;
-        if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var actorId) || OperatorFloor() is not { } floor)
-            return Unauthorized();
-        if (!IncidentContract.Rules.ContainsKey(request.Code ?? string.Empty)) return Problem(type: "DEV_SCENARIO_NOT_FOUND", statusCode: 400);
-
-        var rule = IncidentContract.Rules[request.Code!.Trim()];
-        var robot = await db.Robots.AsNoTracking().Include(value => value.Zone)
-            .Where(value => value.Zone.Code == floor && (string.IsNullOrWhiteSpace(request.RobotId) || value.RobotCode == request.RobotId))
-            .OrderBy(value => value.RobotCode).FirstOrDefaultAsync(cancellationToken);
-        if ((rule.Category == AlertCategory.Robot || rule.Category == AlertCategory.Mission) && robot is null)
-            return Problem(type: "DEV_SCENARIO_ROBOT_NOT_FOUND", statusCode: 409);
-        var zoneId = robot?.ZoneId ?? await db.Zones.AsNoTracking().Where(zone => zone.Code == floor).Select(zone => (Guid?)zone.Id).SingleOrDefaultAsync(cancellationToken);
-        var created = await incidents.CreateAsync(actorId, new CreateIncidentRequest
-        {
-            ScenarioCode = rule.ScenarioCode,
-            Message = $"Development scenario {rule.ScenarioCode} created from the API fixture.",
-            ZoneId = zoneId,
-            RobotId = robot?.Id
-        }, cancellationToken);
-        if (!created.IsSuccess) return Problem(type: $"DEV_SCENARIO_{created.Error}", statusCode: 409);
-        return Ok(new { incidentId = created.Response!.AlertId.ToString("D"), messages = new[] { $"Đã tạo tình huống {rule.ScenarioCode}." } });
+        if (OperatorFloor() is not { } floor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        if (!DevelopmentScenarios.Exists(request.Code?.Trim())) return new FrontendProblem(400, "VALIDATION", "Không có tình huống này").ToResult();
+        var userId = Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+        var (incidentId, messages) = await scenarios.RunAsync(request.Code!.Trim(), request.RobotId?.Trim(), userId, floor, cancellationToken);
+        return Ok(new { incidentId, messages = messages.Select(item => new { message = item.Message, kind = item.Kind }).ToList() });
     }
 
     [HttpPost("~/api/v1/imports/sample")]

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Incidents.Services;
 using RobotMissionMS.Business.Features.Trips.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -68,6 +69,11 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
         }
 
         await using var scope = scopes.CreateAsyncScope();
+        if (item.Type == "RECONNECTED")
+        {
+            await scope.ServiceProvider.GetRequiredService<IIncidentCommandService>().RobotReconnectedAsync(robot.Id, ct);
+            return;
+        }
         var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
         // Orders sent by hand (send_order.py) have no trip: compartments are still recorded, trips are left alone.
         var trip = await FindTripAsync(db, robot.Id, item, ct);

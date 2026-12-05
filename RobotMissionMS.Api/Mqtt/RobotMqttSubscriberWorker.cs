@@ -96,9 +96,9 @@ public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, Rob
     private void HandleEvent(string code, string payload)
     {
         var item = JsonSerializer.Deserialize<RobotEventMessage>(payload, RobotMessageJson.Options);
-        // STARTED, ARRIVED and RETURNED are derived by the backend and never accepted from the wire.
+        // STARTED, ARRIVED, RETURNED and RECONNECTED are derived by the backend and never accepted from the wire.
         if (item is null || item.RobotId != code || item.Timestamp == default || string.IsNullOrWhiteSpace(item.Type)
-            || item.Type is "STARTED" or "ARRIVED" or "RETURNED")
+            || item.Type is "STARTED" or "ARRIVED" or "RETURNED" or "RECONNECTED")
         {
             logger.LogWarning("Rejected invalid event of {RobotCode}.", code);
             return;

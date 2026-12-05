@@ -46,4 +46,9 @@ public sealed class RobotListItemResponse
     public int    Slots                { get; init; }
     public bool   SuspendRequested     { get; init; }
     public bool   AwaitingFirstConnection { get; init; }
+
+    /// <summary>The open incident of the robot (code SC-…, type, phase), shown on the live map.</summary>
+    public string? IncidentCode        { get; init; }
+    public string? IncidentType        { get; init; }
+    public string? IncidentPhase       { get; init; }
 }

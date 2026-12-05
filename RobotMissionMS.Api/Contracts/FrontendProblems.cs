@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Business.Features.Auth.Services;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
+using RobotMissionMS.Business.Features.Incidents.Services;
 using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.Business.Features.Requests.Services;
 using RobotMissionMS.Business.Features.Tasks.Services;
@@ -189,5 +190,23 @@ public static class FrontendProblems
         TaskCommandError.DeadlinePassed => new(400, "VALIDATION", "Hạn giao đã qua"),
         TaskCommandError.NoteTooLong => new(400, "VALIDATION", $"Ghi chú tối đa {RequestRowRules.MaxNoteLength} ký tự"),
         _ => throw new ArgumentOutOfRangeException(nameof(result))
+    };
+
+    public static readonly FrontendProblem IncidentNotFound = new(404, "NOT_FOUND", "Không có sự cố này");
+
+    // POST /incidents/{id}/actions: every wrong step is ACTION_NOT_ALLOWED (docs/02 section 9) with the sentence of the mock.
+    public static FrontendProblem From(IncidentCommandError error) => error switch
+    {
+        IncidentCommandError.InvalidRequest => Validation,
+        IncidentCommandError.NotFound => IncidentNotFound,
+        IncidentCommandError.FloorForbidden => FloorForbidden,
+        IncidentCommandError.Closed => new(409, "ACTION_NOT_ALLOWED", "Sự cố này đã được xử lý"),
+        IncidentCommandError.NotHumanPhase => new(409, "ACTION_NOT_ALLOWED", "Sự cố không ở bước giao tay"),
+        IncidentCommandError.NotDecidePhase => new(409, "ACTION_NOT_ALLOWED", "Sự cố này không chờ Operator quyết định"),
+        IncidentCommandError.ActionNotAllowed => new(409, "ACTION_NOT_ALLOWED", "Cách xử lý không hợp lệ cho sự cố này"),
+        IncidentCommandError.AssigneeRequired => new(400, "VALIDATION", "Chọn Operator được cử"),
+        IncidentCommandError.NoSpareRobot => new(409, "NO_SPARE_ROBOT", "Không có robot cùng loại đang rảnh"),
+        IncidentCommandError.RobotNotFound => new(404, "NOT_FOUND", "Không có robot này"),
+        _ => throw new ArgumentOutOfRangeException(nameof(error))
     };
 }

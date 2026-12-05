@@ -4,31 +4,32 @@ namespace RobotMissionMS.Business.Features.Incidents.Services;
 
 public interface IIncidentCommandService
 {
-    Task<IncidentCommandResult> CreateAsync(Guid? actorUserId, CreateIncidentRequest request, CancellationToken cancellationToken = default);
-    Task<IncidentCommandResult> ApplyActionAsync(Guid alertId, Guid actorUserId, string floor, ApplyIncidentActionRequest request, CancellationToken cancellationToken = default);
+    Task<IncidentCommandResult> RaiseAsync(RaiseIncidentRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>One button of the Operator. floor: the floor of the Operator.</summary>
+    Task<IncidentCommandResult> ApplyActionAsync(string code, Guid actorUserId, string floor, ApplyIncidentActionRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>simConn of engine.js: the robot reports again, so its open DISCONNECTED incident closes.</summary>
+    Task RobotReconnectedAsync(Guid robotId, CancellationToken cancellationToken = default);
+
+    /// <summary>selfTick of engine.js: one try every 8 seconds for the incidents the robot is clearing itself.</summary>
+    Task AdvanceSelfFixAsync(CancellationToken cancellationToken = default);
 }
 
 public enum IncidentCommandError
 {
-    InvalidRequest,
-    ScenarioNotSupported,
-    AlertNotFound,
-    AlertResolved,
-    ActionNotAllowed,
-    InvalidPhase,
-    ActorNotFound,
-    FloorForbidden,
-    RelatedEntityNotFound,
-    RelatedMissionNotFound,
-    MissionNotActionable,
+    InvalidRequest, NotFound, FloorForbidden, Closed, NotHumanPhase, NotDecidePhase, ActionNotAllowed, AssigneeRequired, NoSpareRobot, RobotNotFound
 }
 
 public sealed class IncidentCommandResult
 {
-    private IncidentCommandResult(IncidentActionResponse? response, IncidentCommandError? error) { Response = response; Error = error; }
-    public IncidentActionResponse? Response { get; }
+    private IncidentCommandResult(string? code, IReadOnlyList<IncidentMessage> messages, IncidentCommandError? error) { Code = code; Messages = messages; Error = error; }
+    /// <summary>SC-… of the incident; null when nothing was raised.</summary>
+    public string? Code { get; }
+    /// <summary>Notices made while the action ran (toast() of engine.js).</summary>
+    public IReadOnlyList<IncidentMessage> Messages { get; }
     public IncidentCommandError? Error { get; }
-    public bool IsSuccess => Response is not null;
-    public static IncidentCommandResult Success(IncidentActionResponse response) => new(response, null);
-    public static IncidentCommandResult Failure(IncidentCommandError error) => new(null, error);
+    public bool IsSuccess => Error is null;
+    public static IncidentCommandResult Success(string? code, IReadOnlyList<IncidentMessage> messages) => new(code, messages, null);
+    public static IncidentCommandResult Failure(IncidentCommandError error) => new(null, [], error);
 }
