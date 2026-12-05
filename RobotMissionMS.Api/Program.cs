@@ -32,7 +32,7 @@ builder.Services.AddCors(options => options.AddPolicy("Frontend", policy =>
         .AllowAnyHeader()
         .AllowAnyMethod()));
 
-builder.Services.AddControllers().ConfigureApiBehaviorOptions(options =>
+builder.Services.AddControllers(options => options.ModelBinderProviders.Insert(0, new RobotMissionMS.Api.Binding.UtcDateTimeModelBinderProvider())).ConfigureApiBehaviorOptions(options =>
     options.InvalidModelStateResponseFactory = context =>
     {
         var details = new Microsoft.AspNetCore.Mvc.ValidationProblemDetails(context.ModelState)

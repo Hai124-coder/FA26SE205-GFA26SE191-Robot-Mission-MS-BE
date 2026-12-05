@@ -43,9 +43,14 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
         });
     }
 
-    public async Task<PlanReadResult<PlanDetailResponse>> GetPlanAsync(Guid id, string? operatorFloor, CancellationToken cancellationToken = default)
+    public async Task<PlanReadResult<PlanDetailResponse>> GetPlanAsync(Guid id, string? operatorFloor, CancellationToken cancellationToken = default) =>
+        await DetailAsync(await LoadPlans().SingleOrDefaultAsync(value => value.Id == id, cancellationToken), operatorFloor, cancellationToken);
+
+    public async Task<PlanReadResult<PlanDetailResponse>> GetPlanByCodeAsync(string code, string? operatorFloor, CancellationToken cancellationToken = default) =>
+        await DetailAsync(await LoadPlans().SingleOrDefaultAsync(value => value.PlanCode == code.Trim(), cancellationToken), operatorFloor, cancellationToken);
+
+    private async Task<PlanReadResult<PlanDetailResponse>> DetailAsync(DispatchPlan? plan, string? operatorFloor, CancellationToken cancellationToken)
     {
-        var plan = await LoadPlans().SingleOrDefaultAsync(value => value.Id == id, cancellationToken);
         if (plan is null) return PlanReadResult<PlanDetailResponse>.Failure(PlanReadError.NotFound);
         if (operatorFloor is not null && plan.Zone.Code != operatorFloor) return PlanReadResult<PlanDetailResponse>.Failure(PlanReadError.FloorForbidden);
         return PlanReadResult<PlanDetailResponse>.Success(await ToDetailAsync(plan, cancellationToken));

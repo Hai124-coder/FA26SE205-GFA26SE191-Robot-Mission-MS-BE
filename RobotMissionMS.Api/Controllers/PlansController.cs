@@ -116,11 +116,14 @@ public sealed class PlansController(IPlanReadService plans, IPlanCommandService 
         return result.IsSuccess ? Ok(result.Response!.ToFrontendPlanHistory()) : FrontendProblems.From(result.Error!.Value).ToResult();
     }
 
-    [HttpGet("{id:guid}")]
-    public async Task<ActionResult<object>> Get(Guid id, CancellationToken cancellationToken)
+    /// <summary>One plan by id or by code (L-106).</summary>
+    [HttpGet("{id}")]
+    public async Task<ActionResult<object>> Get(string id, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor()) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
-        var result = await plans.GetPlanAsync(id, OperatorFloor(), cancellationToken);
+        var result = Guid.TryParse(id, out var guid)
+            ? await plans.GetPlanAsync(guid, OperatorFloor(), cancellationToken)
+            : await plans.GetPlanByCodeAsync(id, OperatorFloor(), cancellationToken);
         return result.IsSuccess ? Ok(await ToFrontendAsync(result.Response!, cancellationToken)) : FrontendProblems.From(result.Error!.Value).ToResult();
     }
 

@@ -1,3 +1,4 @@
+using RobotMissionMS.Api.Binding;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
@@ -57,14 +58,14 @@ public sealed class RobotsController(
     /// <summary>
     /// Returns full detail for one robot: state, slot contents, active trip, open alerts (SC-14).
     /// </summary>
-    [HttpGet("{id:guid}")]
+    [HttpGet("{id}")]
     [ProducesResponseType(typeof(RobotDetailResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<ActionResult<RobotDetailResponse>> GetRobotById(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         CancellationToken cancellationToken)
     {
         if (await CheckRobotFloorAsync(id, cancellationToken) is { } denied) return denied;
@@ -87,7 +88,7 @@ public sealed class RobotsController(
     /// Queues an immediate STOP or RESUME command for a connected robot.
     /// STOP is a safety stop; RESUME only clears that stop on the robot and does not restart a prior trip.
     /// </summary>
-    [HttpPost("{id:guid}/commands")]
+    [HttpPost("{id}/commands")]
     [Authorize(Policy = AuthPolicies.OperatorOrAdmin)]
     [ProducesResponseType(typeof(RobotControlCommandResponse), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
@@ -96,7 +97,7 @@ public sealed class RobotsController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<ActionResult<RobotControlCommandResponse>> QueueControlCommand(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         [FromBody] RobotControlCommandRequest request,
         CancellationToken cancellationToken)
     {
@@ -141,7 +142,7 @@ public sealed class RobotsController(
     /// Returns trips, alerts and charging sessions for one robot within a time window (SC-14).
     /// Query params: from, to (ISO 8601). Defaults to a seven-day window ending at to (or now).
     /// </summary>
-    [HttpGet("{id:guid}/history")]
+    [HttpGet("{id}/history")]
     [ProducesResponseType(typeof(RobotHistoryResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -149,7 +150,7 @@ public sealed class RobotsController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<ActionResult<RobotHistoryResponse>> GetRobotHistory(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         [FromQuery] RobotHistoryQuery query,
         CancellationToken cancellationToken)
     {
@@ -242,7 +243,7 @@ public sealed class RobotsController(
     /// Updates a robot's home charging station (SC-05). Admin only.
     /// Notes column is not in the current schema.
     /// </summary>
-    [HttpPut("{id:guid}")]
+    [HttpPut("{id}")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
     [ProducesResponseType(typeof(CreateRobotResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
@@ -250,7 +251,7 @@ public sealed class RobotsController(
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     public async Task<ActionResult<CreateRobotResponse>> UpdateRobot(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         [FromBody] UpdateRobotRequest request,
         CancellationToken cancellationToken)
     {
@@ -293,7 +294,7 @@ public sealed class RobotsController(
     /// Soft-deletes a robot by setting State = INACTIVE (SC-05). Admin only.
     /// Refused with 409 if the robot is currently on an active trip.
     /// </summary>
-    [HttpDelete("{id:guid}")]
+    [HttpDelete("{id}")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -301,7 +302,7 @@ public sealed class RobotsController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeleteRobot(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actorUserId)) return Unauthorized();
@@ -327,7 +328,7 @@ public sealed class RobotsController(
     /// Suspends a robot: it finishes its current trip then stops accepting new ones (SC-14).
     /// Operator or Admin. An idle robot becomes INACTIVE immediately.
     /// </summary>
-    [HttpPost("{id:guid}/suspend")]
+    [HttpPost("{id}/suspend")]
     [Authorize(Policy = AuthPolicies.OperatorOrAdmin)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -335,7 +336,7 @@ public sealed class RobotsController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> SuspendRobot(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actorUserId)) return Unauthorized();
@@ -362,7 +363,7 @@ public sealed class RobotsController(
     /// Resumes a suspended robot so it can accept new trips again (SC-14).
     /// Operator or Admin.
     /// </summary>
-    [HttpPost("{id:guid}/resume")]
+    [HttpPost("{id}/resume")]
     [Authorize(Policy = AuthPolicies.OperatorOrAdmin)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -370,7 +371,7 @@ public sealed class RobotsController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> ResumeRobot(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actorUserId)) return Unauthorized();
@@ -399,7 +400,7 @@ public sealed class RobotsController(
     /// <summary>
     /// Queues an idle robot for its configured home charging station (SC-14).
     /// </summary>
-    [HttpPost("{id:guid}/charge")]
+    [HttpPost("{id}/charge")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -407,7 +408,7 @@ public sealed class RobotsController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> ChargeRobot(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actorUserId)) return Unauthorized();
@@ -423,7 +424,7 @@ public sealed class RobotsController(
     /// Puts a robot into maintenance mode (SC-14). Operator only.
     /// Refused with 409 if robot is on an active trip or already in maintenance.
     /// </summary>
-    [HttpPost("{id:guid}/maintenance")]
+    [HttpPost("{id}/maintenance")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -431,7 +432,7 @@ public sealed class RobotsController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> MaintenanceRobot(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actorUserId)) return Unauthorized();
@@ -464,7 +465,7 @@ public sealed class RobotsController(
     /// <summary>
     /// Returns a robot in MAINTENANCE or ERROR back to service (SC-14). Operator only.
     /// </summary>
-    [HttpPost("{id:guid}/back-to-service")]
+    [HttpPost("{id}/back-to-service")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -472,7 +473,7 @@ public sealed class RobotsController(
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> BackToService(
-        Guid id,
+        [ModelBinder(typeof(RobotIdModelBinder))] Guid id,
         CancellationToken cancellationToken)
     {
         if (!TryGetActor(out var actorUserId)) return Unauthorized();
