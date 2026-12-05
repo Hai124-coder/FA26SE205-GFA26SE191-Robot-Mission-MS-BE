@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Incidents.DTOs;
+using RobotMissionMS.Business.Features.Incidents.Services;
 using RobotMissionMS.Business.Features.Trips.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -96,6 +98,7 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
                     await ApplyAsync(trip, TripExecutionEventType.StopCompleted, item, ct, item.StopSeq);
                 }
                 await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
+                await OpenIncidentAsync(scope.ServiceProvider, db, robot.Id, robot.Floor, trip, item, ct);
                 break;
             case "RETURNED":
                 if (trip is not null && trip.TripStops.Count > 0
@@ -104,6 +107,7 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
                 break;
             case "PICKUP_SHORT" or "NOT_RECEIVED" or "BATTERY_LOW" or "BATTERY_CRITICAL" or "RECOVERED":
                 await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
+                await OpenIncidentAsync(scope.ServiceProvider, db, robot.Id, robot.Floor, trip, item, ct);
                 break;
         }
     }
@@ -176,12 +180,38 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
         await db.SaveChangesAsync(ct);
     }
 
-    private static async Task LogAsync(IServiceProvider services, RobotMissionDbContext db, string floor, RobotEventMessage item, CancellationToken ct)
+    /// <summary>Robot event → incident scenario of IncidentContract (giai đoạn 6). The robot sends NOT_RECEIVED first, then DELIVERY_FAILED: one incident.</summary>
+    private static readonly IReadOnlyDictionary<string, string> IncidentScenarios = new Dictionary<string, string>
     {
-        var at = item.Timestamp.UtcDateTime;
-        var target = $"Robot:{item.RobotId}";
+        ["NOT_RECEIVED"] = "A1", ["DELIVERY_FAILED"] = "A1",
+        ["PICKUP_SHORT"] = "A5", ["PICKUP_FAILED"] = "A5",
+        ["BATTERY_LOW"] = "B6", ["BATTERY_CRITICAL"] = "B2"
+    };
+
+    /// <summary>
+    /// Opens an incident for the Operator, once per robot, trip and scenario while it is not resolved
+    /// (MQTT QoS 1 may repeat an event, and the robot reports the same problem twice).
+    /// </summary>
+    private async Task OpenIncidentAsync(IServiceProvider services, RobotMissionDbContext db, Guid robotId, string floor, Trip? trip, RobotEventMessage item, CancellationToken ct)
+    {
+        if (!IncidentScenarios.TryGetValue(item.Type, out var scenario)) return;
+        var tripId = trip?.Id;
+        if (await db.Alerts.AnyAsync(alert => alert.RobotId == robotId && alert.ScenarioCode == scenario && alert.TripId == tripId
+                && alert.Status != AlertStatus.Resolved, ct)) return;
+        var zoneId = await db.Zones.Where(zone => zone.Code == floor).Select(zone => (Guid?)zone.Id).SingleOrDefaultAsync(ct);
+        var missions = trip is null ? [] : MissionIds(trip, item.TaskIds);
+        var result = await services.GetRequiredService<IIncidentCommandService>().CreateAsync(null, new CreateIncidentRequest
+        {
+            ScenarioCode = scenario, Message = Text(item), ZoneId = zoneId, RobotId = robotId, TripId = tripId,
+            MissionId = missions.Count > 0 ? missions[0] : null, AffectedMissionIds = missions
+        }, ct);
+        if (!result.IsSuccess) logger.LogWarning("Incident {Scenario} for {RobotCode} was not created ({Error}).", scenario, item.RobotId, result.Error);
+    }
+
+    private static string Text(RobotEventMessage item)
+    {
         var tasks = string.Join(", ", item.TaskIds ?? []);
-        var text = item.Type switch
+        return item.Type switch
         {
             "PICKUP_SHORT" => $"{item.RobotId}: điểm lấy chưa xếp đủ hàng {tasks}",
             "NOT_RECEIVED" => $"{item.RobotId}: khoa chưa lấy hàng {tasks}",
@@ -191,6 +221,13 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
             "BATTERY_CRITICAL" => $"{item.RobotId}: hết pin giữa đường ({item.Battery}%), đang dừng chờ người",
             _ => $"{item.RobotId}: đã xử lý sự cố {item.Error}"
         };
+    }
+
+    private static async Task LogAsync(IServiceProvider services, RobotMissionDbContext db, string floor, RobotEventMessage item, CancellationToken ct)
+    {
+        var at = item.Timestamp.UtcDateTime;
+        var target = $"Robot:{item.RobotId}";
+        var text = Text(item);
         db.ActivityLogs.Add(new ActivityLog
         {
             Timestamp = at, Action = "ROBOT_" + item.Type, TargetObject = target, DisplayText = text, EventKind = "info",
