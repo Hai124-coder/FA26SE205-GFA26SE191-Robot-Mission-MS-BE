@@ -26,8 +26,15 @@ public sealed class DevelopmentController(
     DevelopmentFixtureState state,
     RobotMissionDbContext db,
     IIncidentCommandService incidents,
-    IImportService imports) : ControllerBase
+    IImportService imports,
+    RobotMissionMS.Api.Mqtt.MqttMessageLog mqtt) : ControllerBase
 {
+    /// <summary>Last 80 MQTT messages for the screen "Tin nhắn MQTT" (docs/02 §12). Admin only.</summary>
+    [HttpGet("mqtt-messages")]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
+    public IActionResult MqttMessages([FromQuery] bool includeState = false) =>
+        DevelopmentOnly() ?? Ok(new { items = mqtt.Latest(80, includeState) });
+
     [HttpGet("state")]
     public IActionResult GetState() => DevelopmentOnly() ?? Ok(state.Get());
 

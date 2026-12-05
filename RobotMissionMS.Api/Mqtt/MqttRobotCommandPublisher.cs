@@ -4,7 +4,7 @@ using Microsoft.Extensions.Options;
 
 namespace RobotMissionMS.Api.Mqtt;
 
-public sealed class MqttRobotCommandPublisher(IOptions<MqttOptions> options, ILogger<MqttRobotCommandPublisher> logger) : IRobotCommandPublisher, IAsyncDisposable
+public sealed class MqttRobotCommandPublisher(IOptions<MqttOptions> options, MqttMessageLog messages, ILogger<MqttRobotCommandPublisher> logger) : IRobotCommandPublisher, IAsyncDisposable
 {
     private readonly MqttOptions settings = options.Value;
     private readonly IMqttClient client = new MqttClientFactory().CreateMqttClient();
@@ -16,6 +16,7 @@ public sealed class MqttRobotCommandPublisher(IOptions<MqttOptions> options, ILo
         var message = new MqttApplicationMessageBuilder().WithTopic(topic).WithPayload(payloadJson)
             .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce).Build();
         await client.PublishAsync(message, cancellationToken);
+        messages.Add("OUT", topic, payloadJson);
     }
 
     private async Task EnsureConnectedAsync(CancellationToken cancellationToken)

@@ -8,6 +8,7 @@ public static class MqttServiceCollectionExtensions
     public static IServiceCollection AddMqttOutbox(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<MqttOptions>(configuration.GetSection("Mqtt"));
+        services.AddSingleton<MqttMessageLog>();
         services.AddSingleton<IRobotCommandPublisher, MqttRobotCommandPublisher>();
         services.AddSingleton<RobotCommandOutboxProcessor>();
         services.Configure<TelemetryOptions>(configuration.GetSection("Telemetry"));

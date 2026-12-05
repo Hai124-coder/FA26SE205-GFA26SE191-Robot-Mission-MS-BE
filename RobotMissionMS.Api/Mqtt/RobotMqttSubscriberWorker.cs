@@ -10,7 +10,7 @@ namespace RobotMissionMS.Api.Mqtt;
 /// behind the database; events are handed to RobotEventWorker through a queue.
 /// </summary>
 public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, RobotLiveStore store, RobotLivePublisher live,
-    RobotEventQueue events, IRobotCommandPublisher commands, ILogger<RobotMqttSubscriberWorker> logger) : BackgroundService
+    RobotEventQueue events, IRobotCommandPublisher commands, MqttMessageLog messages, ILogger<RobotMqttSubscriberWorker> logger) : BackgroundService
 {
     private readonly MqttOptions settings = options.Value;
     private readonly IMqttClient client = new MqttClientFactory().CreateMqttClient();
@@ -57,6 +57,7 @@ public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, Rob
         try
         {
             var payload = args.ApplicationMessage.ConvertPayloadToString();
+            messages.Add("IN", topic, payload);
             switch (parts[3])
             {
                 case "state": await HandleStateAsync(parts[2], payload); break;
