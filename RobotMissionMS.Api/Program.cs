@@ -19,9 +19,19 @@ using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+// LocalConnection is the Postgres in Docker that dev-up -Db Local starts (docs/06 3.14).
+var connectionName = builder.Configuration.GetValue("Database:ConnectionName", "DefaultConnection")!;
+var connectionString = builder.Configuration.GetConnectionString(connectionName)
     ?? throw new InvalidOperationException(
-        "Set ConnectionStrings:DefaultConnection in User Secrets or environment variables.");
+        $"Set ConnectionStrings:{connectionName} in User Secrets or environment variables.");
+// The shared team database is read-only (CLAUDE.md rule 1).
+if (builder.Configuration.GetConnectionString("SharedConnection") is { Length: > 0 } sharedConnection)
+{
+    var (shared, used) = (new NpgsqlConnectionStringBuilder(sharedConnection), new NpgsqlConnectionStringBuilder(connectionString));
+    if (connectionName == "SharedConnection" || string.Equals(shared.Host, used.Host, StringComparison.OrdinalIgnoreCase)
+        && shared.Username == used.Username && shared.Database == used.Database)
+        throw new InvalidOperationException($"ConnectionStrings:{connectionName} points to the shared database. Refusing to start.");
+}
 builder.Services.AddSingleton<NpgsqlDataSource>(_ => DatabaseDataSource.Create(connectionString));
 var transactionTimeouts = new TransactionTimeoutInterceptor(
     builder.Configuration.GetValue("Database:LockTimeout", TimeSpan.FromSeconds(5)),

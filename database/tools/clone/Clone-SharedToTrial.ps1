@@ -2,17 +2,21 @@
 #   -Mode Dump     chi doc database chung, ghi file dump ra may, khong cham ban thu
 #   -Mode Plan     chi in lenh restore va thong ke trong file dump
 #   -Mode Restore  GHI vao ban thu; chi chay sau khi nguoi phu trach dong y
+# -Source/-Target doi nguon va dich, vd ban thu sang Postgres cuc bo (docs/06 3.14):
+#   -Source DefaultConnection -Target LocalConnection. Dich khong bao gio la SharedConnection.
 # Khong in chuoi ket noi, host, user hay mat khau.
 param(
     [Parameter(Mandatory = $true)][ValidateSet('Dump', 'Plan', 'Restore')][string]$Mode,
     # Pooler khong nhan co read-only: chap nhan dua vao transaction READ ONLY ma pg_dump tu mo (duyet 30/11/2026).
     [switch]$PgDumpTransactionOnly,
     [string]$DumpDir = 'D:\RMMS\_db-dump',
+    [string]$Source = 'SharedConnection',
+    [string]$Target = 'DefaultConnection',
     [string]$PgBin = 'C:\Program Files\PostgreSQL\17\bin'
 )
 $ErrorActionPreference = 'Stop'
 $secretsId = 'fb9f8ab8-2b05-4cf6-afdf-73e509c2dfcc'
-$dumpFile = Join-Path $DumpDir 'shared.dump'
+$dumpFile = Join-Path $DumpDir (($Source -replace 'Connection$', '').ToLower() + '.dump')
 $listFile = Join-Path $DumpDir 'restore.list'
 
 function Get-Conn([string]$name) {
@@ -29,9 +33,11 @@ function Get-Conn([string]$name) {
         Host = & $pick @('Host', 'Server'); Port = & $pick @('Port'); Db = & $pick @('Database', 'DB')
         User = & $pick @('Username', 'User Id', 'User'); Pw = & $pick @('Password', 'Pwd')
     }
+    $c.Local = $c.Host -in @('127.0.0.1', 'localhost', '::1')
+    $c.Ssl = $(if ($c.Local) { 'disable' } else { 'require' })
     if (-not $c.Port) { $c.Port = '5432' }
     if (-not $c.Db) { $c.Db = 'postgres' }
-    if (-not $c.Host -or -not $c.User -or -not $c.Pw) { throw "${name}: thieu Host, Username hoac Password" }
+    if (-not $c.Host -or -not $c.User -or (-not $c.Pw -and -not $c.Local)) { throw "${name}: thieu Host, Username hoac Password" }
     if ($c.Port -eq '6543') { throw "${name}: dang dung Transaction pooler 6543, can Session pooler 5432" }
     return $c
 }
@@ -57,9 +63,9 @@ function Invoke-Pg([string]$exe, [string]$arguments, $conn, [string]$options, [s
         $psi.EnvironmentVariables['PGHOST'] = $conn.Host
         $psi.EnvironmentVariables['PGPORT'] = $conn.Port
         $psi.EnvironmentVariables['PGUSER'] = $conn.User
-        $psi.EnvironmentVariables['PGPASSWORD'] = $conn.Pw
+        if ($conn.Pw) { $psi.EnvironmentVariables['PGPASSWORD'] = $conn.Pw }
         $psi.EnvironmentVariables['PGDATABASE'] = $conn.Db
-        $psi.EnvironmentVariables['PGSSLMODE'] = 'require'
+        $psi.EnvironmentVariables['PGSSLMODE'] = $conn.Ssl
         $psi.EnvironmentVariables['PGCLIENTENCODING'] = 'UTF8'
         if ($options) { $psi.EnvironmentVariables['PGOPTIONS'] = $options }
     }
@@ -76,12 +82,14 @@ function Invoke-Pg([string]$exe, [string]$arguments, $conn, [string]$options, [s
 }
 
 $readOnly = '-c default_transaction_read_only=on'
-$shared = Get-Conn 'SharedConnection'
-$trial = Get-Conn 'DefaultConnection'
-if ($shared.Host -eq $trial.Host -and $shared.User -eq $trial.User -and $shared.Db -eq $trial.Db) {
-    throw 'SharedConnection va DefaultConnection tro cung mot database. Dung.'
-}
-Write-Output 'Hai chuoi ket noi: da co, khac nhau.'
+if ($Target -eq 'SharedConnection') { throw 'Khong bao gio ghi vao SharedConnection. Dung.' }
+$same = { param($a, $b) $a.Host -eq $b.Host -and $a.User -eq $b.User -and $a.Db -eq $b.Db }
+$sharedDb = Get-Conn 'SharedConnection'
+$shared = Get-Conn $Source
+$trial = Get-Conn $Target
+if (& $same $sharedDb $trial) { throw "$Target tro vao database chung (SharedConnection). Dung." }
+if (& $same $shared $trial) { throw "$Source va $Target tro cung mot database. Dung." }
+Write-Output "Nguon $Source, dich $Target`: da co, khac nhau, dich khong phai database chung."
 
 # Dem dong COPY ngay trong file dump (khong in du lieu).
 function Get-DumpCounts {
@@ -133,6 +141,11 @@ ROLLBACK;
         $n = (Invoke-Pg 'psql.exe' '-X -q -A -t' $trial $readOnly "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public';`n" $null).Trim()
         if ($n -ne '0') { throw "Ban thu khong trong ($n doi tuong trong public). Dung." }
         Write-List | Out-Null
+        if ($trial.Local) {
+            # Role cua Supabase ma schema tham chieu (nhu ApiFixture); quyen khong chep (--no-acl).
+            Invoke-Pg 'psql.exe' '-X -q -v ON_ERROR_STOP=1' $trial '' "CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE ROLE supabase_admin;`n" $null | Out-Null
+            $restoreArgs = $restoreArgs.Replace('--no-owner', '--no-owner --no-acl')
+        }
         # -d nhan ten database; host, user, mat khau qua bien moi truong.
         Invoke-Pg 'pg_restore.exe' ($restoreArgs -f $trial.Db) $trial '' '' $null | Out-Null
         Write-Output 'Restore xong.'
@@ -145,5 +158,5 @@ if ($Mode -ne 'Restore') {
     $c = Get-DumpCounts
     Write-Output ("So dong trong dump ({0} bang):" -f $c.Count)
     $c.GetEnumerator() | Sort-Object Name | ForEach-Object { "  {0} = {1}" -f $_.Name, $_.Value }
-    Write-Output ("Lenh restore: pg_restore " + ($restoreArgs -f '<database cua DefaultConnection>'))
+    Write-Output ("Lenh restore: pg_restore " + ($restoreArgs -f "<database cua $Target>"))
 }
