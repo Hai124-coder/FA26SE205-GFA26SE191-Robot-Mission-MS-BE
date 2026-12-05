@@ -19,7 +19,7 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
 
     public async Task<TaskCommandResult> UpdateAsync(string code, Guid userId, string floor, UpdateTaskRequest request, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken);
         var mission = await LockMissionAsync(code, cancellationToken);
         if (Access(mission, floor) is { } denied) return TaskCommandResult.Failure(denied);
         if (!IsWaiting(mission!)) return TaskCommandResult.Failure(TaskCommandError.NotPending);
@@ -50,15 +50,16 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         mission.Version++;
         db.ActivityLogs.Add(Log("TASK_UPDATED", mission, userId, now));
         await db.SaveChangesAsync(cancellationToken);
-        await plans.RefreshDraftAsync(userId, floor, "Lập lại vì có nhiệm vụ vừa sửa", null, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        // After the commit: the new draft may ask the AI over HTTP, which must not hold the lock on the mission.
+        await plans.RefreshDraftAsync(userId, floor, "Lập lại vì có nhiệm vụ vừa sửa", null, cancellationToken);
         await PublishAsync(mission, "TASK_UPDATED", userId, now, null, cancellationToken);
         return new TaskCommandResult(true);
     }
 
     public async Task<TaskCommandResult> CancelAsync(string code, Guid userId, string floor, CancelTaskRequest request, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken);
         var mission = await LockMissionAsync(code, cancellationToken);
         if (Access(mission, floor) is { } denied) return TaskCommandResult.Failure(denied);
         if (!(IsWaiting(mission!) || mission!.Status == MissionStatus.DeliveryFailed) || mission.OnboardSince is not null)
@@ -69,15 +70,15 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         AddHistory(mission, MissionStatus.Cancelled, userId, reason, now);
         db.ActivityLogs.Add(Log("TASK_CANCELLED", mission, userId, now));
         await db.SaveChangesAsync(cancellationToken);
-        await plans.RefreshDraftAsync(userId, floor, "Lập lại vì có nhiệm vụ bị huỷ", mission.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        await plans.RefreshDraftAsync(userId, floor, "Lập lại vì có nhiệm vụ bị huỷ", mission.Id, cancellationToken);
         await PublishAsync(mission, "TASK_CANCELLED", userId, now, reason, cancellationToken);
         return new TaskCommandResult(true);
     }
 
     public async Task<TaskCommandResult> RedeliverAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken);
         var mission = await LockMissionAsync(code, cancellationToken);
         if (Access(mission, floor) is { } denied) return TaskCommandResult.Failure(denied);
         if (mission!.Status != MissionStatus.DeliveryFailed) return TaskCommandResult.Failure(TaskCommandError.NotFailed);

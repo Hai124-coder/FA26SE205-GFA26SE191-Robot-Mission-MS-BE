@@ -12,7 +12,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
@@ -35,6 +37,12 @@ public sealed class ApiFixture : IAsyncLifetime
     private int accounts;
 
     public TestClock Clock { get; } = new();
+    /// <summary>The AI scheduler of the API: off unless a test gives it an answer.</summary>
+    public FakeAiScheduler Ai { get; } = new();
+    public CommandStall Stall { get; } = new();
+    public IServiceProvider Services => factory!.Services;
+    /// <summary>Superuser of the container, for what the API itself never does (holding locks, ending sessions).</summary>
+    public string AdminConnectionString => container.GetConnectionString();
 
     public async Task InitializeAsync()
     {
@@ -52,10 +60,15 @@ public sealed class ApiFixture : IAsyncLifetime
             host.UseSetting("Mqtt:Enabled", "false");
             host.UseSetting("Schedules:Enabled", "false");
             host.UseSetting("Telemetry:CleanupEnabled", "false");
+            host.UseSetting("Database:LockTimeout", "00:00:02");
+            host.UseSetting("Database:IdleInTransactionTimeout", "00:00:04");
             host.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IHostedService>();
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock));
+                services.RemoveAll<IAiScheduler>();
+                services.AddSingleton<IAiScheduler>(Ai);
+                services.AddSingleton<IInterceptor>(Stall);
             });
         });
 
@@ -105,10 +118,12 @@ public sealed class ApiFixture : IAsyncLifetime
         await DbAsync(db => new ReferenceDataSeeder(db, Password).RunAsync());
     }
 
-    /// <summary>Removes every mission, request, import, plan, trip, schedule and charging session, and makes the seeded robots ready to work.</summary>
+    /// <summary>Removes every mission, request, import, plan, trip, schedule and charging session, makes the seeded robots ready to work and turns the AI off.</summary>
     public async Task ClearOperationsAsync()
     {
         Clock.Offset = TimeSpan.Zero;
+        Ai.Reset();
+        Stall.Reset();
         await DbAsync(async db =>
         {
             await db.Database.ExecuteSqlRawAsync("""

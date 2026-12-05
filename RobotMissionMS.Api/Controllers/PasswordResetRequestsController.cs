@@ -42,7 +42,7 @@ public sealed class PasswordResetRequestsController(RobotMissionDbContext db, IO
     {
         var adminId = Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
         var now = clock.GetUtcNow().UtcDateTime;
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         var rejected = await db.PasswordResetRequests.Where(value => value.RequestCode == id && value.Status == PasswordResetRequestStatus.Open)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(value => value.Status, PasswordResetRequestStatus.Rejected)

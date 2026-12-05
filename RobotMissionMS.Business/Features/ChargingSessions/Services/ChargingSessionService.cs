@@ -34,7 +34,7 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
     public async Task<ChargingSessionCommandResult> QueueAsync(Guid robotId, Guid stationId, Guid? actorUserId, DateTime now, CancellationToken cancellationToken = default)
     {
         var ownsTransaction = db.Database.CurrentTransaction is null;
-        await using var transaction = ownsTransaction ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        await using var transaction = ownsTransaction ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken) : null;
         var robot = await db.LockRobotAsync(robotId, cancellationToken);
         if (robot is null) return ChargingSessionCommandResult.Failure(ChargingSessionCommandError.RobotNotFound);
         var station = await db.ChargingStations.Include(x => x.Location).ThenInclude(x => x.Zone).SingleOrDefaultAsync(x => x.Id == stationId, cancellationToken);
@@ -70,7 +70,7 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
 
     public async Task<ChargingSessionCommandResult> StartAsync(Guid sessionId, DateTime now, CancellationToken cancellationToken = default)
     {
-        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken) : null;
         var session = await LoadSessionForUpdateAsync(sessionId, cancellationToken);
         if (session is null) return ChargingSessionCommandResult.Failure(ChargingSessionCommandError.SessionNotFound);
         if (session.Status != ChargingSessionStatus.Queued) return ChargingSessionCommandResult.Failure(ChargingSessionCommandError.SessionNotQueued);
@@ -96,7 +96,7 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
     private async Task<ChargingSessionCommandResult> FinishAsync(Guid sessionId, int batteryAtEnd, ChargingSessionStatus finalStatus, DateTime now, CancellationToken cancellationToken)
     {
         if (batteryAtEnd is < 0 or > 100) return ChargingSessionCommandResult.Failure(ChargingSessionCommandError.InvalidBattery);
-        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken) : null;
         var session = await LoadSessionForUpdateAsync(sessionId, cancellationToken);
         if (session is null) return ChargingSessionCommandResult.Failure(ChargingSessionCommandError.SessionNotFound);
         // A queued session may also complete: the robot reported it is idle at its station, with nothing left to charge.

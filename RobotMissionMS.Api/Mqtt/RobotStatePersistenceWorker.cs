@@ -23,8 +23,7 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
-                var due = store.TakeDue();
-                if (due.Count > 0) await WriteAsync(due, stoppingToken);
+                foreach (var item in store.TakeDue()) await WriteAsync(item, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception exception)
@@ -35,50 +34,52 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
         }
     }
 
-    private async Task WriteAsync(IReadOnlyList<RobotPersistItem> due, CancellationToken ct)
+    /// <summary>One short transaction per robot, so the row lock is held only while that robot is written (docs/06 A13).</summary>
+    private async Task WriteAsync(RobotPersistItem item, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var ids = due.Select(item => item.RobotId).ToArray();
-        var robots = await db.Robots.FromSqlInterpolated($"SELECT * FROM public.\"Robots\" WHERE \"Id\" = ANY({ids}) ORDER BY \"Id\" FOR UPDATE")
-            .ToDictionaryAsync(robot => robot.Id, ct);
-        var charging = scope.ServiceProvider.GetRequiredService<IChargingSessionService>();
-        var freed = new List<Guid>();
-        foreach (var item in due)
+        var freed = false;
+        await using (var transaction = await db.Database.BeginTransactionWithRetryAsync(ct))
         {
-            if (!robots.TryGetValue(item.RobotId, out var robot)) continue;
-            robot.IsConnected = item.IsConnected;
-            if (item.State is not { } state) continue;
-            robot.LastHeartbeatAt = item.ReceivedAt;
-            if (!state.IsSynced) continue; // until INIT is confirmed the database owns the battery
-            robot.CurrentX = state.X;
-            robot.CurrentY = state.Y;
-            robot.Battery = state.Battery;
-            if (item.IsConnected && state.Status == "IDLE" && robot.DecommissionedAt is null)
-            {
-                if (robot.SuspendRequestedAt is not null)
-                    await db.SetRobotStateAfterWorkAsync(robot, ct);
-                else if (robot.AwaitingFirstConnection && robot.State == RobotState.Inactive && !await db.HasRobotWorkAsync(robot.Id, ct))
-                {
-                    robot.AwaitingFirstConnection = false;
-                    robot.State = RobotState.Available;
-                }
-            }
-            // A11: there is no charge command; the robot charges at its station on its own and reports CHARGING, then IDLE.
-            if (item.IsConnected && await charging.FollowRobotAsync(robot.Id, state.Status, state.Battery, item.ReceivedAt, ct)) freed.Add(robot.Id);
-            if (item.WriteTelemetry)
-                db.TelemetrySnapshots.Add(new TelemetrySnapshot
-                {
-                    RobotId = robot.Id, State = robot.State, Timestamp = state.Timestamp.UtcDateTime, ReceivedAt = item.ReceivedAt,
-                    BatteryLevel = state.Battery, CoordX = state.X, CoordY = state.Y, HeadingRad = state.Theta, Speed = state.Speed,
-                    ReportedStatus = state.Status, OrderId = state.OrderId, NextNodeCode = state.NextNodeId, AtStopSeq = state.AtStopSeq
-                });
+            if (await db.LockRobotAsync(item.RobotId, ct) is { } robot) freed = await ApplyAsync(scope.ServiceProvider, db, robot, item, ct);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
-        await db.SaveChangesAsync(ct);
-        await transaction.CommitAsync(ct);
-        foreach (var item in due) store.MarkPersisted(item);
-        var plans = scope.ServiceProvider.GetRequiredService<IPlanCommandService>();
-        foreach (var robotId in freed) await plans.AutoDraftAsync(robotId, ct);
+        store.MarkPersisted(item);
+        if (freed) await scope.ServiceProvider.GetRequiredService<IPlanCommandService>().AutoDraftAsync(item.RobotId, ct);
+    }
+
+    /// <summary>True when a charging session ended and the robot became free.</summary>
+    private static async Task<bool> ApplyAsync(IServiceProvider services, RobotMissionDbContext db, Robot robot, RobotPersistItem item, CancellationToken ct)
+    {
+        robot.IsConnected = item.IsConnected;
+        if (item.State is not { } state) return false;
+        robot.LastHeartbeatAt = item.ReceivedAt;
+        if (!state.IsSynced) return false; // until INIT is confirmed the database owns the battery
+        robot.CurrentX = state.X;
+        robot.CurrentY = state.Y;
+        robot.Battery = state.Battery;
+        if (item.IsConnected && state.Status == "IDLE" && robot.DecommissionedAt is null)
+        {
+            if (robot.SuspendRequestedAt is not null)
+                await db.SetRobotStateAfterWorkAsync(robot, ct);
+            else if (robot.AwaitingFirstConnection && robot.State == RobotState.Inactive && !await db.HasRobotWorkAsync(robot.Id, ct))
+            {
+                robot.AwaitingFirstConnection = false;
+                robot.State = RobotState.Available;
+            }
+        }
+        // A11: there is no charge command; the robot charges at its station on its own and reports CHARGING, then IDLE.
+        var freed = item.IsConnected && await services.GetRequiredService<IChargingSessionService>()
+            .FollowRobotAsync(robot.Id, state.Status, state.Battery, item.ReceivedAt, ct);
+        if (item.WriteTelemetry)
+            db.TelemetrySnapshots.Add(new TelemetrySnapshot
+            {
+                RobotId = robot.Id, State = robot.State, Timestamp = state.Timestamp.UtcDateTime, ReceivedAt = item.ReceivedAt,
+                BatteryLevel = state.Battery, CoordX = state.X, CoordY = state.Y, HeadingRad = state.Theta, Speed = state.Speed,
+                ReportedStatus = state.Status, OrderId = state.OrderId, NextNodeCode = state.NextNodeId, AtStopSeq = state.AtStopSeq
+            });
+        return freed;
     }
 }

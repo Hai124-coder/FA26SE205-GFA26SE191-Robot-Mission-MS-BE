@@ -40,7 +40,7 @@ public sealed class ChargingStationRepository(RobotMissionDbContext db) : ICharg
     public async Task<ChargingStationCapacityUpdateResult> UpdateCapacityAsync(Guid id, int capacity, Guid userId,
         DateTime occurredAtUtc, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         var station = await db.ChargingStations.FromSqlInterpolated(
             $"SELECT * FROM public.\"ChargingStations\" WHERE \"Id\" = {id} FOR UPDATE")
             .SingleAsync(cancellationToken);

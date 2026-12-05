@@ -43,7 +43,7 @@ public sealed class ScheduleService(RobotMissionDbContext db) : IScheduleService
     {
         if (!Valid(request, out var time)) return null;
         var ownsTransaction = db.Database.CurrentTransaction is null;
-        await using var transaction = ownsTransaction ? await db.Database.BeginTransactionAsync(ct) : null;
+        await using var transaction = ownsTransaction ? await db.Database.BeginTransactionWithRetryAsync(ct) : null;
         var schedule = await db.MissionSchedules.Include(x => x.Zone).Include(x => x.MissionType).Include(x => x.MissionScheduleStops).ThenInclude(x => x.Location)
             .SingleOrDefaultAsync(x => x.Id == id && x.Zone.Code == floor && x.DeletedAt == null, ct);
         if (schedule is null) return null;

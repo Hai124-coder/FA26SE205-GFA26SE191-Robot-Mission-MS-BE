@@ -21,7 +21,7 @@ public sealed class RequestService(RobotMissionDbContext db, IRequestCatalogRepo
 
         var now = clock.GetUtcNow().UtcDateTime;
         var zoneId = row.Department!.ZoneId;
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         var batch = new Batch { Id = Guid.NewGuid(), BatchCode = (await catalog.NextCodesAsync(PublicCode.Import, 1, cancellationToken))[0], ZoneId = zoneId,
             Source = BatchSource.Manual, Status = BatchStatus.Committed, TotalRows = 1, AcceptedRows = 1, GeneratedMissions = row.Parts.Count,
             CreatedByUserId = userId, CommittedByUserId = userId, CreatedAt = now, UpdatedAt = now, CommittedAt = now };

@@ -15,7 +15,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
     public async Task<TripExecutionResult> ApplyAsync(TripExecutionEvent input, CancellationToken cancellationToken = default)
     {
         if (input.TripId == Guid.Empty || input.RobotId == Guid.Empty || input.OccurredAt == default) return TripExecutionResult.Failure(TripExecutionError.InvalidEvent);
-        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken) : null;
+        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken) : null;
         await db.LockRobotAsync(input.RobotId, cancellationToken);
         var trip = await db.Trips.FromSqlInterpolated($"SELECT * FROM public.\"Trips\" WHERE \"Id\" = {input.TripId} FOR UPDATE")
             .Include(value => value.Zone).Include(value => value.Robot).Include(value => value.TripStops).ThenInclude(value => value.Location)

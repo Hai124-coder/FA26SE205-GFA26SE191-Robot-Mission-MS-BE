@@ -105,7 +105,7 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
 
     public async Task<ImportCommit> CommitAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         var batch = await db.Batches.FromSqlInterpolated($"""SELECT * FROM public."Batches" WHERE "BatchCode" = {code} AND "Status" = 'DRAFT' FOR UPDATE""")
             .Include(value => value.Zone).Include(value => value.BatchRows).SingleOrDefaultAsync(cancellationToken);
         if (batch?.ZoneId is not { } zoneId || batch.Zone!.Code != floor) throw new ImportException(FrontendProblems.ImportNotFound);

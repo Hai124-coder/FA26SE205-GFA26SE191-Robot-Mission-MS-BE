@@ -104,7 +104,7 @@ public sealed class UserRepository(RobotMissionDbContext db) : IUserRepository
         Func<Task>? also, CancellationToken cancellationToken)
     {
         if (occurredAtUtc.Kind != DateTimeKind.Utc) throw new ArgumentException("The timestamp must be UTC.", nameof(occurredAtUtc));
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         var adminRoleId = await db.Roles.AsNoTracking().Where(role => role.Name == AdminRole).Select(role => role.Id).SingleAsync(cancellationToken);
         var locked = await db.Users.FromSqlInterpolated($"""
             SELECT * FROM public."Users"

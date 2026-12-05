@@ -43,6 +43,7 @@ public static class FrontendProblems
     public static readonly FrontendProblem ResetRequestNotOpen = new(404, "NOT_FOUND", "Yêu cầu không còn mở");
 
     public static readonly FrontendProblem InternalError = new(500, "INTERNAL_ERROR", "Máy chủ gặp lỗi. Hãy thử lại, nếu vẫn lỗi thì báo Administrator.");
+    public static readonly FrontendProblem DatabaseUnavailable = new(503, "DATABASE_UNAVAILABLE", "Mất kết nối cơ sở dữ liệu. Hãy thử lại sau ít giây.");
     public static readonly FrontendProblem ConcurrentUpdate = new(409, "CONCURRENT_UPDATE", "Dữ liệu vừa được người khác thay đổi. Hãy tải lại rồi thử lại.");
     public static readonly FrontendProblem FloorNotFound = new(404, "NOT_FOUND", "Tầng này không còn tồn tại");
     public static readonly FrontendProblem MapNotPublished = new(404, "MAP_NOT_PUBLISHED", "Tầng này chưa có bản đồ được phát hành");

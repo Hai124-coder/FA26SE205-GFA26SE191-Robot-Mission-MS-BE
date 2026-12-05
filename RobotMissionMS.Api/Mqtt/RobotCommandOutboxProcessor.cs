@@ -19,7 +19,7 @@ public sealed class RobotCommandOutboxProcessor(IServiceScopeFactory scopes, IRo
         {
             var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
             await using var transaction = db.Database.CurrentTransaction is null
-                ? await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
+                ? await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.ReadCommitted, cancellationToken)
                 : null;
             var now = DateTime.UtcNow;
             command = await db.RobotCommandOutbox.FromSqlInterpolated($"""

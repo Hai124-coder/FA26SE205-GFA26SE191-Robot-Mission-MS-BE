@@ -19,7 +19,7 @@ public sealed class ConfigurationRepository(RobotMissionDbContext db) : IConfigu
     public async Task UpdateValuesAsync(IReadOnlyDictionary<string, string> values, Guid updatedByUserId,
         DateTime occurredAtUtc, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken);
         var keys = values.Keys.ToList();
         var settings = await db.SystemSettings.Where(setting => keys.Contains(setting.Key)).ToListAsync(cancellationToken);
         if (settings.Count != keys.Count)

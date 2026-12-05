@@ -520,7 +520,7 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
     }
 
     private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginLifecycleTransactionAsync(CancellationToken ct) =>
-        db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionWithRetryAsync(ct) : null;
 
     public async Task<CreateRobotRepositoryResult> CreateRobotAsync(
         string  robotCode,

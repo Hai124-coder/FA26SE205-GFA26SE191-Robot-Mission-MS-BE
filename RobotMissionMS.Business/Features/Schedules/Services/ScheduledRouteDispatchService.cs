@@ -15,7 +15,7 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
     public async Task<ScheduledRouteDispatchResult> DispatchAsync(Guid runId, CancellationToken cancellationToken = default)
     {
         var ownsTransaction = db.Database.CurrentTransaction is null;
-        await using var transaction = ownsTransaction ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        await using var transaction = ownsTransaction ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken) : null;
         var run = await db.MissionScheduleRuns.Include(x => x.Schedule).ThenInclude(x => x.MissionType).Include(x => x.Schedule).ThenInclude(x => x.Zone)
             .SingleOrDefaultAsync(x => x.Id == runId, cancellationToken);
         if (run is null || run.Status == ScheduleRunStatus.MissionCreated) return ScheduledRouteDispatchResult.AlreadyCreated;

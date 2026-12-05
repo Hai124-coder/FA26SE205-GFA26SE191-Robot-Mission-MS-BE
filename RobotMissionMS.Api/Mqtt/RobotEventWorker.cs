@@ -15,48 +15,110 @@ public sealed class RobotEventQueue
 {
     private readonly Channel<RobotEventMessage> channel = Channel.CreateUnbounded<RobotEventMessage>(new() { SingleReader = true });
     public void Enqueue(RobotEventMessage item) => channel.Writer.TryWrite(item);
-    public IAsyncEnumerable<RobotEventMessage> ReadAllAsync(CancellationToken ct) => channel.Reader.ReadAllAsync(ct);
+    public ChannelReader<RobotEventMessage> Reader => channel.Reader;
 }
 
-/// <summary>Applies robot events to compartments and trips, in the order they were received.</summary>
-public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueue queue, RobotLiveStore store,
+/// <summary>
+/// Applies robot events to compartments and trips, in the order each robot sent them. When the database cannot take an event
+/// (connection lost, row lock held) it is retried on a fresh connection; after that the event is kept, with the later events
+/// of the same robot behind it, and tried again every few seconds instead of being dropped (docs/06 A13).
+/// </summary>
+public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueue queue, RobotLiveStore store, NpgsqlDataSource dataSource,
     IOptions<MqttOptions> options, ILogger<RobotEventWorker> logger) : BackgroundService
 {
+    private static readonly TimeSpan[] Backoff = [TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)];
+    private static readonly TimeSpan KeptRetry = TimeSpan.FromSeconds(5);
+    private readonly Dictionary<string, Queue<RobotEventMessage>> kept = new(StringComparer.Ordinal);
+    private DateTime keptRetryAt;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!options.Value.Enabled) return;
         try
         {
-            await foreach (var item in queue.ReadAllAsync(stoppingToken))
-                await ProcessWithRetryAsync(item, stoppingToken);
+            while (true)
+            {
+                using (var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
+                {
+                    if (kept.Count > 0) wait.CancelAfter(KeptRetry);
+                    try { if (!await queue.Reader.WaitToReadAsync(wait.Token)) return; }
+                    catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested) { }
+                }
+                while (queue.Reader.TryRead(out var item))
+                {
+                    if (kept.TryGetValue(item.RobotId, out var waiting)) waiting.Enqueue(item);
+                    else if (!await TryProcessAsync(item, Backoff.Length, stoppingToken)) Keep(item);
+                }
+                await RetryKeptAsync(stoppingToken);
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 
-    private async Task ProcessWithRetryAsync(RobotEventMessage item, CancellationToken ct)
+    private void Keep(RobotEventMessage item)
     {
-        for (var attempt = 1; ; attempt++)
+        kept[item.RobotId] = new Queue<RobotEventMessage>([item]);
+        keptRetryAt = DateTime.UtcNow + KeptRetry;
+        logger.LogWarning("Event {Type} of {RobotCode} is kept until the database answers; later events of the robot wait behind it.",
+            item.Type, item.RobotId);
+    }
+
+    private async Task RetryKeptAsync(CancellationToken ct)
+    {
+        if (kept.Count == 0 || DateTime.UtcNow < keptRetryAt) return;
+        foreach (var (robot, waiting) in kept.ToList())
+        {
+            while (waiting.TryPeek(out var item) && await TryProcessAsync(item, 0, ct)) waiting.Dequeue();
+            if (waiting.Count > 0) continue;
+            kept.Remove(robot);
+            logger.LogInformation("Kept events of {RobotCode} are applied.", robot);
+        }
+        keptRetryAt = DateTime.UtcNow + KeptRetry;
+    }
+
+    /// <summary>False when the database stayed unavailable. An error that a retry cannot fix is logged and the event dropped.</summary>
+    private async Task<bool> TryProcessAsync(RobotEventMessage item, int retries, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
         {
             try
             {
                 await ProcessAsync(item, ct);
-                return;
+                return true;
             }
             catch (Exception exception) when (!ct.IsCancellationRequested)
             {
-                if (attempt == 3 || !IsTransient(exception))
+                if (!IsTransient(exception))
                 {
                     logger.LogError(exception, "Event {Type} of {RobotCode} could not be applied.", item.Type, item.RobotId);
-                    return;
+                    return true;
+                }
+                // A broken connection may leave other dead ones in the pool: the next attempt opens a new one.
+                if (!IsLockConflict(exception))
+                {
+                    await using var connection = dataSource.CreateConnection();
+                    NpgsqlConnection.ClearPool(connection);
+                }
+                if (attempt >= retries)
+                {
+                    if (retries > 0) logger.LogWarning(exception, "Event {Type} of {RobotCode} failed {Count} times.", item.Type, item.RobotId, attempt + 1);
+                    return false;
                 }
             }
-            await Task.Delay(300 * attempt, ct);
+            await Task.Delay(Backoff[attempt], ct);
         }
     }
 
-    private static bool IsTransient(Exception exception) =>
-        exception is NpgsqlException { IsTransient: true } || exception is PostgresException { SqlState: "40001" or "40P01" }
-        || exception.InnerException is { } inner && IsTransient(inner);
+    private static bool IsTransient(Exception exception) => exception switch
+    {
+        PostgresException postgres => postgres.IsTransient || postgres.SqlState.StartsWith("08", StringComparison.Ordinal)
+            || postgres.SqlState is "40001" or "40P01" or "55P03" or "25P03" or "57014" or "57P01" or "57P02" or "57P03",
+        NpgsqlException { IsTransient: true } or TimeoutException or IOException => true,
+        _ => exception.InnerException is { } inner && IsTransient(inner)
+    };
+
+    private static bool IsLockConflict(Exception exception) =>
+        exception is PostgresException { SqlState: "40001" or "40P01" or "55P03" } || exception.InnerException is { } inner && IsLockConflict(inner);
 
     private async Task ProcessAsync(RobotEventMessage item, CancellationToken ct)
     {

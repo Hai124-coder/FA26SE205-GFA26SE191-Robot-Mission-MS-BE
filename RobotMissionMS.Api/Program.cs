@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using RobotMissionMS.Api.Extensions;
 using RobotMissionMS.Api.Authorization;
@@ -22,8 +23,12 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
     ?? throw new InvalidOperationException(
         "Set ConnectionStrings:DefaultConnection in User Secrets or environment variables.");
 builder.Services.AddSingleton<NpgsqlDataSource>(_ => DatabaseDataSource.Create(connectionString));
+var transactionTimeouts = new TransactionTimeoutInterceptor(
+    builder.Configuration.GetValue("Database:LockTimeout", TimeSpan.FromSeconds(5)),
+    builder.Configuration.GetValue("Database:IdleInTransactionTimeout", TimeSpan.FromSeconds(60)));
 builder.Services.AddDbContext<RobotMissionDbContext>((services, options) =>
-    options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>()));
+    options.UseNpgsql(services.GetRequiredService<NpgsqlDataSource>(), npgsql => npgsql.ExecutionStrategy(dependencies => new DatabaseRetryStrategy(dependencies)))
+        .AddInterceptors([transactionTimeouts, .. services.GetServices<IInterceptor>()]));
 builder.Services.AddSingleton<DevelopmentFixtureState>();
 
 var frontendOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
@@ -73,7 +78,7 @@ builder.Services.AddItemCatalogServices();
 builder.Services.AddMissionTypeServices();
 builder.Services.AddRequestServices();
 builder.Services.AddTaskServices();
-builder.Services.AddPlanServices();
+builder.Services.AddPlanServices(builder.Configuration);
 builder.Services.AddIncidentServices();
 builder.Services.AddDashboardServices();
 builder.Services.AddReportServices();

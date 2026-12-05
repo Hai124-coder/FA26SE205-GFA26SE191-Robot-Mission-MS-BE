@@ -56,7 +56,7 @@ public sealed class FloorRepository(RobotMissionDbContext db) : IFloorRepository
     public async Task<FloorRow> UpdateFloorAsync(Guid zoneId, string name, string? description, string? backgroundImagePath,
         Guid userId, DateTime occurredAtUtc, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         var zone = await db.Zones.SingleAsync(item => item.Id == zoneId, cancellationToken);
         zone.Name = name;
         zone.Description = description;

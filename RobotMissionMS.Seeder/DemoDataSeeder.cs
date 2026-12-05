@@ -10,6 +10,7 @@ namespace RobotMissionMS.Seeder;
 /// <summary>
 /// Operational data of the mock at start-up (seed() and warm() in engine.js). Times are shifted so that the
 /// mock clock 09:12 equals the moment of the run. No RobotCommandOutbox row is written: no robot receives a command.
+/// Nothing is left running: every trip is finished and NV-0110 waits for a plan, so the robots match a freshly started Webots.
 /// </summary>
 internal sealed class DemoDataSeeder(RobotMissionDbContext db)
 {
@@ -34,13 +35,13 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
         new("NV-0107", "MEDICINE_DELIVERY", "F3-SURG-A", MissionPriority.High, "CH-04", "NH-002", 29700, 29760, 30300, "08:30", "TH-CEFT", 30, 2),
         new("NV-0108", "SUPPLY_DELIVERY", "F3-OR", MissionPriority.High, "CH-05", "NH-002", 29700, 29760, 30600, "08:45", "VT-TBANG", 15, 1),
         new("NV-0109", "SUPPLY_DELIVERY", "F3-ENDO", MissionPriority.Normal, "CH-05", "NH-002", 29700, 29760, null, null, "VT-GANG-M", 11, 2),
-        new("NV-0110", "MEDICINE_DELIVERY", "F3-ORTHO", MissionPriority.High, "CH-07", "", MockNow - 120, MockNow, null, "09:50", "TH-PARA", 30, 1)
+        new("NV-0110", "MEDICINE_DELIVERY", "F3-ORTHO", MissionPriority.High, "", "", MockNow - 120, MockNow, null, "09:50", "TH-PARA", 30, 1)
     ];
 
-    private static readonly (string Code, string Robot, string Plan, int Start, int? End)[] Trips =
+    private static readonly (string Code, string Robot, string Plan, int Start, int End)[] Trips =
     [
         ("CH-01", "MED-01", "L-001", 27060, 28260), ("CH-02", "MED-02", "L-001", 27060, 27480), ("CH-03", "SUP-01", "L-001", 27060, 28300),
-        ("CH-04", "MED-03", "L-002", 29760, 30500), ("CH-05", "SUP-02", "L-002", 29760, 31000), ("CH-07", "MED-03", "L-003", MockNow, null)
+        ("CH-04", "MED-03", "L-002", 29760, 30500), ("CH-05", "SUP-02", "L-002", 29760, 31000)
     ];
 
     private static readonly (string Code, string Type, string Floor, string Time, int[] Days)[] Schedules =
@@ -80,7 +81,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
             (robot.CurrentX, robot.CurrentY) = ReferenceDataSeeder.HomePosition(spec.Code, spec.Home,
                 ReferenceCatalog.Locations(spec.Floor).Single(x => x.Code == spec.Home));
             robot.Battery = spec.Battery;
-            robot.State = spec.Code switch { "MED-03" or "CLEAN-01" => RobotState.OnTrip, "CLEAN-02" => RobotState.Charging, _ => RobotState.Available };
+            robot.State = spec.Code == "CLEAN-02" ? RobotState.Charging : RobotState.Available;
             robot.AwaitingFirstConnection = false;
             robot.SuspendRequestedAt = null;
             robot.IsConnected = true;
@@ -104,7 +105,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
 
         // Released plans, requests, trips and missions.
         var plans = new Dictionary<string, DispatchPlan>();
-        foreach (var (code, floor, at, edits, distance, baseline) in new[] { ("L-001", "F2", 27060, 0, 212m, 286m), ("L-002", "F3", 29760, 1, 164m, 198m), ("L-003", "F3", MockNow, 0, 126m, 126m) })
+        foreach (var (code, floor, at, edits, distance, baseline) in new[] { ("L-001", "F2", 27060, 0, 212m, 286m), ("L-002", "F3", 29760, 1, 164m, 198m) })
             db.DispatchPlans.Add(plans[code] = new DispatchPlan { Id = Guid.NewGuid(), PlanCode = code, ZoneId = zones[floor].Id, Status = DispatchPlanStatus.Released,
                 Source = DispatchPlanSource.Ai, CreatedByUserId = mai.Id, CreatedAt = T(at), ReleasedByUserId = mai.Id, ReleasedAt = T(at), ManualEditCount = edits,
                 EstimatedDistanceM = distance, BaselineDistanceM = baseline, Version = 1 });
@@ -115,8 +116,8 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
         {
             var plan = plans[t.Plan];
             tripRows[t.Code] = new Trip { Id = Guid.NewGuid(), TripCode = t.Code, ZoneId = plan.ZoneId, RobotId = robots[t.Robot].Id, MapVersionId = maps[plan.ZoneId].Id,
-                Kind = TripKind.Delivery, PlanId = plan.Id, Status = t.End is null ? TripStatus.InProgress : TripStatus.Completed, DispatchedByUserId = mai.Id,
-                CreatedAt = T(t.Start), DispatchedAt = T(t.Start), StartedAt = T(t.Start), CompletedAt = t.End is { } end ? T(end) : null };
+                Kind = TripKind.Delivery, PlanId = plan.Id, Status = TripStatus.Completed, DispatchedByUserId = mai.Id,
+                CreatedAt = T(t.Start), DispatchedAt = T(t.Start), StartedAt = T(t.Start), CompletedAt = T(t.End) };
             db.Trips.Add(tripRows[t.Code]);
         }
         foreach (var m in Deliveries)
@@ -127,15 +128,16 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
             var failed = m.Code == "NV-0109";
             var requestCode = m.Code == "NV-0110" ? "YC-0030" : "YC-00" + m.Code[^2..];
             var imported = m.Batch.Length > 0;
+            var planned = m.Trip.Length > 0;
             var request = new Request { Id = Guid.NewGuid(), RequestCode = requestCode, ZoneId = zone.Id, BatchId = imported ? batches[m.Batch].Id : null,
                 Source = imported ? BatchSource.Import : BatchSource.Manual, CreatedByUserId = mai.Id, CreatedAt = T(m.Created) };
             var weight = item.KgPerUnit!.Value * m.Quantity;
             var mission = new Mission { Id = Guid.NewGuid(), MissionCode = m.Code, MissionTypeId = types[m.Type].Id, ZoneId = zone.Id, BatchId = request.BatchId,
                 RequestId = request.Id, RequestCode = requestCode, FromLocationId = pickup.Id, ToLocationId = locations[m.Dest].Id, ItemId = item.Id, Quantity = m.Quantity,
-                Priority = m.Priority, DeadlineAt = m.Deadline is null ? null : T(Clock(m.Deadline)), TripId = tripRows[m.Trip].Id, SlotNo = m.Slot,
-                Status = m.Done is not null ? MissionStatus.Completed : failed ? MissionStatus.DeliveryFailed : MissionStatus.Assigned,
+                Priority = m.Priority, DeadlineAt = m.Deadline is null ? null : T(Clock(m.Deadline)), TripId = planned ? tripRows[m.Trip].Id : null, SlotNo = planned ? m.Slot : null,
+                Status = m.Done is not null ? MissionStatus.Completed : failed ? MissionStatus.DeliveryFailed : MissionStatus.Pending,
                 CreatedByUserId = mai.Id, CreatedAt = T(m.Created), CompletedAt = m.Done is { } done ? T(done) : null,
-                StartedAt = m.Code == "NV-0110" ? null : T(m.Released), PickedUpAt = m.Code == "NV-0110" ? null : T(m.Released + 60),
+                StartedAt = planned ? T(m.Released) : null, PickedUpAt = planned ? T(m.Released + 60) : null,
                 ItemCodeSnapshot = item.Code, ItemNameSnapshot = item.Name, UnitSnapshot = item.Unit, PackagingSnapshot = item.Packaging,
                 KgPerUnitSnapshot = item.KgPerUnit, WeightKgSnapshot = weight, Note = m.Code == "NV-0110" ? "Giảm đau sau mổ" : null };
             if (failed)
@@ -149,9 +151,9 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
             db.Missions.Add(mission);
             missions[m.Code] = mission;
             History(mission, null, MissionStatus.Pending, m.Created, mai.Id);
-            History(mission, MissionStatus.Pending, MissionStatus.Assigned, m.Released, mai.Id);
-            if (m.Code != "NV-0110")
+            if (planned)
             {
+                History(mission, MissionStatus.Pending, MissionStatus.Assigned, m.Released, mai.Id);
                 History(mission, MissionStatus.Assigned, MissionStatus.InProgress, m.Released + 60, null);
                 History(mission, MissionStatus.InProgress, mission.Status, m.Done ?? 31000, null, mission.FailNote);
                 var timeout = types[m.Type].WaitTimeoutSec;
@@ -172,14 +174,13 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
             var planTrip = new DispatchPlanTrip { Id = Guid.NewGuid(), PlanId = plan.Id, RobotId = robots[t.Robot].Id, MapVersionId = maps[plan.ZoneId].Id,
                 PickupLocationId = pickupId, Seq = Trips.Where(x => x.Plan == t.Plan).ToList().FindIndex(x => x.Code == t.Code) + 1, EstimatedStartAt = T(t.Start) };
             db.DispatchPlanTrips.Add(planTrip);
-            AddStop(t.Code, 1, pickupId, TripStopAction.Pickup, t.End is null ? null : t.Start, t.Start + 60);
+            AddStop(t.Code, 1, pickupId, TripStopAction.Pickup, t.Start, t.Start + 60);
             db.DispatchPlanStops.Add(new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = planTrip.Id, Seq = 1, LocationId = pickupId, Action = TripStopAction.Pickup });
             for (var i = 0; i < ordered.Count; i++)
             {
                 var m = ordered[i];
                 var failed = m.Code == "NV-0109";
-                AddStop(t.Code, i + 2, missions[m.Code].ToLocationId!.Value, TripStopAction.Drop,
-                    t.End is null ? null : failed ? 30700 : m.Done, failed ? 31000 : (m.Done ?? 0) + 25);
+                AddStop(t.Code, i + 2, missions[m.Code].ToLocationId!.Value, TripStopAction.Drop, failed ? 30700 : m.Done, failed ? 31000 : (m.Done ?? 0) + 25);
                 var stop = new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = planTrip.Id, Seq = i + 2, LocationId = missions[m.Code].ToLocationId!.Value, Action = TripStopAction.Drop };
                 db.DispatchPlanStops.Add(stop);
                 db.DispatchPlanTasks.Add(new DispatchPlanTask { Id = Guid.NewGuid(), PlanId = plan.Id, MissionId = missions[m.Code].Id, PlanTripId = planTrip.Id,
@@ -226,7 +227,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
                 // Today's automatic slot. ScheduleWorker starts every slot that has passed and has no run row, so slots
                 // before "now" are recorded here; otherwise the robots would be sent out as soon as the API starts.
                 var slot = DateTime.SpecifyKind(today.ToDateTime(schedule.RunTime) - Vietnam, DateTimeKind.Utc);
-                var executed = s.Code is "LD-01" or "LD-03";
+                var executed = s.Code == "LD-01";
                 if (!executed && (!s.Days.Contains(day) || schedule.RunTime > localNow)) continue;
                 var run = new MissionScheduleRun { Id = Guid.NewGuid(), ScheduleId = schedule.Id, ScheduledFor = slot, CreatedAt = now, LastEvaluatedAt = now, CompletedAt = now,
                     Status = executed ? ScheduleRunStatus.MissionCreated : ScheduleRunStatus.Cancelled,
@@ -236,25 +237,23 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
                 pending.Add(run);
                 if (!executed) continue;
 
-                var done = s.Code == "LD-01";
-                var robot = robots[done ? "WASTE-01" : "CLEAN-01"];
-                var start = done ? 25200 : MockNow;
-                var trip = new Trip { Id = Guid.NewGuid(), TripCode = done ? "CH-06" : "CH-08", ZoneId = schedule.ZoneId, RobotId = robot.Id,
-                    MapVersionId = maps[schedule.ZoneId].Id, Kind = done ? TripKind.Waste : TripKind.Clean, Status = done ? TripStatus.Completed : TripStatus.InProgress,
-                    CreatedAt = T(start), DispatchedAt = T(start), StartedAt = T(start), CompletedAt = done ? T(26340) : null };
+                const int start = 25200, end = 26340;
+                var trip = new Trip { Id = Guid.NewGuid(), TripCode = "CH-06", ZoneId = schedule.ZoneId, RobotId = robots["WASTE-01"].Id,
+                    MapVersionId = maps[schedule.ZoneId].Id, Kind = TripKind.Waste, Status = TripStatus.Completed,
+                    CreatedAt = T(start), DispatchedAt = T(start), StartedAt = T(start), CompletedAt = T(end) };
                 db.Trips.Add(trip);
                 tripRows[trip.TripCode] = trip;
                 for (var i = 0; i < route.Count; i++)
                     AddStop(trip.TripCode, i + 1, locations[route[i]].Id, TripStopAction.RoutePoint,
-                        done ? start + (26340 - start) * (i + 1) / route.Count : null, done ? start + (26340 - start) * (i + 1) / route.Count : 0);
-                var mission = new Mission { Id = Guid.NewGuid(), MissionCode = done ? "NV-0099" : "NV-0111", MissionTypeId = schedule.MissionTypeId, ZoneId = schedule.ZoneId,
-                    ScheduleId = schedule.Id, ScheduledFor = slot, ToLocationId = locations[route[^1]].Id, Status = done ? MissionStatus.Completed : MissionStatus.InProgress,
-                    Priority = MissionPriority.Normal, TripId = trip.Id, Note = "Từ lịch " + s.Code, CreatedAt = T(start), StartedAt = T(start), CompletedAt = done ? T(26340) : null };
+                        start + (end - start) * (i + 1) / route.Count, start + (end - start) * (i + 1) / route.Count);
+                var mission = new Mission { Id = Guid.NewGuid(), MissionCode = "NV-0099", MissionTypeId = schedule.MissionTypeId, ZoneId = schedule.ZoneId,
+                    ScheduleId = schedule.Id, ScheduledFor = slot, ToLocationId = locations[route[^1]].Id, Status = MissionStatus.Completed,
+                    Priority = MissionPriority.Normal, TripId = trip.Id, Note = "Từ lịch " + s.Code, CreatedAt = T(start), StartedAt = T(start), CompletedAt = T(end) };
                 db.Missions.Add(mission);
                 missions[mission.MissionCode] = mission;
                 History(mission, null, MissionStatus.Assigned, start, null);
                 History(mission, MissionStatus.Assigned, MissionStatus.InProgress, start, null);
-                if (done) History(mission, MissionStatus.InProgress, MissionStatus.Completed, 26340, null);
+                History(mission, MissionStatus.InProgress, MissionStatus.Completed, end, null);
                 run.MissionId = mission.Id;
             }
             await db.SaveChangesAsync();
@@ -301,10 +300,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
                 ("08:20", "Supervisor1", "LOGIN", "Đăng nhập", "Supervisor1", null),
                 ("08:38", "Admin12345", "LOGIN", "Đăng nhập", "Admin12345", null),
                 ("08:39", null, "MISSION_DELIVERY_FAILED", "Giao không thành công", "NV-0109 · Khoa Nội soi · ngăn 2 vẫn còn hàng sau 300 s", "F3"),
-                ("08:40", "Admin12345", "CONFIGURATION_UPDATED", "Sửa cấu hình", "Ngưỡng pin thấp 25% → 20%", null),
-                ("09:10", "Operator1", "IMPORT_COMMITTED", "Nhập lô", "L-003 · 1 dòng hợp lệ", "F3"),
-                ("09:12", "Operator1", "PLAN_RELEASED", "Phát lệnh", "L-003 · 1 chuyến", "F3"),
-                ("09:12", null, "SCHEDULE_RUN_MISSION_CREATED", "Chạy lịch định kỳ", "LD-03 · CLEAN-01 · 4 điểm", "F2")
+                ("08:40", "Admin12345", "CONFIGURATION_UPDATED", "Sửa cấu hình", "Ngưỡng pin thấp 25% → 20%", null)
             })
                 db.ActivityLogs.Add(new ActivityLog { Timestamp = T(Clock(time)), UserId = who is null ? null : users[who].Id, Action = action, TargetObject = target,
                     ZoneId = floor is null ? null : zones[floor].Id, EventKind = text, DisplayText = $"{text}: {target}" });

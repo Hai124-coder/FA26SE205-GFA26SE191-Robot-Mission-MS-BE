@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using RobotMissionMS.Api.Contracts;
+using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Api.Errors;
 
@@ -18,6 +19,7 @@ public sealed class FrontendExceptionHandler : IExceptionHandler
     {
         BadHttpRequestException bad => FrontendProblems.Validation with { Status = bad.StatusCode },
         _ when IsConflict(exception) => FrontendProblems.ConcurrentUpdate,
+        _ when DatabaseRetryStrategy.IsConnectionFailure(exception) => FrontendProblems.DatabaseUnavailable,
         _ => FrontendProblems.InternalError
     };
 

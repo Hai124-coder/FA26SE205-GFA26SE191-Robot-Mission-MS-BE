@@ -5,9 +5,18 @@ namespace RobotMissionMS.DataAccess.Persistence;
 
 public static class DatabaseDataSource
 {
+    /// <summary>Idle pooled connections are closed well before the Supabase pooler or the network drops them silently (docs/06 3.11).</summary>
+    public const int IdleLifetimeSeconds = 60;
+    /// <summary>The Supabase pooler (session mode) refuses a 16th client of the project; the rest is left for tools (docs/06 3.13).</summary>
+    public const int MaxPoolSize = 10;
+
     public static NpgsqlDataSource Create(string connectionString)
     {
         var builder = new NpgsqlDataSourceBuilder(connectionString);
+        builder.ConnectionStringBuilder.ConnectionIdleLifetime = IdleLifetimeSeconds;
+        builder.ConnectionStringBuilder.ConnectionPruningInterval = 10;
+        builder.ConnectionStringBuilder.Timeout = 5;
+        builder.ConnectionStringBuilder.MaxPoolSize = MaxPoolSize;
         builder.MapEnum<AlertCategory>("public.alert_category");
         builder.MapEnum<AlertSeverity>("public.alert_severity");
         builder.MapEnum<AlertStatus>("public.alert_status");

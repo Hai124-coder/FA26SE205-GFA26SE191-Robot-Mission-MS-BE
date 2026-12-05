@@ -4,8 +4,11 @@ using RobotMissionMS.Business.Features.Plans.DTOs;
 
 public interface IPlanCommandService
 {
-    /// <summary>Replaces the draft of the floor with a new one (fallback algorithm, BR-15). userId null: made by the system.</summary>
-    Task<PlanCommandResult> CreateFallbackAsync(Guid? userId, string floor, CancellationToken cancellationToken = default, string? reason = null);
+    /// <summary>
+    /// Replaces the draft of the floor with a new one: the AI scheduler plans it, or the fallback algorithm (BR-15) when the AI is
+    /// off, down, too slow or breaks a rule. userId null: made by the system.
+    /// </summary>
+    Task<PlanCommandResult> CreateDraftAsync(Guid? userId, string floor, CancellationToken cancellationToken = default, string? reason = null);
 
     /// <summary>Plans again when the floor has a draft, or drops the draft when nothing waits. With a mission: only when the draft contains it.</summary>
     Task RefreshDraftAsync(Guid userId, string floor, string reason, Guid? missionId, CancellationToken cancellationToken = default);

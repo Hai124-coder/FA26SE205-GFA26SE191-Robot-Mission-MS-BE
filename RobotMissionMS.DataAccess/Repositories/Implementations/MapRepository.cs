@@ -28,7 +28,7 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
         double heightM, IReadOnlyList<MapNodeCreateRow> nodes, IReadOnlyList<MapEdgeCreateRow> edges, Guid userId,
         DateTime occurredAtUtc, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {floorId} FOR UPDATE")
             .SingleAsync(cancellationToken);
         var versionNo = (await db.MapVersions.Where(version => version.ZoneId == floorId).MaxAsync(version => (int?)version.VersionNo,
@@ -53,7 +53,7 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
     public async Task<MapPublishData> PublishAsync(Guid floorId, Guid versionId, Guid userId, DateTime occurredAtUtc,
         CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {floorId} FOR UPDATE")
             .SingleAsync(cancellationToken);
         var map = await db.MapVersions.Include(version => version.MapNodes).SingleOrDefaultAsync(version => version.Id == versionId
@@ -81,7 +81,7 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
     public async Task<MapEdgeUpdateData> UpdateEdgeAsync(Guid floorId, Guid edgeId, bool isBlocked, string? reason, Guid userId,
         DateTime occurredAtUtc, CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         var edge = await db.MapEdges.Include(item => item.MapVersion).SingleOrDefaultAsync(item => item.Id == edgeId
             && item.MapVersion.ZoneId == floorId, cancellationToken);
         if (edge is null) return MapEdgeUpdateData.EdgeNotFound;
@@ -96,7 +96,7 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
     public async Task<FloorMaintenanceData?> UpdateMaintenanceAsync(Guid floorId, bool enabled, Guid userId, DateTime occurredAtUtc,
         CancellationToken cancellationToken = default)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         var floor = await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {floorId} FOR UPDATE")
             .SingleOrDefaultAsync(cancellationToken);
         if (floor is null) return null;

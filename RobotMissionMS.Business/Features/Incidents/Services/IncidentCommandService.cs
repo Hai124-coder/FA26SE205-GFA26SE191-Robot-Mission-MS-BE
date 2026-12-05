@@ -155,6 +155,22 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         }
     }
 
+    public async Task AiRecoveredAsync(CancellationToken cancellationToken = default)
+    {
+        var codes = await db.Alerts.AsNoTracking().Where(alert => alert.AlertType == "AI_DOWN" && alert.Status != AlertStatus.Resolved)
+            .Select(alert => alert.AlertCode).ToListAsync(cancellationToken);
+        foreach (var code in codes)
+        {
+            var work = await StartAsync(null, cancellationToken);
+            await using var transaction = await BeginAsync(cancellationToken);
+            var item = await LoadAsync(code, cancellationToken);
+            if (item is null || item.Alert.Status == AlertStatus.Resolved) continue;
+            Close(item, work, "AI dispatcher hoạt động lại, kế hoạch dùng AI", IncidentAction.Notify, "AI dispatcher phản hồi lại, tự đóng sự cố");
+            await FinishAsync(transaction, item, work, created: false, cancellationToken);
+            db.ChangeTracker.Clear();
+        }
+    }
+
     public async Task AdvanceSelfFixAsync(CancellationToken cancellationToken = default)
     {
         var codes = await db.Alerts.AsNoTracking().Where(alert => alert.Status != AlertStatus.Resolved && alert.Phase == IncidentPhase.Self)
@@ -833,7 +849,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
     }
 
     private async Task<IDbContextTransaction?> BeginAsync(CancellationToken ct) =>
-        db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
+        db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, ct) : null;
 
     private async Task FinishAsync(IDbContextTransaction? transaction, Case item, Work work, bool created, CancellationToken ct)
     {
@@ -854,7 +870,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
     {
         if (await db.DispatchPlans.AnyAsync(plan => plan.ZoneId == zoneId && plan.Status == DispatchPlanStatus.Draft, ct)) return;
         var floor = await db.Zones.AsNoTracking().Where(zone => zone.Id == zoneId).Select(zone => zone.Code).SingleAsync(ct);
-        var created = await plans!.CreateFallbackAsync(null, floor, ct, "Tự soạn vì có đơn được trả về");
+        var created = await plans!.CreateDraftAsync(null, floor, ct, "Tự soạn vì có đơn được trả về");
         if (!created.IsSuccess || !await db.DispatchPlanTrips.AnyAsync(trip => trip.PlanId == created.PlanId, ct)) return;
         db.AlertTimelineEntries.Add(new AlertTimelineEntry
         {

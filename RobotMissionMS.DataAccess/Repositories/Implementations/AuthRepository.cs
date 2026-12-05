@@ -31,7 +31,7 @@ public sealed class AuthRepository(RobotMissionDbContext db) : IAuthRepository
     {
         // ReadCommitted ensures a token reread AFTER waiting on the user lock sees
         // changes committed by the preceding refresh/logout request.
-        var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        var transaction = await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.ReadCommitted, cancellationToken);
         lockTransactionId = transaction.TransactionId;
         lockedUsers.Clear();
         return new AuthRepositoryTransaction(transaction);

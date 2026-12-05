@@ -47,8 +47,10 @@ Robot mới ở trạng thái INACTIVE, chờ kết nối MQTT lần đầu, gi�
 
 ## Dữ liệu vận hành (`--demo`)
 
-- NV-0099…NV-0111, CH-01…CH-08, kế hoạch L-001…L-003, lô NH-001 và NH-002, SC-001 và SC-002, LD-01…LD-05,
+- NV-0099…NV-0110, CH-01…CH-06, kế hoạch L-001 và L-002, lô NH-001 và NH-002, SC-001 và SC-002, LD-01…LD-05,
   một phiên sạc, nhật ký, 3 file bệnh viện (nhận cùng lúc; mock thả cách nhau 7 phút).
+- Không để gì đang chạy (khác mock): mọi chuyến COMPLETED, NV-0110 PENDING chờ lập kế hoạch, không robot ON_TRIP,
+  nên chạy ngay cùng Webots được. CLEAN-02 vẫn CHARGING; khi Webots báo robot rảnh, backend tự đóng phiên sạc.
 - 09:12 của mock = lúc chạy lệnh; mọi giờ dời theo, trừ giờ chạy của lịch.
 - Robot được đặt đúng trạng thái trong mock, ghi đè trạng thái, pin, vị trí hiện có. Dừng nếu đang có chuyến hoặc phiên sạc mở.
 - Không ghi `RobotCommandOutbox`: không lệnh nào xuống robot.

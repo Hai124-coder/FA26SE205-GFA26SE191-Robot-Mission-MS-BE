@@ -45,7 +45,7 @@ public sealed class LocationRepository(RobotMissionDbContext db) : ILocationRepo
         CancellationToken cancellationToken = default)
     {
         await using var transaction = db.Database.CurrentTransaction is null
-            ? await db.Database.BeginTransactionAsync(cancellationToken)
+            ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken)
             : null;
         var location = new Location { Id = Guid.NewGuid(), Code = code, Name = name, Description = description, ZoneId = floorId,
             Kind = kind, MapNodeCode = mapNodeCode, IsRestrictedArea = isRestrictedArea, RestrictedHours = restrictedHours, IsActive = true };
@@ -69,7 +69,7 @@ public sealed class LocationRepository(RobotMissionDbContext db) : ILocationRepo
         CancellationToken cancellationToken = default)
     {
         await using var transaction = db.Database.CurrentTransaction is null
-            ? await db.Database.BeginTransactionAsync(cancellationToken)
+            ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken)
             : null;
         var location = await db.Locations.Include(item => item.Zone).SingleAsync(item => item.Id == locationId, cancellationToken);
         location.Name = name; location.Description = description; location.Kind = kind; location.MapNodeCode = mapNodeCode;
@@ -84,7 +84,7 @@ public sealed class LocationRepository(RobotMissionDbContext db) : ILocationRepo
         CancellationToken cancellationToken = default)
     {
         await using var transaction = db.Database.CurrentTransaction is null
-            ? await db.Database.BeginTransactionAsync(cancellationToken)
+            ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken)
             : null;
         var location = await db.Locations.Include(item => item.Zone).SingleAsync(item => item.Id == locationId, cancellationToken);
         location.IsActive = isActive;

@@ -29,6 +29,8 @@ public sealed class PlanningContext
     public required IReadOnlyDictionary<Guid, Mission> Missions { get; init; }
     public required IReadOnlyDictionary<string, Guid> LocationsByNode { get; init; }
     public required MapRoutes Routes { get; init; }
+    /// <summary>TypeCode of each robot type (MED_CART, …), as the AI scheduler names them.</summary>
+    public required IReadOnlyDictionary<Guid, string> TypeCodes { get; init; }
 
     public DispatchPlanner Planner() => new(Settings, Robots, Pending, Routes.Distance);
 
@@ -36,6 +38,7 @@ public sealed class PlanningContext
     public PlanningContext WithPriority(Guid missionId, MissionPriority priority) => new()
     {
         Zone = Zone, Map = Map, Settings = Settings, MinBattery = MinBattery, Robots = Robots, Ready = Ready, Missions = Missions, LocationsByNode = LocationsByNode, Routes = Routes,
+        TypeCodes = TypeCodes,
         Pending = Pending.Select(mission => mission.Id == missionId ? mission with { Priority = priority } : mission).ToList()
     };
 
@@ -55,7 +58,8 @@ public sealed class PlanningContext
         var map = await db.MapVersions.AsNoTracking().SingleOrDefaultAsync(version => version.ZoneId == zone.Id && version.Status == MapVersionStatus.Published, ct);
         var routes = await MapRoutes.LoadAsync(db, map?.Id, ct);
         var nodes = await db.Locations.AsNoTracking().Where(location => location.ZoneId == zone.Id).ToDictionaryAsync(location => location.Id, location => location.MapNodeCode, ct);
-        var types = await db.RobotTypes.AsNoTracking().ToDictionaryAsync(type => type.Id, type => type.Name, ct);
+        var robotTypes = await db.RobotTypes.AsNoTracking().ToListAsync(ct);
+        var types = robotTypes.ToDictionary(type => type.Id, type => type.Name);
         var robots = await db.Robots.AsNoTracking().Include(robot => robot.RobotType).Include(robot => robot.HomeChargingStation)
             .Where(robot => robot.ZoneId == zone.Id && robot.DecommissionedAt == null)
             .OrderBy(robot => robot.RobotType.SortOrder).ThenBy(robot => robot.RobotCode).ToListAsync(ct);
@@ -78,7 +82,7 @@ public sealed class PlanningContext
         }).ToList();
         return new PlanningContext
         {
-            Zone = zone, Map = map, Settings = settings, MinBattery = minBattery, Routes = routes,
+            Zone = zone, Map = map, Settings = settings, MinBattery = minBattery, Routes = routes, TypeCodes = robotTypes.ToDictionary(type => type.Id, type => type.TypeCode),
             Robots = planned.Select(value => value.Planned).ToList(),
             Ready = planned.Where(value => IsReady(value.Robot, minBattery)).Select(value => value.Planned).ToList(),
             Pending = missions.Where(mission => Node(mission.ToLocationId) is not null)

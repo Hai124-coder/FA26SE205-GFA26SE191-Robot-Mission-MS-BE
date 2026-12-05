@@ -12,6 +12,9 @@ public interface IIncidentCommandService
     /// <summary>simConn of engine.js: the robot reports again, so its open DISCONNECTED incident closes.</summary>
     Task RobotReconnectedAsync(Guid robotId, CancellationToken cancellationToken = default);
 
+    /// <summary>The AI answered again, so the open AI_DOWN incident closes by the system (closeInc of engine.js).</summary>
+    Task AiRecoveredAsync(CancellationToken cancellationToken = default);
+
     /// <summary>selfTick of engine.js: one try every 8 seconds for the incidents the robot is clearing itself.</summary>
     Task AdvanceSelfFixAsync(CancellationToken cancellationToken = default);
 }
