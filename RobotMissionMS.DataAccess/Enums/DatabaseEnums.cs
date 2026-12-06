@@ -77,6 +77,7 @@ public enum IncidentAction
     [PgName("MAINTENANCE")] Maintenance,
     [PgName("CHARGE")] Charge,
     [PgName("NOTIFY")] Notify,
+    [PgName("FAIL")] Fail,
 }
 
 public enum IncidentTimelineEventType
@@ -268,6 +269,8 @@ public enum RobotCommandOutboxStatus
     Processing,
     [PgName("SENT")]
     Sent,
+    [PgName("DELIVERED")]
+    Delivered,
     [PgName("FAILED")]
     Failed,
 }
@@ -328,3 +331,29 @@ public enum ZoneMode
     Maintenance,
 }
 
+public enum TripKind
+{
+    [PgName("DELIVERY")]
+    Delivery,
+
+    [PgName("REASSIGN")]
+    Reassign,
+
+    [PgName("WASTE")]
+    Waste,
+
+    [PgName("CLEAN")]
+    Clean,
+}
+
+public enum CompartmentState
+{
+    [PgName("EMPTY")]
+    Empty,
+
+    [PgName("LOADED")]
+    Loaded,
+
+    [PgName("FAILED_ONBOARD")]
+    FailedOnboard,
+}

@@ -7,6 +7,11 @@ namespace RobotMissionMS.Business.Features.Tasks.Services;
 
 public readonly record struct QueuePrioritySettings(int NormalPriority, int HighPriority, int UrgentPriority, int WaitStepMinutes, int MaxWaitBonus, int RedeliveryBonus);
 
+public sealed record QueueScore(int Level, int Deadline, int Wait, int Requeue)
+{
+    public int Total => Level + Deadline + Wait + Requeue;
+}
+
 public static class QueuePriority
 {
     private const string Normal = "Queue.NormalPriority", High = "Queue.HighPriority", Urgent = "Queue.UrgentPriority", WaitStep = "Queue.WaitStepMinutes", MaxWait = "Queue.MaxWaitBonus", Redelivery = "Queue.RedeliveryBonus";
@@ -19,12 +24,15 @@ public static class QueuePriority
         return settings;
     }
 
-    public static int Score(Mission mission, QueuePrioritySettings settings, DateTime now)
+    public static int Score(Mission mission, QueuePrioritySettings settings, DateTime now) => Parts(mission, settings, now).Total;
+
+    /// <summary>BR-07: level, urgency of the deadline, waiting time, redelivery.</summary>
+    public static QueueScore Parts(Mission mission, QueuePrioritySettings settings, DateTime now)
     {
-        var priority = mission.Priority switch { MissionPriority.Normal => settings.NormalPriority, MissionPriority.High => settings.HighPriority, MissionPriority.Urgent => settings.UrgentPriority, _ => 0 };
+        var level = mission.Priority switch { MissionPriority.Normal => settings.NormalPriority, MissionPriority.High => settings.HighPriority, MissionPriority.Urgent => settings.UrgentPriority, _ => 0 };
         var deadline = mission.DeadlineAt is { } due ? (due - now).TotalMinutes <= 30 ? 25 : (due - now).TotalMinutes <= 60 ? 15 : (due - now).TotalMinutes <= 120 ? 5 : 0 : 0;
         var waiting = Math.Min(settings.MaxWaitBonus, (int)Math.Floor(Math.Max(0, (now - mission.CreatedAt).TotalMinutes) / settings.WaitStepMinutes));
-        return priority + deadline + waiting + (mission.Status == MissionStatus.Rescheduled ? settings.RedeliveryBonus : 0);
+        return new QueueScore(level, deadline, waiting, mission.Status == MissionStatus.Rescheduled ? settings.RedeliveryBonus : 0);
     }
 
     public static bool TryRead(IReadOnlyDictionary<string, string> values, out QueuePrioritySettings settings)

@@ -2,41 +2,32 @@ using RobotMissionMS.Business.Features.Locations.DTOs;
 
 namespace RobotMissionMS.Business.Features.Locations.Services;
 
-public enum CreateLocationError { InvalidRequest, DuplicateCode, FloorNotFound, FloorInactive, MapNodeNotFound, ChargingStationRequired, ChargingStationNotAllowed, ChargingStationTypeMismatch }
-public enum UpdateLocationError { InvalidRequest, NotFound, AmbiguousCode, FloorChangeNotAllowed, MapNodeNotFound, ChargingStationKindChangeNotAllowed }
-public enum UpdateLocationStatusError { InvalidRequest, NotFound, AmbiguousCode, InUse }
+public enum LocationError
+{
+    InvalidRequest, NotFound, AmbiguousCode, NameRequired, NameTaken, CodeInvalid, CodeTaken, KindInvalid, FloorNotFound, FloorInactive,
+    FloorChangeNotAllowed, MapNotPublished, MapNodeNotFound, NoFreeNode, PortsInvalid, PortsBelowCharging, KindInUse, InUse
+}
 
 public sealed record LocationUsage(IReadOnlyList<string> PendingMissionCodes, IReadOnlyList<string> ActiveScheduleNames,
     int ActiveChargingSessions);
 
-public sealed class CreateLocationResult
+public sealed class LocationWriteResult<T> where T : class
 {
-    private CreateLocationResult(LocationResponse? response, CreateLocationError? error) { Response = response; Error = error; }
-    public LocationResponse? Response { get; }
-    public CreateLocationError? Error { get; }
-    public bool IsSuccess => Error is null;
-    public static CreateLocationResult Success(LocationResponse response) => new(response, null);
-    public static CreateLocationResult Failure(CreateLocationError error) => new(null, error);
-}
+    private LocationWriteResult(T? response, LocationError? error, IReadOnlyList<string>? details, int busy, LocationUsage? usage)
+    { Response = response; Error = error; Details = details ?? []; Busy = busy; Usage = usage; }
+    public T? Response { get; }
+    public LocationError? Error { get; }
 
-public sealed class UpdateLocationResult
-{
-    private UpdateLocationResult(LocationResponse? response, UpdateLocationError? error) { Response = response; Error = error; }
-    public LocationResponse? Response { get; }
-    public UpdateLocationError? Error { get; }
-    public bool IsSuccess => Error is null;
-    public static UpdateLocationResult Success(LocationResponse response) => new(response, null);
-    public static UpdateLocationResult Failure(UpdateLocationError error) => new(null, error);
-}
+    /// <summary>KindInUse: locUse() of engine.js; InUse on delete: locBlockers() of engine.js.</summary>
+    public IReadOnlyList<string> Details { get; }
 
-public sealed class UpdateLocationStatusResult
-{
-    private UpdateLocationStatusResult(LocationResponse? response, UpdateLocationStatusError? error, LocationUsage? usage)
-    { Response = response; Error = error; Usage = usage; }
-    public LocationResponse? Response { get; }
-    public UpdateLocationStatusError? Error { get; }
+    /// <summary>PortsBelowCharging: robots charging at the station now.</summary>
+    public int Busy { get; }
+
+    /// <summary>InUse on a status change: what still needs the location.</summary>
     public LocationUsage? Usage { get; }
     public bool IsSuccess => Error is null;
-    public static UpdateLocationStatusResult Success(LocationResponse response) => new(response, null, null);
-    public static UpdateLocationStatusResult Failure(UpdateLocationStatusError error, LocationUsage? usage = null) => new(null, error, usage);
+    public static LocationWriteResult<T> Success(T response) => new(response, null, null, 0, null);
+    public static LocationWriteResult<T> Failure(LocationError error, IReadOnlyList<string>? details = null, int busy = 0, LocationUsage? usage = null) =>
+        new(null, error, details, busy, usage);
 }

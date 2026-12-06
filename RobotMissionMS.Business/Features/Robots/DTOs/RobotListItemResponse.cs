@@ -39,4 +39,17 @@ public sealed class RobotListItemResponse
     public string? ActiveTripCode      { get; init; }
 
     public DateTime? LastHeartbeatAt   { get; init; }
+
+    /// <summary>Location code and name of the home charging station.</summary>
+    public string? HomeCode            { get; init; }
+    public string? HomeName            { get; init; }
+    public int    Slots                { get; init; }
+    public bool   SuspendRequested     { get; init; }
+    public bool   AwaitingFirstConnection { get; init; }
+
+    /// <summary>The open incident of the robot (code SC-…, type, phase), shown on the live map.</summary>
+    public string? IncidentCode        { get; init; }
+    public string? IncidentType        { get; init; }
+    public string? IncidentPhase       { get; init; }
+    public string? Note                { get; init; }
 }

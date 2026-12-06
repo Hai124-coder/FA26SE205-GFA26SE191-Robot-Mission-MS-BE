@@ -34,22 +34,15 @@ await db.SaveChangesAsync();
 
 var locationService = new LocationService(new LocationRepository(db));
 var createdChargingLocation = await locationService.CreateLocationAsync(actor.Id, new CreateLocationRequest
-{
-    Code = $"LNEW{suffix}", Name = "New charger", Floor = zone.Code, Kind = "CHARGER", MapNodeCode = mapNode.Code,
-    ChargingStation = new CreateChargingStationRequest { Name = "New charger station", StationType = "STANDARD", Capacity = 2 }
-});
+{ Code = $"LNEW{suffix}", Name = "New charger", Floor = zone.Code, Kind = "CHARGER", MapNodeCode = mapNode.Code, Ports = 2 });
 if (!createdChargingLocation.IsSuccess
     || !await db.ChargingStations.AnyAsync(value => value.LocationId == createdChargingLocation.Response!.Id
         && value.StationType == "STANDARD" && value.Capacity == 2))
     throw new InvalidOperationException("Creating a charging location did not create its station atomically.");
-var chargingKindChange = await locationService.UpdateLocationAsync(actor.Id, createdChargingLocation.Response!.Code,
-    new UpdateLocationRequest { Name = "New charger", Floor = zone.Code, Kind = "DEPT", MapNodeCode = mapNode.Code });
-if (chargingKindChange.Error != UpdateLocationError.ChargingStationKindChangeNotAllowed)
-    throw new InvalidOperationException("A charging location was incorrectly allowed to change kind.");
-var missingStation = await locationService.CreateLocationAsync(actor.Id, new CreateLocationRequest
-{ Code = $"LMISS{suffix}", Name = "Missing station", Floor = zone.Code, Kind = "CHARGER", MapNodeCode = mapNode.Code });
-if (missingStation.Error != CreateLocationError.ChargingStationRequired)
-    throw new InvalidOperationException("A charging location without station configuration was accepted.");
+var tooManyPorts = await locationService.CreateLocationAsync(actor.Id, new CreateLocationRequest
+{ Code = $"LMISS{suffix}", Name = "Too many ports", Floor = zone.Code, Kind = "CHARGER", MapNodeCode = mapNode.Code, Ports = 9 });
+if (tooManyPorts.Error != LocationError.PortsInvalid)
+    throw new InvalidOperationException("A charging location with more than 8 ports was accepted.");
 
 var service = new ChargingSessionService(db);
 var queuedFirst = await service.QueueToHomeStationAsync(firstRobot.Id, actor.Id, now);
@@ -70,7 +63,7 @@ if (stationSnapshot.UsedPorts != 1 || stationSnapshot.FreePorts != 0
     throw new InvalidOperationException("Charging station snapshot did not separate occupied ports from the queue.");
 var deactivateCharger = await locationService.UpdateLocationStatusAsync(actor.Id, location.Code,
     new UpdateLocationStatusRequest { Active = false });
-if (deactivateCharger.Error != UpdateLocationStatusError.InUse
+if (deactivateCharger.Error != LocationError.InUse
     || deactivateCharger.Usage?.ActiveChargingSessions != 2)
     throw new InvalidOperationException("A charger with queued or charging robots was incorrectly allowed to deactivate.");
 var blockedSecond = await service.StartAsync(queuedSecond.Response!.Id, now.AddMinutes(3));

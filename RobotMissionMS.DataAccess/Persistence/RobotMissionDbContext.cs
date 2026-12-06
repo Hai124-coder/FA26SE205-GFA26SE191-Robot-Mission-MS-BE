@@ -85,11 +85,11 @@ public partial class RobotMissionDbContext : DbContext
             .HasPostgresEnum("alert_status", new[] { "OPEN", "ACKNOWLEDGED", "RESOLVED" })
             .HasPostgresEnum("incident_phase", new[] { "SELF", "DECIDE", "HUMAN", "DONE" })
             .HasPostgresEnum("incident_cargo_state", new[] { "ONBOARD", "PICKUP", "ROUTE", "NONE" })
-            .HasPostgresEnum("incident_action", new[] { "ACCEPT", "GO_ON", "WAIT_MORE", "GO_PARTIAL", "HUMAN", "HUMAN_DONE", "REASSIGN", "REQUEUE", "RESUME", "WAIT_CONN", "AS_FAULT", "BROKER_UP", "MAINTENANCE", "CHARGE", "NOTIFY" })
+            .HasPostgresEnum("incident_action", new[] { "ACCEPT", "GO_ON", "WAIT_MORE", "GO_PARTIAL", "HUMAN", "HUMAN_DONE", "REASSIGN", "REQUEUE", "RESUME", "WAIT_CONN", "AS_FAULT", "BROKER_UP", "MAINTENANCE", "CHARGE", "NOTIFY", "FAIL" })
             .HasPostgresEnum("incident_timeline_event_type", new[] { "DETECTED", "SUGGESTED", "ACTION_REQUESTED", "PHASE_CHANGED", "AUTO_RESOLVED", "RESOLVED" })
             .HasPostgresEnum("batch_source", new[] { "IMPORT", "MANUAL" })
             .HasPostgresEnum("batch_status", new[] { "DRAFT", "COMMITTED", "DISCARDED" })
-            .HasPostgresEnum("charging_session_status", new[] { "CHARGING", "COMPLETED", "INTERRUPTED" })
+            .HasPostgresEnum("charging_session_status", new[] { "QUEUED", "CHARGING", "COMPLETED", "INTERRUPTED" })
             .HasPostgresEnum("location_kind", new[] { "PHARMACY", "STORAGE", "SPECIMEN", "DEPT", "WASTE_STATION", "CHARGER", "CLEAN_STATION", "WASTE_POINT", "CORRIDOR" })
             .HasPostgresEnum("map_version_status", new[] { "DRAFT", "PUBLISHED", "ARCHIVED" })
             .HasPostgresEnum("mission_fail_reason", new[] { "NO_RECIPIENT", "LOCATION_CLOSED", "OTHER" })
@@ -103,6 +103,13 @@ public partial class RobotMissionDbContext : DbContext
             .HasPostgresEnum("trip_stop_action", new[] { "PICKUP", "DROP", "ROUTE_POINT", "RETURN" })
             .HasPostgresEnum("trip_stop_status", new[] { "PENDING", "ARRIVED", "DONE", "SKIPPED" })
             .HasPostgresEnum("password_reset_request_status", new[] { "OPEN", "DONE", "REJECTED", "CANCELLED" })
+            .HasPostgresEnum("dispatch_plan_status", new[] { "DRAFT", "RELEASED", "DISCARDED" })
+            .HasPostgresEnum("dispatch_plan_source", new[] { "AI", "FALLBACK" })
+            .HasPostgresEnum("dispatch_plan_task_status", new[] { "ASSIGNED", "WAITING" })
+            .HasPostgresEnum("robot_command_outbox_status", new[] { "PENDING", "PROCESSING", "SENT", "DELIVERED", "FAILED" })
+            .HasPostgresEnum("schedule_run_status", new[] { "WAITING_FOR_ROBOT", "MISSION_CREATED", "LATE", "FAILED", "CANCELLED" })
+            .HasPostgresEnum("trip_kind", new[] { "DELIVERY", "REASSIGN", "WASTE", "CLEAN" })
+            .HasPostgresEnum("compartment_state", new[] { "EMPTY", "LOADED", "FAILED_ONBOARD" })
             .HasPostgresEnum("zone_mode", new[] { "NORMAL", "DRAINING", "MAINTENANCE" })
             .HasPostgresExtension("extensions", "pg_stat_statements")
             .HasPostgresExtension("extensions", "pgcrypto")
@@ -208,7 +215,7 @@ public partial class RobotMissionDbContext : DbContext
             entity.Property(e => e.Id).ValueGeneratedNever();
             entity.Property(e => e.DepartmentCode).HasMaxLength(50);
             entity.Property(e => e.ItemCode).HasMaxLength(50);
-            entity.Property(e => e.RequestCode).HasMaxLength(50);
+            entity.Property(e => e.RequestCode).HasMaxLength(50).HasDefaultValueSql("('YM-' || nextval('public.\"PasswordResetRequestCode_seq\"'))");
             entity.Property(e => e.DeadlineText).HasMaxLength(20);
             entity.Property(e => e.Note).HasMaxLength(1000);
             entity.Property(e => e.ErrorCode).HasMaxLength(50);
@@ -313,7 +320,7 @@ public partial class RobotMissionDbContext : DbContext
             entity.HasIndex(e => e.RequestCode, "PasswordResetRequests_RequestCode_key").IsUnique();
             entity.HasIndex(e => new { e.Status, e.RequestedAt }, "PasswordResetRequests_Status_RequestedAt_idx");
             entity.Property(e => e.Id).ValueGeneratedNever();
-            entity.Property(e => e.RequestCode).HasMaxLength(50);
+            entity.Property(e => e.RequestCode).HasMaxLength(50).HasDefaultValueSql("('YM-' || nextval('public.\"PasswordResetRequestCode_seq\"'))");
             entity.Property(e => e.Note).HasMaxLength(120);
             entity.Property(e => e.RequestedAt).HasDefaultValueSql("now()");
             entity.HasOne(e => e.User).WithMany(e => e.PasswordResetRequests).HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("PasswordResetRequests_UserId_fkey");
@@ -411,8 +418,7 @@ public partial class RobotMissionDbContext : DbContext
 
             entity.Property(e => e.Id).ValueGeneratedNever();
             entity.Property(e => e.BackgroundImagePath)
-                .HasMaxLength(500)
-                .HasComment("floor plan PNG, for display only");
+                .HasComment("floor background shown under the map: a data URL (image up to 2 MB) or a path, for display only");
             entity.Property(e => e.ImportedAt).HasDefaultValueSql("now()");
             entity.Property(e => e.SourceJson)
                 .HasComment("map package as imported (nodes, edges, floor size)")
@@ -636,7 +642,7 @@ public partial class RobotMissionDbContext : DbContext
             entity.HasIndex(e => new { e.ZoneId, e.CreatedAt }, "Requests_ZoneId_CreatedAt_idx");
             entity.HasIndex(e => e.BatchId, "Requests_BatchId_idx");
             entity.Property(e => e.Id).ValueGeneratedNever();
-            entity.Property(e => e.RequestCode).HasMaxLength(50);
+            entity.Property(e => e.RequestCode).HasMaxLength(50).HasDefaultValueSql("('YM-' || nextval('public.\"PasswordResetRequestCode_seq\"'))");
             entity.Property(e => e.Note).HasMaxLength(1000);
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
             entity.HasOne(e => e.Zone).WithMany(e => e.Requests).HasForeignKey(e => e.ZoneId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("Requests_ZoneId_fkey");
@@ -800,7 +806,6 @@ public partial class RobotMissionDbContext : DbContext
         {
             entity.HasKey(e => e.Id).HasName("Users_pkey");
 
-            entity.HasIndex(e => e.Username, "Users_Username_key").IsUnique();
             entity.HasIndex(e => e.ZoneId, "Users_ZoneId_idx");
 
             entity.Property(e => e.Id).ValueGeneratedNever();

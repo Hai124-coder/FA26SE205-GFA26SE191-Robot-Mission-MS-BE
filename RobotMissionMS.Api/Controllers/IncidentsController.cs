@@ -4,82 +4,61 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
+using RobotMissionMS.Api.Mqtt;
 using RobotMissionMS.Business.Features.Incidents.DTOs;
 using RobotMissionMS.Business.Features.Incidents.Services;
 
 namespace RobotMissionMS.Api.Controllers;
 
+/// <summary>SC-16 Cảnh báo &amp; sự cố, same paths and shapes as the mock (handlers/incidents.js). The id is the code SC-….</summary>
 [ApiController]
 [Route("api/v1/incidents")]
 [Authorize(Policy = AuthPolicies.OperationsRead)]
-public sealed class IncidentsController(IIncidentCommandService commands, IIncidentReadService incidents) : ControllerBase
+public sealed class IncidentsController(IIncidentCommandService commands, IIncidentReadService incidents, RobotLiveStore live, TimeProvider clock) : ControllerBase
 {
+    private Guid ActorId => Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+    private string? OperatorFloor => User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;
+    private bool OperatorWithoutFloor => User.IsInRole("OPERATOR") && string.IsNullOrWhiteSpace(OperatorFloor);
+
+    /// <summary>filter: open (default), ROBOT, MISSION, SYSTEM, all. Comes with the counts of every tab and the statistics.</summary>
     [HttpGet]
-    [ProducesResponseType(typeof(RobotMissionMS.Business.Common.DTOs.PagedResponse<IncidentListItemResponse>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<object>> List([FromQuery] IncidentListQuery query, CancellationToken cancellationToken)
+    public async Task<IActionResult> List([FromQuery] string? filter, CancellationToken cancellationToken)
     {
-        if (OperatorWithoutFloor()) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: StatusCodes.Status409Conflict);
-        var result = await incidents.GetIncidentsAsync(query, OperatorFloor(), cancellationToken);
-        return result.IsSuccess ? Ok(result.Response!.ToFrontendIncidents(query.Filter)) : ReadFailure(result.Error!.Value);
+        if (OperatorWithoutFloor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        return Ok((await incidents.GetIncidentsAsync(filter, OperatorFloor, cancellationToken)).ToFrontend());
     }
 
     [HttpGet("stats")]
-    [ProducesResponseType(typeof(IncidentStatsResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IncidentStatsResponse>> Stats([FromQuery] IncidentStatsQuery query, CancellationToken cancellationToken)
+    public async Task<IActionResult> Stats(CancellationToken cancellationToken)
     {
-        if (OperatorWithoutFloor()) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: StatusCodes.Status409Conflict);
-        var result = await incidents.GetStatsAsync(query, OperatorFloor(), cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : ReadFailure(result.Error!.Value);
+        if (OperatorWithoutFloor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        return Ok((await incidents.GetStatsAsync(OperatorFloor, cancellationToken)).ToFrontend());
     }
 
-    [HttpGet("{id:guid}")]
-    [ProducesResponseType(typeof(IncidentDetailResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<object>> Get(Guid id, CancellationToken cancellationToken)
+    [HttpGet("{id}")]
+    public async Task<IActionResult> Get(string id, CancellationToken cancellationToken)
     {
-        if (OperatorWithoutFloor()) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: StatusCodes.Status409Conflict);
-        var result = await incidents.GetIncidentAsync(id, OperatorFloor(), cancellationToken);
-        return result.IsSuccess ? Ok(result.Response!.ToFrontendIncident()) : ReadFailure(result.Error!.Value);
+        if (OperatorWithoutFloor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        var detail = await DetailAsync(id, cancellationToken);
+        return detail is null ? FrontendProblems.IncidentNotFound.ToResult() : Ok(detail);
     }
 
-    /// <summary>Performs one permitted action on an active incident.</summary>
-    [HttpPost("{id:guid}/actions")]
+    /// <summary>One button of the Operator: { action, assignee?, after?, robotId?, reason? }. Returns { incident, messages }.</summary>
+    [HttpPost("{id}/actions")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
-    [ProducesResponseType(typeof(IncidentActionResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<IncidentActionResponse>> ApplyAction(Guid id, [FromBody] ApplyIncidentActionRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> ApplyAction(string id, [FromBody] ApplyIncidentActionRequest request, CancellationToken cancellationToken)
     {
-        var floor = User.FindFirstValue("rmms:floor");
-        if (string.IsNullOrWhiteSpace(floor)) return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: StatusCodes.Status409Conflict);
-        if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId)) return Unauthorized();
-
-        var result = await commands.ApplyActionAsync(id, userId, floor, request, cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : Failure(result.Error!.Value);
+        if (OperatorFloor is not { Length: > 0 } floor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        var result = await commands.ApplyActionAsync(id, ActorId, floor, request, cancellationToken);
+        if (!result.IsSuccess) return FrontendProblems.From(result.Error!.Value).ToResult();
+        return Ok(new { incident = await DetailAsync(id, cancellationToken), messages = result.Messages.Select(item => new { message = item.Message, kind = item.Kind }).ToList() });
     }
 
-    private string? OperatorFloor() => User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;
-    private bool OperatorWithoutFloor() => User.IsInRole("OPERATOR") && string.IsNullOrWhiteSpace(OperatorFloor());
-    private ActionResult ReadFailure(IncidentReadError error) => error switch
+    private async Task<object?> DetailAsync(string code, CancellationToken cancellationToken)
     {
-        IncidentReadError.InvalidQuery => Problem(type: "INCIDENTS_INVALID_QUERY", statusCode: StatusCodes.Status400BadRequest),
-        IncidentReadError.NotFound => Problem(type: "INCIDENT_NOT_FOUND", statusCode: StatusCodes.Status404NotFound),
-        IncidentReadError.FloorForbidden => Problem(type: "FLOOR_FORBIDDEN", statusCode: StatusCodes.Status403Forbidden),
-        _ => throw new InvalidOperationException("Incident read service returned an invalid result.")
-    };
-
-    private ActionResult Failure(IncidentCommandError error) => error switch
-    {
-        IncidentCommandError.InvalidRequest => Problem(type: "INCIDENTS_INVALID_REQUEST", statusCode: StatusCodes.Status400BadRequest),
-        IncidentCommandError.AlertNotFound => Problem(type: "INCIDENT_NOT_FOUND", statusCode: StatusCodes.Status404NotFound),
-        IncidentCommandError.ActorNotFound => Problem(type: "INCIDENT_ACTOR_NOT_FOUND", statusCode: StatusCodes.Status401Unauthorized),
-        IncidentCommandError.FloorForbidden => Problem(type: "FLOOR_FORBIDDEN", statusCode: StatusCodes.Status403Forbidden),
-        IncidentCommandError.RelatedEntityNotFound or IncidentCommandError.RelatedMissionNotFound => Problem(type: "INCIDENT_RELATED_RESOURCE_NOT_FOUND", statusCode: StatusCodes.Status404NotFound),
-        IncidentCommandError.MissionNotActionable => Problem(type: "INCIDENT_MISSION_NOT_ACTIONABLE", statusCode: StatusCodes.Status409Conflict),
-        IncidentCommandError.AlertResolved => Problem(type: "INCIDENT_ALREADY_RESOLVED", statusCode: StatusCodes.Status409Conflict),
-        IncidentCommandError.ActionNotAllowed or IncidentCommandError.InvalidPhase => Problem(type: "ACTION_NOT_ALLOWED", statusCode: StatusCodes.Status409Conflict),
-        IncidentCommandError.ScenarioNotSupported => Problem(type: "INCIDENT_SCENARIO_NOT_SUPPORTED", statusCode: StatusCodes.Status409Conflict),
-        _ => throw new InvalidOperationException("Incident command service returned an invalid result.")
-    };
+        var result = await incidents.GetIncidentAsync(code, OperatorFloor, ActorId, cancellationToken);
+        if (!result.IsSuccess) return null;
+        var detail = result.Response!;
+        return detail.ToFrontend(detail.RobotCode is { } robot ? live.Find(robot) : null, clock.GetUtcNow().UtcDateTime);
+    }
 }

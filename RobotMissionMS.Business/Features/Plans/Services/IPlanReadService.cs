@@ -8,7 +8,10 @@ public interface IPlanReadService
     Task<PlanReadResult<PlanDetailResponse?>> GetCurrentAsync(PlanCurrentQuery query, string? operatorFloor, CancellationToken cancellationToken = default);
     Task<PlanReadResult<PagedResponse<PlanSummaryResponse>>> GetPlansAsync(PlanListQuery query, string? operatorFloor, CancellationToken cancellationToken = default);
     Task<PlanReadResult<PlanDetailResponse>> GetPlanAsync(Guid id, string? operatorFloor, CancellationToken cancellationToken = default);
+    Task<PlanReadResult<PlanBatchDetail>> GetBatchAsync(string code, string? operatorFloor, CancellationToken cancellationToken = default);
     Task<PlanReadResult<PagedResponse<TripListItemResponse>>> GetTripsAsync(TripListQuery query, string? operatorFloor, CancellationToken cancellationToken = default);
+    /// <summary>Running trips and the last finished ones, for the trips screen.</summary>
+    Task<PlanReadResult<TripBoardResponse>> GetTripBoardAsync(TripListQuery query, string? operatorFloor, CancellationToken cancellationToken = default);
     Task<PlanReadResult<TripDetailResponse>> GetTripAsync(Guid id, string? operatorFloor, CancellationToken cancellationToken = default);
 }
 

@@ -1,0 +1,27 @@
+namespace RobotMissionMS.Business.Features.Plans.DTOs;
+
+// POST /plan of the AI scheduler (contracts/ai-api.md in the Simulator-AI repository). Codes are the public ones (MED-01, NV-…).
+public sealed record AiPlanRequest(DateTime Now, AiPlanConfig Config, IReadOnlyList<AiPlanRobot> Robots, IReadOnlyList<AiPlanRobot> BusyRobots,
+    IReadOnlyList<AiPlanTask> Tasks, IReadOnlyDictionary<string, Dictionary<string, double>> Distances);
+
+public sealed record AiPlanConfig(IReadOnlyDictionary<string, double> PriorityWeight, double GraceSeconds, double Beta, double ServiceSeconds, double MinBattery)
+{
+    public bool OnePickupPerTrip { get; init; } = true;
+    public bool PickupOneAtATime { get; init; }
+    public double SpeedFactor { get; init; } = 1;
+    public double BatteryPerMeter { get; init; }
+}
+
+/// <summary>Node: the home of the robot. AvailableAt: only for busy robots, when they can take work again.</summary>
+public sealed record AiPlanRobot(string RobotId, string Type, string Node, double Speed, int Slots, DateTime? AvailableAt = null);
+
+/// <summary>Deadline null: the mission has none and is never late.</summary>
+public sealed record AiPlanTask(string TaskId, string Priority, string RobotType, string Pickup, string Dropoff, int Slots, DateTime? Deadline);
+
+public sealed record AiPlanReply(IReadOnlyList<AiPlanTrip>? Plans, AiPlanMeta? Meta);
+
+public sealed record AiPlanTrip(string RobotId, IReadOnlyList<AiPlanStop> Stops);
+
+public sealed record AiPlanStop(int Seq, string NodeId, string Action, IReadOnlyList<string> TaskIds);
+
+public sealed record AiPlanMeta(string? Algorithm, double ElapsedMs);

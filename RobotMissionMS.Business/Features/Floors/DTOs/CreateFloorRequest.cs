@@ -1,14 +1,11 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace RobotMissionMS.Business.Features.Floors.DTOs;
 
 public sealed class CreateFloorRequest
 {
-    [Required, StringLength(20, MinimumLength = 1)]
-    public string Code { get; init; } = string.Empty;
-
-    [Required, StringLength(200, MinimumLength = 1)]
-    public string Name { get; init; } = string.Empty;
-
+    public string? Code { get; init; }
+    public string? Name { get; init; }
     public string? Description { get; init; }
+
+    /// <summary>Floor whose published map and locations are copied (saveFloor() of engine.js); null for an empty map.</summary>
+    public string? CopyFrom { get; init; }
 }

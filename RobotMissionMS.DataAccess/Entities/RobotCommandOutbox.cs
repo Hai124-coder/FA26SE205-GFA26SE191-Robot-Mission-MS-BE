@@ -17,6 +17,8 @@ public sealed class RobotCommandOutbox
     public DateTime? LockedUntil { get; set; }
     public string? LockedBy { get; set; }
     public DateTime? SentAt { get; set; }
+    public DateTime? DeliveredAt { get; set; }
+    public int ResendCount { get; set; }
     public string? LastError { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

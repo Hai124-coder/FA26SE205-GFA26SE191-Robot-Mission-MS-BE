@@ -2,25 +2,22 @@ using RobotMissionMS.Business.Features.Floors.DTOs;
 
 namespace RobotMissionMS.Business.Features.Floors.Services;
 
-public enum CreateFloorError { InvalidRequest, DuplicateCode }
-public enum UpdateFloorError { InvalidRequest, NotFound, MapNotPublished }
-
-public sealed class CreateFloorResult
+public enum FloorError
 {
-    private CreateFloorResult(FloorResponse? response, CreateFloorError? error) { Response = response; Error = error; }
-    public FloorResponse? Response { get; }
-    public CreateFloorError? Error { get; }
-    public bool IsSuccess => Error is null;
-    public static CreateFloorResult Success(FloorResponse response) => new(response, null);
-    public static CreateFloorResult Failure(CreateFloorError error) => new(null, error);
+    InvalidRequest, NotFound, NameRequired, NameTaken, CodeInvalid, CodeTaken, CopySourceNotFound, MapNotPublished,
+    BackgroundNotImage, BackgroundTooLarge, InUse
 }
 
-public sealed class UpdateFloorResult
+public sealed class FloorWriteResult<T> where T : class
 {
-    private UpdateFloorResult(FloorResponse? response, UpdateFloorError? error) { Response = response; Error = error; }
-    public FloorResponse? Response { get; }
-    public UpdateFloorError? Error { get; }
+    private FloorWriteResult(T? response, FloorError? error, IReadOnlyList<string>? blockers)
+    { Response = response; Error = error; Blockers = blockers ?? []; }
+    public T? Response { get; }
+    public FloorError? Error { get; }
+
+    /// <summary>Why a floor cannot be deleted, in the words of floorDelAsk() of engine.js.</summary>
+    public IReadOnlyList<string> Blockers { get; }
     public bool IsSuccess => Error is null;
-    public static UpdateFloorResult Success(FloorResponse response) => new(response, null);
-    public static UpdateFloorResult Failure(UpdateFloorError error) => new(null, error);
+    public static FloorWriteResult<T> Success(T response) => new(response, null, null);
+    public static FloorWriteResult<T> Failure(FloorError error, IReadOnlyList<string>? blockers = null) => new(null, error, blockers);
 }

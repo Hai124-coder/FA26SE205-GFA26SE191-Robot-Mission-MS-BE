@@ -1,12 +1,9 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace RobotMissionMS.Business.Features.Auth.DTOs;
 
+/// <summary>Checked by PasswordPolicy, so that every rule has its own message.</summary>
 public sealed class ChangePasswordRequest
 {
-    [Required, StringLength(1024)]
-    public string CurrentPassword { get; init; } = string.Empty;
+    public string? CurrentPassword { get; init; }
 
-    [Required, StringLength(1024, MinimumLength = 8)]
-    public string NewPassword { get; init; } = string.Empty;
+    public string? NewPassword { get; init; }
 }

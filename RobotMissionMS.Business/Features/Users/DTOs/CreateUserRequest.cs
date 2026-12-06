@@ -1,26 +1,15 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace RobotMissionMS.Business.Features.Users.DTOs;
 
+/// <summary>Checked by UserService, so that every rule has its own message.</summary>
 public sealed class CreateUserRequest
 {
-    [Required]
-    [StringLength(100)]
-    public string Username { get; init; } = string.Empty;
+    public string? Username { get; init; }
 
-    [Required]
-    [StringLength(200)]
-    public string FullName { get; init; } = string.Empty;
+    public string? FullName { get; init; }
 
-    [EmailAddress]
-    [StringLength(100)]
     public string? Email { get; init; }
 
-    [Required]
-    [StringLength(50)]
-    public string Role { get; init; } = string.Empty;
+    public string? Role { get; init; }
 
-    [StringLength(20)]
     public string? Floor { get; init; }
-
 }

@@ -15,6 +15,7 @@ public sealed class RobotCommandOutboxWorker(RobotCommandOutboxProcessor process
         {
             try
             {
+                await processor.ResendUnconfirmedAsync(stoppingToken);
                 for (var index = 0; index < Math.Clamp(settings.BatchSize, 1, 100); index++)
                     if (!await processor.ProcessOneAsync(stoppingToken)) break;
             }

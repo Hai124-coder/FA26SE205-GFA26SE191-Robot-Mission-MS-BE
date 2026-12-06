@@ -1,15 +1,9 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace RobotMissionMS.Business.Features.Auth.DTOs;
 
+/// <summary>Missing values count as a wrong login.</summary>
 public sealed class LoginRequest
 {
-    [Required]
-    [StringLength(100)]
-    public string Username { get; init; } = string.Empty;
+    public string? Username { get; init; }
 
-    // Login accepts existing passwords; password creation rules belong elsewhere.
-    [Required]
-    [StringLength(1024)]
-    public string Password { get; init; } = string.Empty;
+    public string? Password { get; init; }
 }

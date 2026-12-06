@@ -2,20 +2,21 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Business.Features.Schedules.Services;
 
-public enum ScheduledRouteDispatchResult { Created, NoEligibleRobot, MapNotPublished, InvalidSnapshot, AlreadyCreated }
+public enum ScheduledRouteDispatchResult { Created, NoEligibleRobot, MapNotPublished, InvalidSnapshot, AlreadyCreated, FloorMaintenance, NoRoute }
 
 public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMissionRealtimePublisher? realtime = null, IActivityRealtimePublisher? activityRealtime = null)
 {
     public async Task<ScheduledRouteDispatchResult> DispatchAsync(Guid runId, CancellationToken cancellationToken = default)
     {
         var ownsTransaction = db.Database.CurrentTransaction is null;
-        await using var transaction = ownsTransaction ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        await using var transaction = ownsTransaction ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken) : null;
         var run = await db.MissionScheduleRuns.Include(x => x.Schedule).ThenInclude(x => x.MissionType).Include(x => x.Schedule).ThenInclude(x => x.Zone)
             .SingleOrDefaultAsync(x => x.Id == runId, cancellationToken);
         if (run is null || run.Status == ScheduleRunStatus.MissionCreated) return ScheduledRouteDispatchResult.AlreadyCreated;
@@ -24,6 +25,8 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         try { snapshot = JsonSerializer.Deserialize<Snapshot>(run.RouteSnapshot, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }); }
         catch (JsonException) { return ScheduledRouteDispatchResult.InvalidSnapshot; }
         if (snapshot?.Stops is not { Count: > 0 }) return ScheduledRouteDispatchResult.InvalidSnapshot;
+        // D4: no new trip on a floor under maintenance; the run keeps waiting.
+        if (run.Schedule.Zone.OperationMode != ZoneMode.Normal) return ScheduledRouteDispatchResult.FloorMaintenance;
 
         var requiredType = run.Schedule.MissionType.Code == "WASTE_COLLECTION" ? "WASTE_CART" : "CLEAN_BOT";
         var candidateId = await db.Robots.AsNoTracking().Where(x => x.ZoneId == run.Schedule.ZoneId && x.IsConnected
@@ -39,16 +42,36 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         var codes = snapshot.Stops.Select(x => x.Code).ToList();
         var locations = await db.Locations.Where(x => x.ZoneId == run.Schedule.ZoneId && codes.Contains(x.Code) && x.IsActive).ToListAsync(cancellationToken);
         if (locations.Count != codes.Distinct().Count()) return ScheduledRouteDispatchResult.InvalidSnapshot;
+        var routes = await MapRoutes.LoadAsync(db, map.Id, cancellationToken);
+        var home = await db.ChargingStations.Where(x => x.Id == robot.HomeChargingStationId).Select(x => x.Location.MapNodeCode).SingleOrDefaultAsync(cancellationToken);
+        var stopNodes = snapshot.Stops.OrderBy(x => x.Seq).Select(x => (x.Seq, locations.Single(l => l.Code == x.Code).MapNodeCode)).ToList();
+        var leg = RobotPaths.Build(routes, home ?? stopNodes[0].MapNodeCode, stopNodes, home);
+        if (leg is null) return ScheduledRouteDispatchResult.NoRoute;
 
-        var now = DateTime.UtcNow; var suffix = run.Id.ToString("N")[..8];
-        var mission = new Mission { Id = Guid.NewGuid(), MissionCode = $"SCH-{suffix}", MissionTypeId = run.Schedule.MissionTypeId,
+        var now = DateTime.UtcNow;
+        var missionCode = "NV-" + await db.Database.SqlQuery<long>($"SELECT nextval('public.\"MissionCode_seq\"'::regclass) AS \"Value\"").SingleAsync(cancellationToken);
+        var mission = new Mission { Id = Guid.NewGuid(), MissionCode = missionCode, MissionTypeId = run.Schedule.MissionTypeId,
             ZoneId = run.Schedule.ZoneId, ScheduleId = run.ScheduleId, ScheduledFor = run.ScheduledFor, Status = MissionStatus.Assigned,
-            Priority = MissionPriority.Normal, CreatedAt = now, Note = "Created from scheduled route." };
-        var trip = new Trip { Id = Guid.NewGuid(), TripCode = $"STR-{suffix}", ZoneId = run.Schedule.ZoneId, RobotId = robot.Id,
-            MapVersionId = map.Id, Status = TripStatus.Planned, CreatedAt = now };
+            Priority = MissionPriority.Normal, CreatedAt = now, Note = $"Từ lịch {run.Schedule.ScheduleCode}" };
+        var trip = new Trip { Id = Guid.NewGuid(), TripCode = await db.NextTripCodeAsync(cancellationToken), ZoneId = run.Schedule.ZoneId, RobotId = robot.Id,
+            MapVersionId = map.Id, Kind = requiredType == "WASTE_CART" ? TripKind.Waste : TripKind.Clean, Status = TripStatus.Dispatched, CreatedAt = now, DispatchedAt = now };
         foreach (var stop in snapshot.Stops.OrderBy(x => x.Seq))
             trip.TripStops.Add(new TripStop { Id = Guid.NewGuid(), TripId = trip.Id, Seq = stop.Seq,
                 LocationId = locations.Single(x => x.Code == stop.Code).Id, Action = TripStopAction.RoutePoint, Status = TripStopStatus.Pending });
+        // The robot only moves once it gets the order (A6): it goes through the same outbox as a delivery.
+        var commandId = Guid.NewGuid();
+        var order = new
+        {
+            orderId = trip.TripCode, commandId, robotId = robot.RobotCode, mapVersionId = map.Id, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
+            stops = snapshot.Stops.OrderBy(x => x.Seq).Select(x => new { seq = x.Seq, nodeId = locations.Single(l => l.Code == x.Code).MapNodeCode, action = "ROUTE_POINT", taskIds = new[] { mission.MissionCode } }).ToList(),
+            path = leg.Path, returnPath = leg.ReturnPath,
+            compartments = Array.Empty<object>()
+        };
+        db.RobotCommandOutbox.Add(new RobotCommandOutbox
+        {
+            Id = commandId, CommandType = "DISPATCH_TRIP", RobotId = robot.Id, TripId = trip.Id, Topic = $"rmms/v1/{robot.RobotCode}/order",
+            PayloadJson = JsonSerializer.Serialize(order), Status = RobotCommandOutboxStatus.Pending, AttemptCount = 0, NextAttemptAt = now, CreatedAt = now, UpdatedAt = now
+        });
         mission.TripId = trip.Id; robot.State = RobotState.OnTrip; run.MissionId = mission.Id; run.Status = ScheduleRunStatus.MissionCreated;
         run.LastEvaluatedAt = now; run.CompletedAt = now;
         db.Missions.Add(mission); db.Trips.Add(trip);

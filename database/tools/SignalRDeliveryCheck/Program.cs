@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Options;
+using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Realtime;
 using RobotMissionMS.Business.Features.Tasks.Services;
 
@@ -58,7 +59,8 @@ try
     if (await ReceivedWithinAsync(f3Task.Task, TimeSpan.FromMilliseconds(750))) throw new InvalidOperationException("F3 received an F2 task event.");
 
     var robots = new OperationsRobotRealtimePublisher(publisher);
-    await robots.PublishUpdatedAsync("F2", new RobotRealtimeUpdate(Guid.NewGuid(), "F2", 2.5, 1.2, 92, "MOVING", true, null, "F2-N02", 1, DateTime.UtcNow));
+    await robots.PublishUpdatedAsync("F2", new FrontendRobot("MED-01", "MED_CART", "Xe thuốc", "var(--r-med)", "F2", "F2-CS-PH", "Sạc · Phòng thuốc", 4, 92, false, 97, 220, "ON_TRIP", true,
+        "moving", "Đang chạy", "accent", false, null, false, null, "Tới: Phòng thuốc", null, null, null, "F2-PHARM", null, DateTime.UtcNow));
     if ((await f2Robot.Task.WaitAsync(TimeSpan.FromSeconds(3))).Type != "robot.updated") throw new InvalidOperationException("Robot payload is incorrect.");
     if (await ReceivedWithinAsync(f3Robot.Task, TimeSpan.FromMilliseconds(750))) throw new InvalidOperationException("F3 received an F2 robot event.");
 

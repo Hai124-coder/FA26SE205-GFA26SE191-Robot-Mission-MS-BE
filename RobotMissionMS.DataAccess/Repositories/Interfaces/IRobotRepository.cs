@@ -188,7 +188,16 @@ public sealed record RobotListRow(
     double?   CurrentX,
     double?   CurrentY,
     string?   ActiveTripCode,
-    DateTime? LastHeartbeatAt
+    DateTime? LastHeartbeatAt,
+    string?   HomeCode,
+    string?   HomeName,
+    int       Slots,
+    bool      SuspendRequested,
+    bool      AwaitingFirstConnection,
+    string?   IncidentCode = null,
+    string?   IncidentType = null,
+    IncidentPhase? IncidentPhase = null,
+    string?   Note = null
 );
 
 public sealed record RobotDetailRow(

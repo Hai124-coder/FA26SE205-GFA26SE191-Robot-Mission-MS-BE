@@ -1,0 +1,280 @@
+using ClosedXML.Excel;
+using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.DataAccess.Entities;
+using Xunit;
+
+namespace RobotMissionMS.Tests;
+
+[Collection("api")]
+public sealed class ImportTests(ApiFixture api)
+{
+    private static readonly string[] Vietnamese = ["Mã yêu cầu", "Khoa nhận", "Mã hàng", "Số lượng", "Ưu tiên", "Hạn giao", "Ghi chú"];
+    private static readonly string[] English = ["request_code", "department", "item_code", "quantity", "priority", "deadline", "note"];
+    private static readonly string[] Legacy = ["MaYeuCau", "Khoa", "MaHang", "SoLuong", "UuTien", "HanGiao", "GhiChu"];
+    private static readonly XLCellValue[] Good = ["", "F2-ICU", "TH-NACL", 20, "Thường", "", ""];
+
+    private static byte[] Book(string[] titles, IEnumerable<XLCellValue[]> rows, string? version = "RMMS-YC v3", int headerRow = 1, string sheetName = "YeuCau")
+    {
+        using var book = new XLWorkbook();
+        var sheet = book.Worksheets.Add(sheetName);
+        for (var column = 0; column < titles.Length; column++) sheet.Cell(headerRow, column + 1).Value = titles[column];
+        var at = headerRow + 1;
+        foreach (var row in rows)
+        {
+            for (var column = 0; column < row.Length; column++) sheet.Cell(at, column + 1).Value = row[column];
+            at++;
+        }
+        if (version is not null) book.Worksheets.Add("_RMMS").Cell(1, 1).Value = version;
+        using var output = new MemoryStream();
+        book.SaveAs(output);
+        return output.ToArray();
+    }
+
+    private static byte[] Book(params XLCellValue[][] rows) => Book(Vietnamese, rows);
+
+    private static byte[] Template() => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Files", "mock-template.xlsx"));
+
+    private Task<ApiClient> OperatorAsync() => api.LoginAsync("Operator1");
+    private async Task<ApiReply> UploadAsync(byte[] content, string name = "yeu-cau.xlsx") => await (await OperatorAsync()).UploadAsync("/imports", content, name);
+    private static string? Error(ApiReply draft, int row = 0) => draft.Body!["rows"]![row]!["error"]?.ToString();
+
+    [Fact]
+    public async Task Template_of_the_mock_is_accepted()
+    {
+        var draft = await UploadAsync(Template(), "RMMS_YeuCauGiaoHang_v3.xlsx");
+        Assert.Equal(200, draft.Status);
+        Assert.Matches("^DR-[0-9]+$", draft.Text("id"));
+        Assert.Equal(("DRAFT", "", "RMMS_YeuCauGiaoHang_v3.xlsx"), (draft.Text("status")!, draft.Text("warning")!, draft.Text("fileName")!));
+        var row = draft.Body!["rows"]!.AsArray().Single()!;
+        Assert.Equal((2, "F2-ICU", "TH-NACL", "20", "NORMAL", "Dòng ví dụ, xoá trước khi gửi"), ((int)row["row"]!, row["department"]!.ToString(), row["itemCode"]!.ToString(),
+            row["quantity"]!.ToString(), row["priority"]!.ToString(), row["note"]!.ToString()));
+        Assert.Equal(("Hồi sức tích cực", "NaCl 0,9% 500 ml", "chai", "Giao thuốc", "Phòng thuốc", 8), (row["departmentName"]!.ToString(), row["itemName"]!.ToString(),
+            row["unit"]!.ToString(), row["typeName"]!.ToString(), row["pickupName"]!.ToString(), (int)row["capPerSlot"]!));
+        Assert.Equal("""{"total":1,"valid":1,"invalid":0,"tasks":3,"requests":1}""", draft.Body["summary"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Template_of_the_backend_has_the_layout_of_the_mock_and_can_be_uploaded()
+    {
+        var content = await (await OperatorAsync()).DownloadAsync("/imports/template");
+        using var mine = new XLWorkbook(new MemoryStream(content));
+        using var mock = new XLWorkbook(new MemoryStream(Template()));
+        Assert.Equal(mock.Worksheets.Select(sheet => sheet.Name), mine.Worksheets.Select(sheet => sheet.Name));
+        foreach (var name in new[] { "YeuCau", "DanhMuc", "_RMMS" })
+            foreach (var cell in mock.Worksheet(name).CellsUsed())
+                Assert.Equal(cell.Value.ToString(), mine.Worksheet(name).Cell(cell.Address.RowNumber, cell.Address.ColumnNumber).Value.ToString());
+        Assert.Equal(1, (int)(await UploadAsync(content)).Body!["summary"]!["valid"]!);
+    }
+
+    [Fact]
+    public async Task First_backend_template_is_still_accepted()
+    {
+        using var book = new XLWorkbook(new MemoryStream(Book(Legacy, [Good], "templateVersion", headerRow: 4)));
+        book.Worksheet("_RMMS").Cell(1, 2).Value = "RMMS-YC v3";
+        using var output = new MemoryStream();
+        book.SaveAs(output);
+        var draft = await UploadAsync(output.ToArray());
+        Assert.Equal(("", 5), (draft.Text("warning")!, (int)draft.Body!["rows"]![0]!["row"]!));
+        Assert.Equal(1, (int)draft.Body["summary"]!["valid"]!);
+    }
+
+    [Fact]
+    public async Task Other_titles_and_sheet_names()
+    {
+        Assert.Equal(1, (int)(await UploadAsync(Book(English, [Good]))).Body!["summary"]!["valid"]!);
+        Assert.Equal(1, (int)(await UploadAsync(Book(Vietnamese, [Good], sheetName: "Yêu cầu"))).Body!["summary"]!["valid"]!);
+        Assert.Equal(1, (int)(await UploadAsync(Book(Vietnamese, [Good], sheetName: "Sheet1"))).Body!["summary"]!["valid"]!);
+        Assert.Equal("File không có dấu phiên bản mẫu RMMS (sheet _RMMS). Kiểm tra kỹ từng dòng.", (await UploadAsync(Book(Vietnamese, [Good], null))).Text("warning"));
+        Assert.Equal("File dùng mẫu cũ (RMMS-YC v2), mẫu hiện tại là RMMS-YC v3. Danh mục có thể đã đổi.", (await UploadAsync(Book(Vietnamese, [Good], "RMMS-YC v2"))).Text("warning"));
+    }
+
+    [Fact]
+    public async Task Files_that_cannot_be_used()
+    {
+        (await UploadAsync(Template(), "a.csv")).IsProblem(400, "IMPORT_NOT_XLSX",
+            "RMMS chỉ nhận file Excel theo mẫu (.xlsx). “a.csv” không phải file mẫu. Hãy dùng file mẫu tải từ RMMS, điền rồi gửi lại.");
+        (await UploadAsync([1, 2, 3])).IsProblem(400, "IMPORT_UNREADABLE", "Không đọc được file Excel này. File có thể bị hỏng hoặc có mật khẩu.");
+        (await UploadAsync([])).IsProblem(400, "IMPORT_UNREADABLE");
+        (await UploadAsync(Book(["A", "B"], []))).IsProblem(400, "IMPORT_NO_HEADER",
+            "Không thấy dòng tiêu đề của mẫu trong sheet “YeuCau”. Cần các cột: Mã yêu cầu, Khoa nhận, Mã hàng, Số lượng, Ưu tiên, Hạn giao, Ghi chú.");
+        (await UploadAsync(Book(["Mã hàng", "Khoa nhận"], []))).IsProblem(400, "IMPORT_MISSING_COLUMNS", "File thiếu cột: Số lượng, Ưu tiên. Hãy dùng đúng file mẫu.");
+        (await UploadAsync(Book(Vietnamese, Enumerable.Repeat(Good, 601)))).IsProblem(400, "IMPORT_TOO_MANY_ROWS", "File có hơn 600 dòng. Hãy tách thành nhiều file.");
+        (await UploadAsync(new byte[10 * 1024 * 1024 + 1])).IsProblem(413, "IMPORT_TOO_LARGE");
+        (await (await OperatorAsync()).UploadAsync("/imports", [], null)).IsProblem(400, "IMPORT_NO_FILE", "Chưa chọn file");
+    }
+
+    [Fact]
+    public async Task Rows_show_what_was_typed_and_why_it_is_refused()
+    {
+        var draft = await UploadAsync(Book(
+            ["YC-1", "F2-ICU", "TH-NACL", 0, "Thường", "", ""],
+            ["YC-2", "F2-ICU", "TH-NACL", "hai", "Thường", "", ""],
+            ["YC-3", "F2-ICU", "TH-NACL", 601, "Thường", "", ""],
+            ["YC-4", "F2-ICU", "TH-NACL", 1, "gấp", "", ""],
+            ["YC-5", "F3-OBS", "TH-NACL", 1, "Thường", "", ""],
+            ["YC-6", "F2-WARD-Z", "TH-NACL", 1, "Thường", "", ""],
+            ["YC-7", "F2-ICU", "MAY-THO", 1, "Thường", "", ""],
+            ["YC-8", "F2-ICU", "TH-NACL", 1, "Thường", "mai", ""],
+            [new string('Y', 41), "F2-ICU", "TH-NACL", 1, "Thường", "", ""],
+            [new string('Y', 300), new string('K', 300), new string('H', 300), new string('9', 300), new string('p', 300), new string('d', 300), new string('n', 3000)]));
+        Assert.Equal(200, draft.Status);
+        string[] expected = ["Số lượng phải là số nguyên lớn hơn 0 (C1)", "Số lượng phải là số nguyên lớn hơn 0 (C1)", "Số lượng tối đa 600 mỗi dòng, tách thành nhiều dòng",
+            "Ưu tiên phải là Thường, Cao hoặc Khẩn", "Khoa Sản thuộc Tầng 3: Operator tầng 3 nhập dòng này", "Không có khoa “F2-WARD-Z” trên bản đồ (C1)",
+            "“MAY-THO” không có trong danh mục hàng robot chở: không tạo nhiệm vụ, kho cho người vận chuyển (C3)", "Hạn giao phải có dạng HH:MM", "Mã yêu cầu tối đa 40 ký tự"];
+        for (var row = 0; row < expected.Length; row++) Assert.Equal(expected[row], Error(draft, row));
+        Assert.Equal(("0", "hai", "gấp"), (draft.Body!["rows"]![0]!["quantity"]!.ToString(), draft.Body["rows"]![1]!["quantity"]!.ToString(), draft.Body["rows"]![3]!["priority"]!.ToString()));
+        Assert.Equal("""{"total":10,"valid":0,"invalid":10,"tasks":0,"requests":0}""", draft.Body["summary"]!.ToJsonString());
+
+        var again = await (await OperatorAsync()).GetAsync($"/imports/{draft.Text("id")}");
+        for (var row = 0; row < expected.Length; row++) Assert.Equal(expected[row], Error(again, row));
+        (await (await OperatorAsync()).PostAsync($"/imports/{draft.Text("id")}/commit")).IsProblem(400, "IMPORT_NO_VALID_ROWS", "Không còn dòng hợp lệ");
+    }
+
+    [Fact]
+    public async Task Cells_are_read_like_the_mock()
+    {
+        var oper = await OperatorAsync();
+        var content = Book(
+            ["", "Hồi sức tích cực (F2-ICU)", "TH-NACL · NaCl", 50, "cao", 23.5 / 24, ""],
+            ["", "F2-ICU", "th-para", "30", "KHẨN", "23:45", ""],
+            ["", "F2-ICU", "TH-PARA", 30, "khan", new TimeSpan(23, 50, 0), ""],
+            ["", "F2-ICU", "TH-PARA", 1.5, "Thường", "", ""]);
+        api.Clock.SetLocal(10, 0);
+        try
+        {
+            var rows = (await oper.UploadAsync("/imports", content)).Body!["rows"]!.AsArray();
+            Assert.Equal(("F2-ICU", "TH-NACL", "HIGH", "23:30", 7), (rows[0]!["department"]!.ToString(), rows[0]!["itemCode"]!.ToString(), rows[0]!["priority"]!.ToString(),
+                rows[0]!["deadline"]!.ToString(), rows[0]!["parts"]!.AsArray().Count));
+            Assert.Equal(("TH-PARA", "URGENT", "23:45"), (rows[1]!["itemCode"]!.ToString(), rows[1]!["priority"]!.ToString(), rows[1]!["deadline"]!.ToString()));
+            Assert.Equal(("URGENT", "23:50"), (rows[2]!["priority"]!.ToString(), rows[2]!["deadline"]!.ToString()));
+            Assert.Equal(("1.5", "Số lượng phải là số nguyên lớn hơn 0 (C1)"), (rows[3]!["quantity"]!.ToString(), rows[3]!["error"]!.ToString()));
+        }
+        finally { api.Clock.Offset = TimeSpan.Zero; }
+    }
+
+    [Fact]
+    public async Task Commit_creates_missions_of_the_valid_rows()
+    {
+        await api.ClearOperationsAsync();
+        var oper = await OperatorAsync();
+        var draft = await oper.UploadAsync("/imports", Book(
+            ["YC-A", "F2-ICU", "TH-NACL", 20, "Cao", "", "một"], ["YC-A", "F2-PEDS", "TH-PARA", 45, "Thường", "", ""],
+            ["", "F2-ICU", "TH-NORA", 5, "Khẩn", "", ""], ["", "F2-ICU", "TH-NORA", 6, "Khẩn", "", ""], ["YC-B", "F3-OBS", "TH-PARA", 1, "Thường", "", ""]), "dot-1.xlsx");
+        Assert.Equal("""{"total":5,"valid":4,"invalid":1,"tasks":7,"requests":3}""", draft.Body!["summary"]!.ToJsonString());
+        Assert.Empty((await oper.GetAsync("/imports")).Body!["items"]!.AsArray());
+
+        var commit = await oper.PostAsync($"/imports/{draft.Text("id")}/commit");
+        Assert.Equal(200, commit.Status);
+        Assert.Matches("^NH-[0-9]+$", commit.Text("id"));
+        Assert.Equal(("COMMITTED", "dot-1.xlsx", 4, 1, 7), (commit.Text("status")!, commit.Text("fileName")!, (int)commit.Body!["accepted"]!, (int)commit.Body["rejected"]!, (int)commit.Body["tasks"]!));
+        var tasks = (await oper.GetAsync("/requests/YC-A")).Body!["tasks"]!.AsArray();
+        Assert.Equal(["1/3", "2/3", "3/3", "1/2", "2/2"], tasks.Select(task => $"{task!["part"]}/{task["parts"]}"));
+        Assert.Equal(["một", "một", "một", "", ""], tasks.Select(task => task!["userNote"]!.ToString()));
+        Assert.Equal(3, await api.DbAsync(db => db.Requests.CountAsync()));
+        Assert.Equal("Operator import dot-1.xlsx: 4 dòng hợp lệ → 7 nhiệm vụ", (await oper.GetAsync("/events")).Body!["items"]![0]!["text"]!.ToString());
+        Assert.Equal(7, (int)(await oper.GetAsync("/tasks/queue")).Body!["pendingCount"]!);
+
+        (await oper.GetAsync($"/imports/{draft.Text("id")}")).IsProblem(404, "IMPORT_NOT_FOUND", "Lô import này không còn (đã tạo nhiệm vụ hoặc đã bỏ)");
+        (await oper.PostAsync($"/imports/{draft.Text("id")}/commit")).IsProblem(404, "IMPORT_NOT_FOUND");
+        (await oper.PostAsync($"/imports/{commit.Text("id")}/commit")).IsProblem(404, "IMPORT_NOT_FOUND");
+    }
+
+    [Fact]
+    public async Task The_same_request_code_in_a_later_file_joins_the_request()
+    {
+        await api.ClearOperationsAsync();
+        var oper = await OperatorAsync();
+        for (var turn = 0; turn < 2; turn++)
+        {
+            var draft = await oper.UploadAsync("/imports", Book(["YC-LAP", "F2-ICU", "TH-NORA", 5, "Thường", "", ""]));
+            Assert.Equal(200, (await oper.PostAsync($"/imports/{draft.Text("id")}/commit")).Status);
+        }
+        Assert.Equal(2, (await oper.GetAsync("/requests/YC-LAP")).Body!["tasks"]!.AsArray().Count);
+        Assert.Equal(1, await api.DbAsync(db => db.Requests.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Generated_request_code_skips_codes_used_by_the_hospital()
+    {
+        await api.ClearOperationsAsync();
+        var oper = await OperatorAsync();
+        var next = await api.DbAsync(db => db.Database.SqlQuery<long>($"""SELECT last_value + 1 AS "Value" FROM public."RequestCode_seq" """).SingleAsync());
+        var taken = $"YC-{next}";
+        var draft = await oper.UploadAsync("/imports", Book([taken, "F2-ICU", "TH-NORA", 5, "Thường", "", ""], ["", "F2-ICU", "TH-NORA", 5, "Thường", "", ""]));
+        Assert.Equal(200, (await oper.PostAsync($"/imports/{draft.Text("id")}/commit")).Status);
+        Assert.Single((await oper.GetAsync($"/requests/{taken}")).Body!["tasks"]!.AsArray());
+        Assert.Equal(2, await api.DbAsync(db => db.Requests.CountAsync()));
+    }
+
+    [Fact]
+    public async Task A_deadline_that_passes_while_the_draft_is_open_is_refused()
+    {
+        var oper = await OperatorAsync();
+        api.Clock.SetLocal(10, 0);
+        try
+        {
+            var draft = await oper.UploadAsync("/imports", Book(["", "F2-ICU", "TH-NORA", 5, "Thường", "10:10", ""]));
+            Assert.Null(Error(draft));
+            api.Clock.SetLocal(10, 11);
+            Assert.Equal("Hạn giao 10:10 đã qua (C1)", Error(await oper.GetAsync($"/imports/{draft.Text("id")}")));
+            (await oper.PostAsync($"/imports/{draft.Text("id")}/commit")).IsProblem(400, "IMPORT_NO_VALID_ROWS");
+        }
+        finally { api.Clock.Offset = TimeSpan.Zero; }
+    }
+
+    [Fact]
+    public async Task Drafts_belong_to_their_author_and_floor()
+    {
+        var oper = await OperatorAsync();
+        var id = (await oper.UploadAsync("/imports", Book(Good))).Text("id");
+        var colleague = await api.LoginAsync(await api.AddOperatorAsync());
+        var other = await api.LoginAsync("Operator2");
+        (await colleague.PostAsync($"/imports/{id}/commit")).IsProblem(403, "IMPORT_FORBIDDEN");
+        (await colleague.DeleteAsync($"/imports/{id}")).IsProblem(403, "IMPORT_FORBIDDEN");
+        (await other.GetAsync($"/imports/{id}")).IsProblem(404, "IMPORT_NOT_FOUND");
+        (await other.PostAsync($"/imports/{id}/commit")).IsProblem(404, "IMPORT_NOT_FOUND");
+        Assert.Equal("""{"ok":true}""", (await oper.DeleteAsync($"/imports/{id}")).Body!.ToJsonString());
+        Assert.Equal(200, (await oper.DeleteAsync($"/imports/{id}")).Status);
+        (await oper.GetAsync($"/imports/{id}")).IsProblem(404, "IMPORT_NOT_FOUND");
+    }
+
+    [Fact]
+    public async Task Hospital_file_is_marked_only_when_the_draft_is_committed()
+    {
+        await api.ClearOperationsAsync();
+        var content = Book(Vietnamese, [["YC-H", "F2-ICU", "TH-NORA", 5, "Thường", "", ""]], null);
+        await api.DbAsync(async db =>
+        {
+            db.HospitalFiles.Add(new HospitalFile { Id = Guid.NewGuid(), FileCode = "FILE-1", FileName = "bv.xlsx", SenderName = "Khoa Dược", Content = content,
+                SizeBytes = content.Length, ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", RowCount = 1, ReceivedAt = DateTime.UtcNow.AddDays(-2) });
+            await db.SaveChangesAsync();
+        });
+        var oper = await OperatorAsync();
+        async Task<bool> Imported() => (bool)(await oper.GetAsync("/hospital-files")).Body!["items"]!.AsArray().Single()!["imported"]!;
+        var file = (await oper.GetAsync("/hospital-files")).Body!["items"]![0]!;
+        Assert.Equal(("FILE-1", "bv.xlsx", "Khoa Dược", 1), (file["id"]!.ToString(), file["fileName"]!.ToString(), file["from"]!.ToString(), (int)file["rows"]!));
+
+        var first = await oper.PostAsync("/hospital-files/FILE-1/import");
+        Assert.Equal((200, ""), (first.Status, first.Text("warning")));
+        Assert.False(await Imported());
+        var second = await oper.PostAsync("/hospital-files/FILE-1/import");
+        Assert.Equal(200, second.Status);
+        Assert.Equal(200, (await oper.PostAsync($"/imports/{first.Text("id")}/commit")).Status);
+        (await oper.PostAsync($"/imports/{second.Text("id")}/commit")).IsProblem(409, "HOSPITAL_FILE_ALREADY_IMPORTED");
+        (await oper.PostAsync("/hospital-files/FILE-1/import")).IsProblem(409, "HOSPITAL_FILE_ALREADY_IMPORTED");
+        (await oper.PostAsync("/hospital-files/FILE-9/import")).IsProblem(404, "NOT_FOUND", "File này không còn trong hộp thư");
+        Assert.Empty((await oper.GetAsync("/hospital-files")).Body!["items"]!.AsArray());
+        Assert.Equal(1, await api.DbAsync(db => db.Missions.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Roles()
+    {
+        var sup = await api.LoginAsync("Supervisor1");
+        (await sup.GetAsync("/hospital-files")).IsProblem(403, "FORBIDDEN");
+        (await sup.UploadAsync("/imports", Template())).IsProblem(403, "FORBIDDEN");
+        (await sup.GetAsync("/imports/template")).IsProblem(403, "FORBIDDEN");
+        Assert.Equal(200, (await sup.GetAsync("/imports")).Status);
+        (await (await OperatorAsync()).PostAsync("/imports/sample")).IsProblem(404, "NOT_FOUND");
+    }
+}

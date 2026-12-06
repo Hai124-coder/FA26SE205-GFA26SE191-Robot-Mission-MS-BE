@@ -1,7 +1,10 @@
+using RobotMissionMS.Business.Features.Requests.Services;
+
 namespace RobotMissionMS.Api.Imports;
-public enum ImportDeleteResult { Deleted, NotFound, Forbidden, AlreadyCommitted }
-public sealed class ImportBatchResponse { public required Guid ImportId { get; init; } public required string BatchCode { get; init; } public string? FileName { get; init; } public required string Status { get; init; } public required int TotalRows { get; init; } public required int ValidRows { get; init; } public required int InvalidRows { get; init; } public required int TasksToCreate { get; init; } public required IReadOnlyList<string> Warnings { get; init; } public required IReadOnlyList<ImportRowResponse> Rows { get; init; } }
-public sealed class ImportRowResponse { public required int RowNo { get; init; } public string? RequestCode { get; init; } public required string Department { get; init; } public required string ItemCode { get; init; } public int? Quantity { get; init; } public string? Priority { get; init; } public string? Deadline { get; init; } public string? Note { get; init; } public string? Warning { get; init; } public required bool Valid { get; init; } public string? ErrorCode { get; init; } public string? Error { get; init; } public required IReadOnlyList<int> Split { get; init; } }
-public sealed class ImportListItemResponse { public required Guid ImportId { get; init; } public required string BatchCode { get; init; } public string? FileName { get; init; } public required string Status { get; init; } public required int TotalRows { get; init; } public required int ValidRows { get; init; } public required int InvalidRows { get; init; } public required int TasksToCreate { get; init; } public required DateTimeOffset CreatedAt { get; init; } }
-public sealed class ImportCommitResponse { public required Guid ImportId { get; init; } public required string Status { get; init; } public required int AcceptedRows { get; init; } public required int RejectedRows { get; init; } public required int GeneratedMissions { get; init; } public required DateTimeOffset CommittedAt { get; init; } }
-public sealed class HospitalFileResponse { public required Guid Id { get; init; } public required string FileName { get; init; } public required string ContentType { get; init; } public required int SizeBytes { get; init; } public string? SenderName { get; init; } public required DateTimeOffset ReceivedAt { get; init; } public string? Note { get; init; } public required bool IsImported { get; init; } public DateTimeOffset? ImportedAt { get; init; } public string? ImportedBy { get; init; } public Guid? ImportedBatchId { get; init; } public string? BatchCode { get; init; } }
+
+public sealed record ImportDraft(string Code, string FileName, string TemplateVersion, bool FromInbox, IReadOnlyList<RequestRow> Rows);
+public sealed record ImportCommit(string Code, string FileName, int Accepted, int Rejected, int Missions);
+
+/// <summary>FileName is null for a request typed in the form.</summary>
+public sealed record ImportHistoryItem(string Code, string? FileName, string CreatedBy, DateTime CommittedAt, int Total, int Accepted, int Rejected, int Missions);
+public sealed record InboxFile(string Code, string FileName, string? Sender, DateTime ReceivedAt, int? RowCount, bool IsImported);

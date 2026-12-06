@@ -6,4 +6,5 @@ public interface IIncidentRealtimePublisher
     Task PublishUpdatedAsync(string? floor, IncidentRealtimeUpdate update, CancellationToken cancellationToken = default);
 }
 
-public sealed record IncidentRealtimeUpdate(Guid Id, string? ScenarioCode, string AlertType, string Status, string? Phase, string Message, Guid? RobotId, Guid? TripId);
+/// <summary>Robots: codes of the robots whose map marker changed (the robot of the incident, a replacement robot).</summary>
+public sealed record IncidentRealtimeUpdate(string Id, string Type, string Status, string Phase, string? RobotId, IReadOnlyList<string> Robots);

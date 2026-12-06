@@ -4,19 +4,20 @@ namespace RobotMissionMS.Business.Features.Tasks.Services;
 
 public interface ITaskCommandService
 {
-    Task<TaskCommandResult> UpdateAsync(Guid id, Guid userId, string floor, UpdateTaskRequest request, CancellationToken cancellationToken = default);
-    Task<TaskCommandResult> CancelAsync(Guid id, Guid userId, string floor, CancelTaskRequest request, CancellationToken cancellationToken = default);
-    Task<TaskCommandResult> RedeliverAsync(Guid id, Guid userId, string floor, CancellationToken cancellationToken = default);
+    Task<TaskCommandResult> UpdateAsync(string code, Guid userId, string floor, UpdateTaskRequest request, CancellationToken cancellationToken = default);
+    Task<TaskCommandResult> CancelAsync(string code, Guid userId, string floor, CancelTaskRequest request, CancellationToken cancellationToken = default);
+    Task<TaskCommandResult> RedeliverAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default);
 }
 
-public sealed class TaskCommandResult
+/// <summary>MaxQuantity and Unit describe one compartment and come with QuantityInvalid.</summary>
+public sealed record TaskCommandResult(bool Changed, TaskCommandError? Error = null, int MaxQuantity = 0, string? Unit = null)
 {
-    private TaskCommandResult(TaskActionResponse? response, TaskCommandError? error) { Response = response; Error = error; }
-    public TaskActionResponse? Response { get; }
-    public TaskCommandError? Error { get; }
-    public bool IsSuccess => Response is not null;
-    public static TaskCommandResult Success(TaskActionResponse response) => new(response, null);
-    public static TaskCommandResult Failure(TaskCommandError error) => new(null, error);
+    public bool IsSuccess => Error is null;
+    public static TaskCommandResult Failure(TaskCommandError error) => new(false, error);
 }
 
-public enum TaskCommandError { InvalidRequest, NotFound, FloorForbidden, NotPending, CargoNotReturned, ItemConfigurationInvalid }
+public enum TaskCommandError
+{
+    NotFound, FloorForbidden, NotPending, NotCancellable, NotFailed, CargoOnRobot,
+    QuantityInvalid, PriorityInvalid, DeadlineInvalid, DeadlinePassed, NoteTooLong
+}

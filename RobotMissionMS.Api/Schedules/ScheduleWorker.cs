@@ -1,5 +1,6 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Api.Realtime;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Schedules.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -7,68 +8,69 @@ using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Api.Schedules;
 
-public sealed class ScheduleWorker(IServiceScopeFactory scopes, ILogger<ScheduleWorker> logger) : BackgroundService
+/// <summary>
+/// Runs recurring schedules on time (runSchedule of engine.js). A slot that passed while the API was off is not run late: only slots from
+/// the start of the worker on. A run without a robot keeps waiting for the first free one, also after SCHEDULE_LATE (E1), until the day ends.
+/// </summary>
+public sealed class ScheduleWorker(IServiceScopeFactory scopes, TimeProvider clock, ILogger<ScheduleWorker> logger) : BackgroundService
 {
+    private static readonly TimeSpan StartGrace = TimeSpan.FromMinutes(1);
+    private readonly DateTime startedAt = clock.GetUtcNow().UtcDateTime;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await ProcessAsync(stoppingToken); }
+            try { await RunOnceAsync(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { logger.LogError(ex, "Schedule worker cycle failed."); }
             await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
         }
     }
 
-    private async Task ProcessAsync(CancellationToken ct)
+    public async Task RunOnceAsync(CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
         var processor = scope.ServiceProvider.GetRequiredService<ScheduleRunProcessor>();
-        var now = DateTime.UtcNow;
+        var now = clock.GetUtcNow().UtcDateTime;
         var maxWaitMinutes = await GetMaxWaitMinutesAsync(db, ct);
-        var local = ToVietnamTime(now);
+        var local = VietnamTime.Local(now);
+        var today = VietnamTime.StartOfDay(now);
+        var weekday = local.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)local.DayOfWeek;
+        var time = TimeOnly.FromTimeSpan(local.TimeOfDay);
 
         var schedules = await db.MissionSchedules
-            .Include(x => x.MissionType)
+            .Include(x => x.MissionType).Include(x => x.Zone)
             .Include(x => x.MissionScheduleStops).ThenInclude(x => x.Location)
-            .Where(x => x.IsActive && x.DeletedAt == null
-                && x.DaysOfWeek.Contains((int)local.DayOfWeek == 0 ? 7 : (int)local.DayOfWeek)
-                && x.RunTime <= TimeOnly.FromDateTime(local))
+            .Where(x => x.IsActive && x.DeletedAt == null && x.DaysOfWeek.Contains(weekday) && x.RunTime <= time)
             .ToListAsync(ct);
 
+        var changed = false;
         foreach (var schedule in schedules)
         {
-            var slot = new DateTime(local.Year, local.Month, local.Day, schedule.RunTime.Hour, schedule.RunTime.Minute, 0, DateTimeKind.Unspecified);
-            var scheduledFor = TimeZoneInfo.ConvertTimeToUtc(slot, VietnamTimeZone());
-            var run = await db.MissionScheduleRuns.SingleOrDefaultAsync(
-                x => x.ScheduleId == schedule.Id && !x.IsManual && x.ScheduledFor == scheduledFor, ct);
+            var scheduledFor = today + schedule.RunTime.ToTimeSpan();
+            if (scheduledFor < startedAt - StartGrace) continue;
+            if (await db.MissionScheduleRuns.AnyAsync(x => x.ScheduleId == schedule.Id && !x.IsManual && x.ScheduledFor == scheduledFor, ct)) continue;
 
-            if (run is null)
-            {
-                run = new MissionScheduleRun
-                {
-                    Id = Guid.NewGuid(),
-                    ScheduleId = schedule.Id,
-                    ScheduledFor = scheduledFor,
-                    Status = ScheduleRunStatus.WaitingForRobot,
-                    CreatedAt = now,
-                    RouteSnapshot = JsonSerializer.Serialize(new
-                    {
-                        missionTypeCode = schedule.MissionType.Code,
-                        floor = schedule.ZoneId,
-                        stops = schedule.MissionScheduleStops.OrderBy(x => x.Seq).Select(x => new { x.Seq, code = x.Location.Code })
-                    })
-                };
-                db.MissionScheduleRuns.Add(run);
-                db.ActivityLogs.Add(new ActivityLog { Timestamp = now, Action = "SCHEDULE_RUN_CREATED", TargetObject = $"ScheduleRun:{run.Id:D}" });
-                await db.SaveChangesAsync(ct);
-            }
+            // A disabled type or a floor without points does not run; SC-15 shows why (runSchedule of engine.js).
+            var run = ScheduleService.NewRun(schedule, scheduledFor, now, manual: false);
+            db.MissionScheduleRuns.Add(run);
+            db.ActivityLogs.Add(new ActivityLog { Timestamp = now, Action = "SCHEDULE_RUN_CREATED", TargetObject = $"ScheduleRun:{run.Id:D}" });
+            await db.SaveChangesAsync(ct);
+            changed = true;
         }
+
+        // A run of an earlier day that never got a robot is dropped: the next slot runs instead.
+        await db.MissionScheduleRuns
+            .Where(x => (x.Status == ScheduleRunStatus.WaitingForRobot || x.Status == ScheduleRunStatus.Late) && x.ScheduledFor < today)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, ScheduleRunStatus.Cancelled).SetProperty(x => x.FailureReason, "EXPIRED")
+                .SetProperty(x => x.CompletedAt, now).SetProperty(x => x.LastEvaluatedAt, now), ct);
 
         // Includes manual runs created through POST /schedules/{id}/run, which must be dispatched too.
         var waitingRunIds = await db.MissionScheduleRuns
-            .Where(x => x.Status == ScheduleRunStatus.WaitingForRobot && x.Schedule.DeletedAt == null)
+            .Where(x => (x.Status == ScheduleRunStatus.WaitingForRobot || x.Status == ScheduleRunStatus.Late) && x.Schedule.DeletedAt == null)
+            .OrderBy(x => x.ScheduledFor)
             .Select(x => x.Id)
             .ToListAsync(ct);
 
@@ -76,7 +78,9 @@ public sealed class ScheduleWorker(IServiceScopeFactory scopes, ILogger<Schedule
         {
             var result = await processor.EvaluateAsync(runId, maxWaitMinutes, now, ct);
             logger.LogDebug("Schedule run {RunId} evaluated as {Result}", runId, result);
+            changed |= result == ScheduledRouteDispatchResult.Created;
         }
+        if (changed) await scope.ServiceProvider.GetRequiredService<ScheduleChangeNotifier>().ChangedAsync(null);
     }
 
     private static async Task<int> GetMaxWaitMinutesAsync(RobotMissionDbContext db, CancellationToken ct)
@@ -84,13 +88,5 @@ public sealed class ScheduleWorker(IServiceScopeFactory scopes, ILogger<Schedule
         var configured = await db.SystemSettings.Where(x => x.Key == "Schedule.MaxWaitMinutes")
             .Select(x => x.Value).SingleOrDefaultAsync(ct);
         return int.TryParse(configured, out var value) && value > 0 ? value : 15;
-    }
-
-    private static DateTime ToVietnamTime(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(utc, VietnamTimeZone());
-
-    private static TimeZoneInfo VietnamTimeZone()
-    {
-        try { return TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"); }
-        catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh"); }
     }
 }

@@ -1,18 +1,21 @@
+using System.IdentityModel.Tokens.Jwt;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
 using RobotMissionMS.Api.Authorization;
+using RobotMissionMS.Api.Contracts;
+using RobotMissionMS.Api.Imports;
+using RobotMissionMS.Api.Realtime;
+using RobotMissionMS.Business.Features.Catalog.DTOs;
+using RobotMissionMS.Business.Features.Catalog.Services;
 using RobotMissionMS.Business.Features.Items.DTOs;
 using RobotMissionMS.Business.Features.Items.Services;
-using RobotMissionMS.Api.Contracts;
 
 namespace RobotMissionMS.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/items")]
 [Authorize]
-public sealed class ItemsController(IItemCatalogService itemCatalogService) : ControllerBase
+public sealed class ItemsController(IItemCatalogService itemCatalogService, ICatalogAdminService admin, CatalogChangeNotifier changes) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType(typeof(FrontendItemsResponse), StatusCodes.Status200OK)]
@@ -21,65 +24,42 @@ public sealed class ItemsController(IItemCatalogService itemCatalogService) : Co
     {
         var result = await itemCatalogService.GetItemsAsync(query, cancellationToken);
         return result.IsSuccess
-            ? Ok(result.Response!.ToFrontendItems())
-            : Problem(type: "ITEMS_INVALID_QUERY", title: "The item query is invalid.", statusCode: StatusCodes.Status400BadRequest);
+            ? Ok(result.Response!.ToFrontendItems(ExcelImportParser.CurrentTemplateVersion))
+            : FrontendProblems.Validation.ToResult();
     }
 
+    /// <summary>A new item of a batch mission type; capPerSlot × kg must fit the load per slot of its robot type.</summary>
     [HttpPost]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
-    public async Task<ActionResult<ItemResponse>> CreateItem([FromBody] CreateItemRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> CreateItem([FromBody] SaveItemRequest request, CancellationToken cancellationToken)
     {
         if (!TryGetUserId(out var userId)) return Unauthorized();
-        var result = await itemCatalogService.CreateAsync(userId, request, cancellationToken);
-        if (result.IsSuccess) return Created($"/api/v1/items/{result.Response!.Code}", result.Response);
-        return result.Error switch
-        {
-            CreateItemError.InvalidRequest => Problem(type: "ITEMS_INVALID_REQUEST", title: "The item request is invalid.", statusCode: 400),
-            CreateItemError.DuplicateCode => Problem(type: "ITEMS_DUPLICATE_CODE", title: "The item code already exists.", statusCode: 409),
-            CreateItemError.MissionTypeNotFound => Problem(type: "MISSION_TYPES_NOT_FOUND", title: "The mission type was not found.", statusCode: 400),
-            CreateItemError.MissionTypeInactive => Problem(type: "MISSION_TYPES_INACTIVE", title: "The mission type is inactive.", statusCode: 409),
-            CreateItemError.RobotLoadNotConfigured => Problem(type: "ROBOT_TYPES_LOAD_NOT_CONFIGURED", title: "The mission type robot load has not been configured.", statusCode: 409),
-            CreateItemError.CapacityExceeded => Problem(type: "ITEMS_CAPACITY_INVALID", title: "The item capacity data is invalid or exceeds the robot slot load.", statusCode: 400),
-            _ => throw new InvalidOperationException("Item service returned an invalid create result.")
-        };
+        return await DoneAsync(await admin.CreateItemAsync(userId, request, DateTime.UtcNow, cancellationToken), StatusCodes.Status201Created);
     }
 
+    /// <summary>saveItem of engine.js. The code and the mission type never change; tasks already created keep their quantities.</summary>
     [HttpPut("{code}")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
-    public async Task<ActionResult<ItemResponse>> UpdateItem(string code, [FromBody] UpdateItemRequest request,
-        CancellationToken cancellationToken)
+    public async Task<IActionResult> UpdateItem(string code, [FromBody] SaveItemRequest request, CancellationToken cancellationToken)
     {
         if (!TryGetUserId(out var userId)) return Unauthorized();
-        var result = await itemCatalogService.UpdateAsync(userId, code, request, cancellationToken);
-        if (result.IsSuccess) return Ok(result.Response);
-        return result.Error switch
-        {
-            UpdateItemError.InvalidRequest => Problem(type: "ITEMS_INVALID_REQUEST", title: "The item request is invalid.", statusCode: 400),
-            UpdateItemError.NotFound => Problem(type: "ITEMS_NOT_FOUND", title: "The item was not found.", statusCode: 404),
-            UpdateItemError.MissionTypeNotFound => Problem(type: "MISSION_TYPES_NOT_FOUND", title: "The mission type was not found.", statusCode: 400),
-            UpdateItemError.MissionTypeInactive => Problem(type: "MISSION_TYPES_INACTIVE", title: "The mission type is inactive.", statusCode: 409),
-            UpdateItemError.RobotLoadNotConfigured => Problem(type: "ROBOT_TYPES_LOAD_NOT_CONFIGURED", title: "The mission type robot load has not been configured.", statusCode: 409),
-            UpdateItemError.CapacityExceeded => Problem(type: "ITEMS_CAPACITY_INVALID", title: "The item capacity data is invalid or exceeds the robot slot load.", statusCode: 400),
-            UpdateItemError.MissionTypeChangeNotAllowed => Problem(type: "ITEMS_MISSION_TYPE_CHANGE_NOT_ALLOWED", title: "The mission type cannot change after the item has been used.", statusCode: 409),
-            _ => throw new InvalidOperationException("Item service returned an invalid update result.")
-        };
+        return await DoneAsync(await admin.UpdateItemAsync(userId, code, request, DateTime.UtcNow, cancellationToken));
     }
 
     [HttpPatch("{code}/status")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
-    public async Task<ActionResult<ItemResponse>> UpdateStatus(string code, [FromBody] UpdateItemStatusRequest request,
-        CancellationToken cancellationToken)
+    public async Task<IActionResult> UpdateStatus(string code, [FromBody] SetActiveRequest request, CancellationToken cancellationToken)
     {
         if (!TryGetUserId(out var userId)) return Unauthorized();
-        var result = await itemCatalogService.UpdateStatusAsync(userId, code, request, cancellationToken);
-        if (result.IsSuccess) return Ok(result.Response);
-        return result.Error switch
-        {
-            UpdateItemStatusError.InvalidRequest => Problem(type: "ITEMS_INVALID_STATUS_REQUEST", title: "The item status request is invalid.", statusCode: 400),
-            UpdateItemStatusError.NotFound => Problem(type: "ITEMS_NOT_FOUND", title: "The item was not found.", statusCode: 404),
-            _ => throw new InvalidOperationException("Item service returned an invalid status result.")
-        };
+        return await DoneAsync(await admin.SetItemActiveAsync(userId, code, request.Active, DateTime.UtcNow, cancellationToken));
     }
 
-    private bool TryGetUserId(out Guid userId) => Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out userId);
+    private async Task<IActionResult> DoneAsync(CatalogWriteResult<ItemSaved> result, int status = StatusCodes.Status200OK)
+    {
+        if (!result.IsSuccess) return FrontendProblems.From(result).ToResult();
+        if (result.Response!.Changed) await changes.ChangedAsync("items");
+        return StatusCode(status, new FrontendItemUpdated(result.Response.Item.ToFrontendItem(), result.Response.Item.IsActive, result.Response.Changed));
+    }
+
+    private bool TryGetUserId(out Guid userId) => Guid.TryParse(User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, out userId);
 }

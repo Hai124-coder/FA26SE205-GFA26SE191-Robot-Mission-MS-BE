@@ -1,17 +1,11 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace RobotMissionMS.Business.Features.Users.DTOs;
 
+/// <summary>Checked by UserService. Floor is ignored unless the role is OPERATOR.</summary>
 public sealed class UpdateUserRequest
 {
-    [Required]
-    [StringLength(200)]
-    public string FullName { get; init; } = string.Empty;
+    public string? FullName { get; init; }
 
-    [Required]
-    [StringLength(50)]
-    public string Role { get; init; } = string.Empty;
+    public string? Role { get; init; }
 
-    [StringLength(20)]
     public string? Floor { get; init; }
 }

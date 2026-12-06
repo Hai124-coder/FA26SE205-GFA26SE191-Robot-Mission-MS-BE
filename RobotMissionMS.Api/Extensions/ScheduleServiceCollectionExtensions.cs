@@ -5,12 +5,13 @@ namespace RobotMissionMS.Api.Extensions;
 
 public static class ScheduleServiceCollectionExtensions
 {
-    public static IServiceCollection AddScheduleServices(this IServiceCollection services)
+    public static IServiceCollection AddScheduleServices(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<IScheduleService, ScheduleService>();
         services.AddScoped<ScheduledRouteDispatchService>();
         services.AddScoped<ScheduleRunProcessor>();
-        services.AddHostedService<ScheduleWorker>();
+        if (configuration.GetValue("Schedules:Enabled", true))
+            services.AddHostedService<ScheduleWorker>();
         return services;
     }
 }

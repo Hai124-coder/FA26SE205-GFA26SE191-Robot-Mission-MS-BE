@@ -29,7 +29,7 @@ Payload tạo/sửa chuẩn:
   "floor": "F2",
   "daysOfWeek": [1, 2, 3, 4, 5],
   "runTime": "08:00",
-  "stops": ["F2-WASTE-01", "F2-WASTE-02", "F2-WASTE-STATION"],
+  "stops": ["F2-WP-1", "F2-WP-2", "F2-WASTE"],
   "isActive": true
 }
 ```
@@ -83,7 +83,7 @@ không đổi route của run hoặc mission đã sinh. Các trạng thái:
 | `MISSION_CREATED` | Đã tạo mission schedule; dispatcher sẽ lập trip/phát lệnh theo luồng hiện có |
 | `LATE` | Đợi robot quá `Schedule.MaxWaitMinutes`, E1 đã được tạo |
 | `FAILED` | Không thể tạo run/mission do dữ liệu không còn hợp lệ |
-| `CANCELLED` | Run thủ công bị huỷ trước khi tạo mission |
+| `CANCELLED` | Run thủ công bị huỷ trước khi tạo mission, hoặc run `WAITING_FOR_ROBOT`/`LATE` của ngày trước (`FailureReason = EXPIRED`) |
 
 Một automatic run định danh bởi cặp `(ScheduleId, ScheduledForUtc)` và phải
 có unique constraint. Worker được phép chạy lặp hoặc khởi động lại nhưng chỉ
@@ -100,7 +100,14 @@ Worker xử lý một slot đến hạn như sau:
    chốt; run chuyển `MISSION_CREATED`.
 4. Nếu chưa có robot, giữ `WAITING_FOR_ROBOT` và thử lại ở chu kỳ sau.
 5. Khi vượt `Schedule.MaxWaitMinutes`, chuyển `LATE` và tạo đúng một incident
-   `E1 / SCHEDULE_LATE` gắn với run. E1 không được tạo lại ở các lần quét sau.
+   `E1 / SCHEDULE_LATE` gắn với run (qua `IIncidentCommandService`, có toast). E1 không được tạo lại ở các lần quét sau.
+6. Run `LATE` vẫn được xét tới hết ngày Việt Nam (docs/03 E1: chờ robot rảnh đầu tiên); có robot thì tạo mission như bước 3.
+   Sang ngày mới, run `WAITING_FOR_ROBOT`/`LATE` còn lại thành `CANCELLED`, `EXPIRED`.
+
+Không chạy bù (phiên 6c): worker chỉ tạo run cho slot từ lúc nó khởi động (trừ 1 phút); giờ đã qua khi backend tắt thì bỏ qua,
+giống mock. Mission của lịch gom rác và lau hành lang tạo chuyến `WASTE`/`CLEAN` (ROUTE_POINT) và outbox `DISPATCH_TRIP` có
+`commandId`. Toast: "Tới giờ: {robot} bắt đầu …", "Lịch {mã}: robot chưa sẵn sàng, chờ tối đa {n} phút" (lần xét đầu).
+`Schedules:Enabled` mặc định bật; `dev-up.ps1` không còn tắt nó.
 
 `POST /schedules/{id}/run` yêu cầu header `Idempotency-Key`, tạo run thủ công
 ngay và không làm thay đổi `nextRunAt` của lịch lặp. Khi schedule đang có run
@@ -142,7 +149,7 @@ nhất trước và gồm robot, station, các mốc thời gian, pin đầu/cu�
 
 ## 5. Ranh giới tích hợp hiện tại
 
-Backend schedule có thể tạo mission và charging service có thể quản lý session
-bằng fixture/service test. Xác nhận robot đã vào/rời cổng, pin đầu/cuối thực tế
-và lệnh robot về sạc sẽ được nhận từ MQTT state khi broker/Webots sẵn sàng.
-Không được giả vờ đã nhận các sự kiện này khi MQTT đang tắt.
+Phiên sạc theo MQTT state (`ChargingSessionService.FollowRobotAsync`): `CHARGING` → phiên bắt đầu; sau đó `IDLE` → `COMPLETED`,
+robot `AVAILABLE`. Nút Sạc và sự cố "về sạc" gửi lệnh `CHARGE` (`docs/mqtt-webots-contract.md` mục 5): robot giữ `CHARGING` trong DB
+suốt đường về, phiên QUEUED bỏ qua `IDLE`, `RETURNING`, `ERROR` cho tới khi robot báo `CHARGING`. Không có lệnh CHARGE (MQTT tắt,
+test) thì giữ cách cũ: `IDLE` kết thúc phiên ngay. Không được giả vờ đã nhận các sự kiện này khi MQTT đang tắt.

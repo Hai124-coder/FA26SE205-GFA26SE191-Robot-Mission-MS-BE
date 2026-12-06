@@ -1,19 +1,14 @@
 using System.ComponentModel.DataAnnotations;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
-using ClosedXML.Excel;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Development;
 using RobotMissionMS.Api.Imports;
-using RobotMissionMS.Business.Features.Incidents;
-using RobotMissionMS.Business.Features.Incidents.DTOs;
-using RobotMissionMS.Business.Features.Incidents.Services;
-using RobotMissionMS.DataAccess.Enums;
-using RobotMissionMS.DataAccess.Persistence;
+using RobotMissionMS.Api.Mqtt;
+using RobotMissionMS.Business.Features.Requests.Services;
 
 namespace RobotMissionMS.Api.Controllers;
 
@@ -24,45 +19,30 @@ namespace RobotMissionMS.Api.Controllers;
 public sealed class DevelopmentController(
     IWebHostEnvironment environment,
     DevelopmentFixtureState state,
-    RobotMissionDbContext db,
-    IIncidentCommandService incidents,
-    IImportTemplateService imports) : ControllerBase
+    DevelopmentScenarios scenarios,
+    IImportService imports,
+    MqttMessageLog mqtt) : ControllerBase
 {
     [HttpGet("state")]
     public IActionResult GetState() => DevelopmentOnly() ?? Ok(state.Get());
 
     [HttpPatch("state")]
-    [Authorize(Policy = AuthPolicies.OperatorOnly)]
     public IActionResult SetState([FromBody] DevelopmentStatePatch patch) => DevelopmentOnly() ?? Ok(state.Update(patch));
 
+    /// <summary>Màn Tin nhắn MQTT: the 80 newest messages taken from the broker; the periodic robot state only with includeState.</summary>
+    [HttpGet("mqtt-messages")]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
+    public IActionResult MqttMessages([FromQuery] bool includeState = false) =>
+        DevelopmentOnly() ?? Ok(new FrontendMqttMessagesResponse(mqtt.Recent(FrontendMqttMessagesResponse.Limit, includeState).Select(entry => entry.ToFrontend()).ToList()));
+
+    /// <summary>Khung "Giả lập tình huống": scenarios by group, robots in the needed state, hint and the table of the document.</summary>
     [HttpGet("scenarios")]
+    [Authorize(Policy = AuthPolicies.OperatorOnly)]
     public async Task<IActionResult> Scenarios([FromQuery] string? code, CancellationToken cancellationToken)
     {
         if (DevelopmentOnly() is { } denied) return denied;
-        var selected = IncidentContract.Rules.ContainsKey(code ?? string.Empty) ? code!.ToUpperInvariant() : "B2";
-        if (!IncidentContract.Rules.ContainsKey(selected)) selected = IncidentContract.Rules.Keys.First();
-        var floor = OperatorFloor();
-        var robotQuery = db.Robots.AsNoTracking().Include(robot => robot.Zone).AsQueryable();
-        if (floor is not null) robotQuery = robotQuery.Where(robot => robot.Zone.Code == floor);
-        var robots = await robotQuery.OrderBy(robot => robot.RobotCode).ToListAsync(cancellationToken);
-        var rule = IncidentContract.Rules[selected];
-        var needsRobot = rule.Category == AlertCategory.Robot || rule.Category == AlertCategory.Mission;
-        var ready = needsRobot ? robots.Select(robot => new { id = robot.RobotCode, label = $"{robot.RobotCode} · {robot.Zone.Code} · {robot.State}" }).ToList() : [];
-        return Ok(new
-        {
-            scenario = selected,
-            groups = new[]
-            {
-                new { label = "Vận hành", items = IncidentContract.Rules.Values.Where(rule => rule.ScenarioCode.StartsWith("A") || rule.ScenarioCode.StartsWith("B")).Select(rule => new { code = rule.ScenarioCode, label = rule.AlertType }).ToList() },
-                new { label = "Hệ thống", items = IncidentContract.Rules.Values.Where(rule => rule.ScenarioCode.StartsWith("E")).Select(rule => new { code = rule.ScenarioCode, label = rule.AlertType }).ToList() }
-            },
-            needsRobot,
-            autoLabel = "Tự chọn robot",
-            ready,
-            forward = Array.Empty<object>(),
-            hint = needsRobot ? "Chọn một robot của tầng hiện tại hoặc để Backend tự chọn." : "Tình huống hệ thống không cần robot.",
-            docRows = IncidentContract.Rules.Values.Select(rule => new { code = rule.ScenarioCode, name = rule.AlertType, state = "Có thể tạo", tone = "accent", how = "Tạo fixture trong môi trường Development." }).ToList()
-        });
+        if (OperatorFloor() is not { } floor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        return Ok(await scenarios.DescribeAsync(code, floor, cancellationToken));
     }
 
     [HttpPost("scenarios")]
@@ -70,26 +50,11 @@ public sealed class DevelopmentController(
     public async Task<IActionResult> CreateScenario([FromBody] DevelopmentScenarioRequest request, CancellationToken cancellationToken)
     {
         if (DevelopmentOnly() is { } denied) return denied;
-        if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var actorId) || OperatorFloor() is not { } floor)
-            return Unauthorized();
-        if (!IncidentContract.Rules.ContainsKey(request.Code ?? string.Empty)) return Problem(type: "DEV_SCENARIO_NOT_FOUND", statusCode: 400);
-
-        var rule = IncidentContract.Rules[request.Code!.Trim()];
-        var robot = await db.Robots.AsNoTracking().Include(value => value.Zone)
-            .Where(value => value.Zone.Code == floor && (string.IsNullOrWhiteSpace(request.RobotId) || value.RobotCode == request.RobotId))
-            .OrderBy(value => value.RobotCode).FirstOrDefaultAsync(cancellationToken);
-        if ((rule.Category == AlertCategory.Robot || rule.Category == AlertCategory.Mission) && robot is null)
-            return Problem(type: "DEV_SCENARIO_ROBOT_NOT_FOUND", statusCode: 409);
-        var zoneId = robot?.ZoneId ?? await db.Zones.AsNoTracking().Where(zone => zone.Code == floor).Select(zone => (Guid?)zone.Id).SingleOrDefaultAsync(cancellationToken);
-        var created = await incidents.CreateAsync(actorId, new CreateIncidentRequest
-        {
-            ScenarioCode = rule.ScenarioCode,
-            Message = $"Development scenario {rule.ScenarioCode} created from the API fixture.",
-            ZoneId = zoneId,
-            RobotId = robot?.Id
-        }, cancellationToken);
-        if (!created.IsSuccess) return Problem(type: $"DEV_SCENARIO_{created.Error}", statusCode: 409);
-        return Ok(new { incidentId = created.Response!.AlertId.ToString("D"), messages = new[] { $"Đã tạo tình huống {rule.ScenarioCode}." } });
+        if (OperatorFloor() is not { } floor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        if (!DevelopmentScenarios.Exists(request.Code?.Trim())) return new FrontendProblem(400, "VALIDATION", "Không có tình huống này").ToResult();
+        var userId = Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+        var (incidentId, messages) = await scenarios.RunAsync(request.Code!.Trim(), request.RobotId?.Trim(), userId, floor, cancellationToken);
+        return Ok(new { incidentId, messages = messages.Select(item => new { message = item.Message, kind = item.Kind }).ToList() });
     }
 
     [HttpPost("~/api/v1/imports/sample")]
@@ -97,35 +62,24 @@ public sealed class DevelopmentController(
     public async Task<IActionResult> CreateImportSample(CancellationToken cancellationToken)
     {
         if (DevelopmentOnly() is { } denied) return denied;
-        if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) || OperatorFloor() is not { } floor) return Unauthorized();
-        var department = await db.Locations.AsNoTracking().Include(location => location.Zone)
-            .Where(location => location.IsActive && location.Kind == LocationKind.Dept && location.Zone.Code == floor).OrderBy(location => location.Code).FirstOrDefaultAsync(cancellationToken);
-        if (department is null) return Problem(type: "DEV_SAMPLE_DEPARTMENT_NOT_FOUND", statusCode: 409);
-        var item = await db.Items.AsNoTracking().Include(value => value.MissionType).ThenInclude(type => type.MissionTypePickupLocations)
-            .Where(value => value.IsActive && value.MissionType.IsActive && value.MissionType.Mode == MissionMode.Batch && value.MissionType.MissionTypePickupLocations.Any(link => link.ZoneId == department.ZoneId))
-            .OrderBy(value => value.Code).FirstOrDefaultAsync(cancellationToken);
-        if (item is null) return Problem(type: "DEV_SAMPLE_ITEM_NOT_FOUND", statusCode: 409);
-        var content = await imports.CreateAsync(cancellationToken);
-        using var workbook = new XLWorkbook(new MemoryStream(content));
-        var sheet = workbook.Worksheet("YeuCau");
-        for (var row = 5; row < 15; row++)
-        {
-            sheet.Cell(row, 1).Value = $"YC-DEMO-{DateTime.UtcNow:HHmmss}-{row}";
-            sheet.Cell(row, 2).Value = department.Code;
-            sheet.Cell(row, 3).Value = item.Code;
-            sheet.Cell(row, 4).Value = 1;
-            sheet.Cell(row, 5).Value = "NORMAL";
-            sheet.Cell(row, 6).Value = string.Empty;
-            sheet.Cell(row, 7).Value = "Development sample";
-        }
-        await using var output = new MemoryStream();
-        workbook.SaveAs(output); output.Position = 0;
-        var file = new FormFile(output, 0, output.Length, "file", "yeu-cau-mau-khoa.xlsx");
-        try { return Ok((await imports.ImportAsync(userId, floor, file, cancellationToken)).ToFrontendDraft()); }
-        catch (InvalidOperationException error) { return Problem(type: error.Message, statusCode: 400); }
+        if (OperatorFloor() is not { } floor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        var userId = Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+        var rows = SampleRows.Select((cells, index) => RequestRowRules.FromCells(index + 2, cells)).ToList();
+        var content = new ExcelImportFile(ExcelImportParser.CurrentTemplateVersion, rows);
+        return Ok((await imports.CreateDraftAsync(userId, floor, "yeu-cau-mau-khoa.xlsx", content, cancellationToken)).ToFrontend());
     }
 
-    private IActionResult? DevelopmentOnly() => environment.IsDevelopment() ? null : NotFound();
+    // SAMPLE_ROWS of engine.js.
+    private static readonly string[][] SampleRows =
+    [
+        ["YC-0101", "F2-WARD-A", "TH-AMOX", "45", "Cao", "10:30", "Đơn thuốc mới giường 12"], ["YC-0101", "F2-WARD-A", "VT-GAC", "100", "Cao", "10:30", ""],
+        ["YC-0102", "F2-PEDS", "TH-PARA", "20", "Thường", "", "Hạ sốt ca chiều"], ["YC-0103", "F2-ICU", "TH-NORA", "30", "Khẩn", "", "Thuốc vận mạch"],
+        ["YC-0104", "F2-ICU", "TH-NACL", "20", "Thường", "11:00", "Dịch truyền"], ["", "F2-SURG", "VT-TBANG", "25", "Cao", "", "Thay băng sau mổ"],
+        ["YC-0106", "F2-WARD-Z", "TH-PARA", "10", "Thường", "", "Gõ sai mã khoa"], ["YC-0107", "F2-CARD", "MAY-THO", "1", "Khẩn", "", "Máy thở (thiết bị lớn)"],
+        ["YC-0108", "F2-PEDS", "VT-GANG-S", "0", "Thường", "", ""], ["YC-0109", "F2-RESP", "TH-SALB", "6", "Thường", "08:00", "Hạn đã qua"]
+    ];
+
+    private IActionResult? DevelopmentOnly() => environment.IsDevelopment() ? null : FrontendProblems.NotFound.ToResult();
     private string? OperatorFloor() => User.FindFirstValue("rmms:floor");
 }
 

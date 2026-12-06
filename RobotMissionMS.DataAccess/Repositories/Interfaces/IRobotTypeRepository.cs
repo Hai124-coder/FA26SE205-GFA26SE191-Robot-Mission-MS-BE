@@ -3,7 +3,7 @@ namespace RobotMissionMS.DataAccess.Repositories.Interfaces;
 public interface IRobotTypeRepository
 {
     /// <summary>
-    /// Returns all robot types ordered by TypeCode.
+    /// Returns all robot types in catalogue order.
     /// </summary>
     Task<IReadOnlyList<RobotTypeRow>> GetAllAsync(CancellationToken cancellationToken = default);
 
@@ -52,4 +52,8 @@ public sealed record RobotTypeRow(
     decimal? MaxPayloadKg,
     decimal? SpeedMs,
     string? HomeStationType
-);
+)
+{
+    public string PayloadUnit { get; init; } = "kg";
+    public string? HomeLabel { get; init; }
+}

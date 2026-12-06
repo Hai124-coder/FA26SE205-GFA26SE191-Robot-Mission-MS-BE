@@ -1,75 +1,42 @@
-using RobotMissionMS.Business.Features.Requests.DTOs;
+using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Tasks.Services;
+using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
+using RobotMissionMS.DataAccess.Persistence;
 using RobotMissionMS.DataAccess.Repositories.Interfaces;
 
 namespace RobotMissionMS.Business.Features.Requests.Services;
 
-public sealed class RequestService(IRequestPreviewRepository repository, RequestValidationService validator) : IRequestService
+public sealed class RequestService(RobotMissionDbContext db, IRequestCatalogRepository catalog, MissionWriter writer, TimeProvider clock,
+    IMissionRealtimePublisher? realtime = null, IActivityRealtimePublisher? activityRealtime = null) : IRequestService
 {
-    public async Task<RequestCreateResult> CreateAsync(Guid operatorUserId, RequestPreviewRequest request,
-        CancellationToken cancellationToken = default)
+    public async Task<RequestRow> PreviewAsync(string floor, RequestRowInput input, CancellationToken cancellationToken = default) =>
+        RequestRowRules.Check(input, await catalog.GetAsync(cancellationToken), floor, clock.GetUtcNow().UtcDateTime);
+
+    public async Task<RequestCreateResult> CreateAsync(Guid userId, string floor, RequestRowInput input, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        var validation = await validator.ValidateAsync(operatorUserId, request, cancellationToken);
-        if (!validation.IsSuccess) return RequestCreateResult.Failure(validation.Error!.Value);
-        var data = validation.Data!;
-        var item = data.Item!;
-        var department = data.Department!;
-        var requestCode = $"YC-{Guid.NewGuid():N}"[..11].ToUpperInvariant();
-        var createdAt = TruncateToMicroseconds(DateTime.UtcNow);
-        var remaining = request.Quantity;
-        var missions = new List<ManualMissionCreateData>();
-        while (remaining > 0)
-        {
-            var quantity = Math.Min(remaining, item.MaxQtyPerSlot);
-            var slotNo = missions.Count + 1;
-            missions.Add(new ManualMissionCreateData($"NV-{requestCode[3..]}-{slotNo:D2}", quantity,
-                quantity * item.KgPerUnit!.Value, slotNo));
-            remaining -= quantity;
-        }
-        var zoneId = data.OperatorZoneId ?? throw new InvalidOperationException("Operator zone ID is missing after validation.");
-        var created = await repository.CreateManualRequestAsync(new ManualRequestCreateData(operatorUserId, zoneId, requestCode,
-            createdAt, validation.Priority!.Value, validation.DeadlineAt, validation.Note, department, item, missions), cancellationToken);
-        return RequestCreateResult.Success(ToResponse(created!));
+        var row = await PreviewAsync(floor, input, cancellationToken);
+        if (!row.IsValid) return new RequestCreateResult(row, null);
+
+        var now = clock.GetUtcNow().UtcDateTime;
+        var zoneId = row.Department!.ZoneId;
+        await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
+        var batch = new Batch { Id = Guid.NewGuid(), BatchCode = (await catalog.NextCodesAsync(PublicCode.Import, 1, cancellationToken))[0], ZoneId = zoneId,
+            Source = BatchSource.Manual, Status = BatchStatus.Committed, TotalRows = 1, AcceptedRows = 1, GeneratedMissions = row.Parts.Count,
+            CreatedByUserId = userId, CommittedByUserId = userId, CreatedAt = now, UpdatedAt = now, CommittedAt = now };
+        db.Batches.Add(batch);
+        var missions = await writer.AddAsync([row], batch, userId, now, cancellationToken);
+        var code = missions[0].RequestCode!;
+        var target = $"Request:{missions[0].RequestId:D};Code:{code}";
+        db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "MANUAL_REQUEST_CREATED", TargetObject = target, ZoneId = zoneId,
+            EventKind = "info", DisplayText = $"Operator tạo {missions.Count} nhiệm vụ ({code}): {row.Item!.Name} × {row.Parts.Sum()} {row.Item.Unit} → {row.Department.Name}" });
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        if (realtime is not null) await realtime.PublishQueueChangedAsync(floor, await db.CountWaitingAsync(zoneId, cancellationToken), cancellationToken);
+        if (activityRealtime is not null)
+            await activityRealtime.PublishAsync(floor, new ActivityRealtimeEvent(now, "MANUAL_REQUEST_CREATED", target, userId), cancellationToken);
+        return new RequestCreateResult(row, code);
     }
-
-    public async Task<RequestReadResult> GetByCodeAsync(string requestCode, bool operatorOnly, string? operatorFloor,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(requestCode) || requestCode.Length > 50) return RequestReadResult.Failure(RequestReadError.InvalidRequestCode);
-        var found = await repository.FindRequestByCodeAsync(requestCode.Trim(), cancellationToken);
-        if (found is null) return RequestReadResult.Failure(RequestReadError.NotFound);
-        if (operatorOnly && !string.Equals(found.FloorCode, operatorFloor, StringComparison.Ordinal))
-            return RequestReadResult.Failure(RequestReadError.FloorForbidden);
-        return RequestReadResult.Success(ToResponse(found));
-    }
-
-    private static DateTime TruncateToMicroseconds(DateTime timestamp) => new(timestamp.Ticks - timestamp.Ticks % 10, DateTimeKind.Utc);
-    private static RequestDetailResponse ToResponse(RequestDetailData value) => new()
-    {
-        RequestCode = value.RequestCode, Floor = value.FloorCode, FloorName = value.FloorName, Source = value.Source switch
-        {
-            BatchSource.Manual => "MANUAL", BatchSource.Import => "IMPORT", _ => throw new InvalidOperationException("Unknown request source.")
-        },
-        CreatedAt = new DateTimeOffset(value.CreatedAt), CreatedBy = value.CreatedByUsername, Note = value.Note,
-        Missions = value.Missions.Select(mission => new RequestMissionResponse
-        {
-            MissionCode = mission.MissionCode, Status = ToStatusCode(mission.Status), MissionType = mission.MissionType,
-            MissionTypeName = mission.MissionTypeName, PickupLocation = new RequestPreviewLocationResponse { Code = mission.FromLocationCode, Name = mission.FromLocationName },
-            Department = new RequestPreviewLocationResponse { Code = mission.ToLocationCode, Name = mission.ToLocationName },
-            ItemCode = mission.ItemCode, ItemName = mission.ItemName, Unit = mission.Unit, Packaging = mission.Packaging,
-            KgPerUnit = mission.KgPerUnit, WeightKg = mission.WeightKg, Quantity = mission.Quantity,
-            Priority = mission.Priority.ToString().ToUpperInvariant(),
-            DeadlineAt = mission.DeadlineAt is { } deadlineAt ? new DateTimeOffset(deadlineAt) : null, SlotNo = mission.SlotNo,
-            CreatedAt = new DateTimeOffset(mission.CreatedAt)
-        }).ToList()
-    };
-
-    private static string ToStatusCode(MissionStatus status) => status switch
-    {
-        MissionStatus.Pending => "PENDING", MissionStatus.Assigned => "ASSIGNED", MissionStatus.InProgress => "IN_PROGRESS",
-        MissionStatus.DeliveryFailed => "DELIVERY_FAILED", MissionStatus.Completed => "COMPLETED",
-        MissionStatus.CompletedByHuman => "COMPLETED_BY_HUMAN", MissionStatus.Rescheduled => "RESCHEDULED",
-        MissionStatus.Cancelled => "CANCELLED", _ => throw new InvalidOperationException("Unknown mission status.")
-    };
 }

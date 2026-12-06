@@ -1,83 +1,76 @@
-using System.ComponentModel.DataAnnotations;
+using RobotMissionMS.DataAccess.Enums;
 
 namespace RobotMissionMS.Business.Features.Incidents.DTOs;
 
-public sealed class IncidentListQuery
+/// <summary>GET /incidents of the mock: one tab of the list plus the counts of every tab and the statistics.</summary>
+public sealed class IncidentListResponse
 {
-    [Range(1, int.MaxValue)] public int Page { get; init; } = 1;
-    [Range(1, 100)] public int PageSize { get; init; } = 20;
-    [StringLength(100)] public string? Status { get; init; }
-    [StringLength(20)] public string? Filter { get; init; }
-    [StringLength(100)] public string? Category { get; init; }
-    [StringLength(50)] public string? Type { get; init; }
-    public Guid? RobotId { get; init; }
-    [StringLength(50)] public string? Floor { get; init; }
-    public DateTime? From { get; init; }
-    public DateTime? To { get; init; }
+    public required string Filter { get; init; }
+    public required IReadOnlyList<IncidentFilterCount> Filters { get; init; }
+    public required IReadOnlyList<IncidentSummaryResponse> Items { get; init; }
+    public string? DefaultId { get; init; }
+    public required IncidentStatsResponse Stats { get; init; }
 }
 
-public sealed class IncidentStatsQuery
-{
-    [StringLength(50)] public string? Floor { get; init; }
-    public DateTime? From { get; init; }
-    public DateTime? To { get; init; }
-}
+public sealed record IncidentFilterCount(string Key, int Count);
 
-public class IncidentListItemResponse
+public class IncidentSummaryResponse
 {
-    public required Guid Id { get; init; }
-    public string? ScenarioCode { get; init; }
+    public required string Id { get; init; }
     public required string Type { get; init; }
-    public required string Category { get; init; }
-    public required string Severity { get; init; }
-    public required string Status { get; init; }
-    public string? Phase { get; init; }
-    public string? CargoState { get; init; }
-    public string? Floor { get; init; }
-    public Guid? RobotId { get; init; }
+    public required AlertCategory Category { get; init; }
     public string? RobotCode { get; init; }
-    public Guid? TripId { get; init; }
-    public string? TripCode { get; init; }
-    public required string Message { get; init; }
-    public DateTimeOffset CreatedAt { get; init; }
-    public DateTimeOffset? ResolvedAt { get; init; }
+    public required bool Open { get; init; }
+    public required DateTime DetectedAt { get; init; }
+    public required AlertSeverity Severity { get; init; }
+    public required IncidentPhase Phase { get; init; }
+    public required IncidentCargoState Cargo { get; init; }
+    public bool AsFault { get; init; }
+    public bool SelfFailed { get; init; }
 }
 
-public sealed class IncidentDetailResponse : IncidentListItemResponse
+public sealed class IncidentDetailResponse : IncidentSummaryResponse
 {
-    public string? SuggestedAction { get; init; }
-    public string? ResolutionNote { get; init; }
+    public bool RobotExists { get; init; }
+    public DateTime? ResolvedAt { get; init; }
+    public string? Resolution { get; init; }
     public string? ResolvedBy { get; init; }
-    public IReadOnlyList<string> AllowedActions { get; init; } = [];
-    public IReadOnlyList<IncidentMissionResponse> Missions { get; init; } = [];
-    public IReadOnlyList<IncidentTimelineItemResponse> Timeline { get; init; } = [];
+    public IncidentAction? Proposal { get; init; }
+    public string? ProposalTarget { get; init; }
+    public int? ProposalTargetBattery { get; init; }
+    public bool HasSpare { get; init; }
+    public IReadOnlyList<IncidentAction> Options { get; init; } = [];
+    public IReadOnlyList<IncidentMissionResponse> Remaining { get; init; } = [];
+    public IReadOnlyList<string> StopsLeft { get; init; } = [];
+    public IReadOnlyList<IncidentTimelineResponse> Timeline { get; init; } = [];
+    /// <summary>Department where the robot stands (A1) or where the wrong compartment was emptied (A4).</summary>
+    public string? StopLocationCode { get; init; }
+    public string? StopLocationName { get; init; }
+    public string? PickupName { get; init; }
+    public string? HumanName { get; init; }
+    public DateTime? HumanSince { get; init; }
+    public int SelfTries { get; init; }
+    public DateTime? SelfNextTryAt { get; init; }
+    public IReadOnlyList<IncidentOperatorResponse> Operators { get; init; } = [];
+    public int HeartbeatTimeoutSeconds { get; init; }
 }
 
-public sealed class IncidentMissionResponse
-{
-    public required Guid Id { get; init; }
-    public required string MissionCode { get; init; }
-    public required string Status { get; init; }
-}
+public sealed record IncidentMissionResponse(string Code, string? DepartmentName, MissionPriority Priority, int? Slot, string? ItemName, int? Quantity, string? Unit);
+public sealed record IncidentTimelineResponse(DateTime At, string Text, string? Who);
+public sealed record IncidentOperatorResponse(string Name, int BusyWith, bool IsMe);
 
-public sealed class IncidentTimelineItemResponse
-{
-    public required Guid Id { get; init; }
-    public required string EventType { get; init; }
-    public string? Action { get; init; }
-    public string? FromPhase { get; init; }
-    public string? ToPhase { get; init; }
-    public string? Actor { get; init; }
-    public string? Note { get; init; }
-    public DateTimeOffset OccurredAt { get; init; }
-}
-
+/// <summary>Counts of the Supervisor KPIs (incStats of engine.js), over the incidents of the list.</summary>
 public sealed class IncidentStatsResponse
 {
-    public int OpenCount { get; init; }
-    public int ResolvedCount { get; init; }
-    public int ResolvedByOperatorCount { get; init; }
-    public int AutoResolvedCount { get; init; }
-    public double? AverageResolutionMinutes { get; init; }
-    public int HumanCompletedMissionCount { get; init; }
+    public int Open { get; init; }
+    public int? OldestOpenSeconds { get; init; }
+    public int Resolved { get; init; }
+    public int ByOperator { get; init; }
+    public int Auto { get; init; }
+    public double? AvgOperatorSeconds { get; init; }
+    public int DeliveredByHuman { get; init; }
+    public int Total { get; init; }
 }
+
+/// <summary>Someone sent by an Operator, drawn on the live map next to the robot (humanMarkers of the mock).</summary>
+public sealed record IncidentHumanMarker(string IncidentId, string Floor, string RobotCode, string Name, string? PickupCode);

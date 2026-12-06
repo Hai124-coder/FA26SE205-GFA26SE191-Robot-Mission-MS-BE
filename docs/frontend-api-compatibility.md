@@ -92,6 +92,8 @@ Acceptance: đăng nhập, refresh trang, first-password, đổi password, forgo
 
 ## 6. Nhóm 4 — Request, import và queue (P1)
 
+> Đã làm ở giai đoạn 5, phiên 5b: các dòng dưới đây khớp mock. Kết quả và phần còn lệch: `capstone-project/docs/06-hien-trang-tich-hop.md` mục 3.7.
+
 | Request FE | Response FE cần | Hiện trạng/gap |
 | --- | --- | --- |
 | `POST /requests/preview` | validation row: `valid,error,parts[]`, item/location/type fields | Endpoint có; compare/mapping must follow mock `rowDto`. |

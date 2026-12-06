@@ -22,12 +22,14 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
             from robot in db.Robots.AsNoTracking()
             join zone     in db.Zones.AsNoTracking()      on robot.ZoneId      equals zone.Id
             join robType  in db.RobotTypes.AsNoTracking() on robot.RobotTypeId equals robType.Id
+            where robot.DecommissionedAt == null
             select new
             {
                 robot.Id,
                 robot.RobotCode,
                 TypeCode    = robType.TypeCode,
                 TypeName    = robType.Name,
+                TypeOrder   = robType.SortOrder,
                 FloorCode   = zone.Code,
                 FloorName   = zone.Name,
                 robot.State,
@@ -36,9 +38,21 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
                 robot.CurrentX,
                 robot.CurrentY,
                 robot.LastHeartbeatAt,
+                HomeCode = robot.HomeChargingStation == null ? null : robot.HomeChargingStation.Location.Code,
+                HomeName = robot.HomeChargingStation == null ? null : robot.HomeChargingStation.Location.Name,
+                robType.Slots,
+                SuspendRequested = robot.SuspendRequestedAt != null,
+                robot.AwaitingFirstConnection,
+                robot.Note,
                 ActiveTripCode = db.Trips.AsNoTracking()
                     .Where(t => t.RobotId == robot.Id && activeTripStatuses.Contains(t.Status))
                     .Select(t => (string?)t.TripCode)
+                    .FirstOrDefault(),
+                // The incident of the robot on the live map (robotDto of the mock): the oldest one still open.
+                Incident = db.Alerts.AsNoTracking()
+                    .Where(a => a.RobotId == robot.Id && a.Status != AlertStatus.Resolved && a.Phase != null)
+                    .OrderBy(a => a.CreatedAt)
+                    .Select(a => new { a.AlertCode, a.AlertType, a.Phase })
                     .FirstOrDefault()
             };
 
@@ -55,7 +69,7 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
             query = query.Where(r => r.IsConnected == isConnected.Value);
 
         var rows = await query
-            .OrderBy(r => r.RobotCode)
+            .OrderBy(r => r.FloorCode).ThenBy(r => r.TypeOrder).ThenBy(r => r.RobotCode)
             .ToListAsync(cancellationToken);
 
         return rows.Select(r => new RobotListRow(
@@ -71,7 +85,16 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
             r.CurrentX,
             r.CurrentY,
             r.ActiveTripCode,
-            r.LastHeartbeatAt
+            r.LastHeartbeatAt,
+            r.HomeCode,
+            r.HomeName,
+            r.Slots,
+            r.SuspendRequested,
+            r.AwaitingFirstConnection,
+            r.Incident?.AlertCode,
+            r.Incident?.AlertType,
+            r.Incident?.Phase,
+            r.Note
         )).ToList();
     }
 
@@ -500,7 +523,7 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
     }
 
     private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginLifecycleTransactionAsync(CancellationToken ct) =>
-        db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
+        db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionWithRetryAsync(ct) : null;
 
     public async Task<CreateRobotRepositoryResult> CreateRobotAsync(
         string  robotCode,

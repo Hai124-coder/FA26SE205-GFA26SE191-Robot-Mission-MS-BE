@@ -23,7 +23,7 @@ public sealed class ChargingStationService(IChargingStationRepository repository
     {
         ArgumentNullException.ThrowIfNull(request);
         if (updatedByUserId == Guid.Empty || string.IsNullOrWhiteSpace(locationCode)
-            || !Validator.TryValidateObject(request, new ValidationContext(request), null, true))
+            || request.Capacity is < 1 or > 8)
             return UpdateChargingStationResult.Failure(UpdateChargingStationError.InvalidRequest);
 
         var matches = await repository.FindByLocationCodeAsync(locationCode.Trim(), cancellationToken);
@@ -32,7 +32,8 @@ public sealed class ChargingStationService(IChargingStationRepository repository
         var result = await repository.UpdateCapacityAsync(matches[0].Id, request.Capacity, updatedByUserId, DateTime.UtcNow,
             cancellationToken);
         if (result == ChargingStationCapacityUpdateResult.CapacityBelowActiveSessions)
-            return UpdateChargingStationResult.Failure(UpdateChargingStationError.CapacityBelowActiveSessions);
+            return UpdateChargingStationResult.Failure(UpdateChargingStationError.CapacityBelowActiveSessions,
+                (await repository.GetByIdAsync(matches[0].Id, cancellationToken))?.ChargingRobots.Count ?? 0);
 
         var row = await repository.GetByIdAsync(matches[0].Id, cancellationToken)
             ?? throw new InvalidOperationException("The charging station disappeared after its update.");

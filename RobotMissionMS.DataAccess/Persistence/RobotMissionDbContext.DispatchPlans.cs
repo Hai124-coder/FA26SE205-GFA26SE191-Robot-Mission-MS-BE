@@ -10,4 +10,6 @@ public partial class RobotMissionDbContext
     public virtual DbSet<DispatchPlanStop> DispatchPlanStops { get; set; }
     public virtual DbSet<DispatchPlanTask> DispatchPlanTasks { get; set; }
     public virtual DbSet<RobotCommandOutbox> RobotCommandOutbox { get; set; }
+    public virtual DbSet<RobotCompartment> RobotCompartments { get; set; }
+    public virtual DbSet<MissionDeliveryAttempt> MissionDeliveryAttempts { get; set; }
 }

@@ -2,53 +2,155 @@ using RobotMissionMS.DataAccess.Enums;
 
 namespace RobotMissionMS.Seeder;
 
+/// <summary>Values copied from the frontend (capstone-project/src/legacy/engine.js, docs/04). Frontend is the standard.</summary>
 internal static class ReferenceCatalog
 {
-    internal const string Marker = "RMMS development reference seed v1; prototype assumptions, not approved production data.";
+    /// <summary>Marker of the first seed (map v1). Do not change: it identifies data the seeder may replace.</summary>
+    internal const string LegacyMarker = "RMMS development reference seed v1; prototype assumptions, not approved production data.";
+    internal const string Marker = "RMMS reference seed v2; values from frontend engine.js.";
 
-    internal static readonly (string Code, string Name, string Mission, string Unit, int Capacity)[] Items =
+    internal sealed record RobotTypeSpec(string Code, string Name, int Slots, string ColorHex, string Description, int? LengthCm,
+        int? WidthCm, int? HeightCm, int? SlotLiters, decimal? SlotKg, decimal Payload, string PayloadUnit, decimal Speed, string StationType, string HomeLabel);
+
+    internal static readonly RobotTypeSpec[] RobotTypes =
     [
-        ("TH-PARA", "Paracetamol 500 mg", "MEDICINE_DELIVERY", "hộp", 30),
-        ("TH-AMOX", "Amoxicillin 500 mg", "MEDICINE_DELIVERY", "hộp", 30),
-        ("TH-CEFT", "Ceftriaxone 1 g", "MEDICINE_DELIVERY", "lọ", 60),
-        ("TH-NACL", "NaCl 0,9% 500 ml", "MEDICINE_DELIVERY", "chai", 8),
-        ("TH-INSU", "Insulin bút tiêm", "MEDICINE_DELIVERY", "bút", 20),
-        ("TH-NORA", "Noradrenalin 1 mg/ml", "MEDICINE_DELIVERY", "ống", 50),
-        ("TH-SALB", "Salbutamol khí dung", "MEDICINE_DELIVERY", "hộp", 20),
-        ("XN-MAU", "Ống mẫu máu", "SPECIMEN_TRANSPORT", "ống", 40),
-        ("XN-KHIMAU", "Ống khí máu (kèm đá)", "SPECIMEN_TRANSPORT", "ống", 10),
-        ("XN-NTIEU", "Lọ nước tiểu", "SPECIMEN_TRANSPORT", "lọ", 20),
-        ("VT-GANG-S", "Găng tay khám size S", "SUPPLY_DELIVERY", "hộp", 15),
-        ("VT-GANG-M", "Găng tay khám size M", "SUPPLY_DELIVERY", "hộp", 15),
-        ("VT-GAC", "Gạc vô khuẩn 10 × 10 cm", "SUPPLY_DELIVERY", "gói", 80),
-        ("VT-BOM5", "Bơm tiêm 5 ml", "SUPPLY_DELIVERY", "hộp", 10),
-        ("VT-TBANG", "Bộ dụng cụ thay băng", "SUPPLY_DELIVERY", "bộ", 20),
-        ("VT-KTRANG", "Khẩu trang y tế", "SUPPLY_DELIVERY", "hộp", 24)
+        new("MED_CART", "Xe thuốc", 4, "#2563EB", "Giao thuốc và chở mẫu xét nghiệm", 40, 30, 20, 24, 5m, 20m, "kg", 1.0m, "STANDARD", "Phòng thuốc"),
+        new("SUPPLY_CART", "Xe vật tư", 3, "#16A34A", "Giao vật tư y tế", 60, 40, 30, 72, 10m, 30m, "kg", 0.7m, "STANDARD", "Kho vật tư"),
+        new("WASTE_CART", "Xe gom rác", 0, "#D97706", "Gom rác theo lịch, không gom đồ vải bẩn", null, null, null, null, null, 40m, "kg", 0.7m, "STANDARD", "Trạm rác"),
+        new("CLEAN_BOT", "Robot lau hành lang", 0, "#9333EA", "Lau hành lang theo lịch", null, null, null, null, null, 12m, "L", 0.5m, "CLEAN", "Trạm CLEAN cuối hành lang")
     ];
 
-    internal static IEnumerable<(string Code, string Name, LocationKind Kind)> Locations(string floor)
+    internal sealed record MissionTypeSpec(string Code, string Name, string Robot, LocationKind? Pickup, int WaitSeconds, string Description);
+
+    internal static readonly MissionTypeSpec[] MissionTypes =
+    [
+        new("MEDICINE_DELIVERY", "Giao thuốc", "MED_CART", LocationKind.Pharmacy, 180, "Từ phòng thuốc tới các khoa"),
+        new("SUPPLY_DELIVERY", "Giao vật tư", "SUPPLY_CART", LocationKind.Storage, 300, "Từ kho vật tư tới các khoa"),
+        new("SPECIMEN_TRANSPORT", "Chở mẫu xét nghiệm", "MED_CART", LocationKind.Specimen, 120, "Từ phòng thu mẫu tới phòng xét nghiệm cùng tầng"),
+        new("WASTE_COLLECTION", "Gom rác", "WASTE_CART", null, 0, "Đi qua mọi điểm gom rác của tầng rồi về trạm rác"),
+        new("CORRIDOR_CLEANING", "Lau hành lang", "CLEAN_BOT", null, 0, "Đi qua mọi đoạn hành lang của tầng")
+    ];
+
+    internal sealed record ItemSpec(string Code, string Mission, string Name, string Unit, string Packaging, decimal Kg, int Capacity, string LimitNote)
     {
-        yield return ($"{floor}-PHARM", "Phòng thuốc", LocationKind.Pharmacy);
-        yield return ($"{floor}-STORE", "Kho vật tư", LocationKind.Storage);
-        if (floor == "F2") yield return ("F2-BLOOD", "Phòng lấy máu", LocationKind.Specimen);
-        var departments = floor == "F2"
-            ? new[] { ("WARD-A", "Khoa Nội A"), ("WARD-B", "Khoa Nội B"), ("PEDS", "Khoa Nhi"), ("ICU", "Hồi sức tích cực"), ("CARD", "Khoa Tim mạch"), ("LAB", "Phòng xét nghiệm"), ("SURG", "Khoa Ngoại tổng hợp"), ("RESP", "Khoa Hô hấp") }
-            : new[] { ("SURG-A", "Khoa Ngoại A"), ("SURG-B", "Khoa Ngoại B"), ("OBS", "Khoa Sản"), ("ENT", "Tai Mũi Họng"), ("ORTHO", "Chấn thương chỉnh hình"), ("OR", "Phòng mổ"), ("RECOV", "Phòng hồi tỉnh"), ("ENDO", "Phòng nội soi"), ("XRAY", "Chẩn đoán hình ảnh") };
-        foreach (var (code, name) in departments) yield return ($"{floor}-{code}", name, LocationKind.Dept);
-        yield return ($"{floor}-WASTE", "Trạm rác", LocationKind.WasteStation);
-        for (var i = 1; i <= 5; i++) yield return ($"{floor}-WASTE-{i:00}", $"Điểm gom rác {i}", LocationKind.WastePoint);
-        for (var i = 1; i <= 4; i++) yield return ($"{floor}-CORRIDOR-{i:00}", $"Đoạn hành lang {i}", LocationKind.Corridor);
-        yield return ($"{floor}-CHARGE-MED", "Trạm sạc xe thuốc", LocationKind.Charger);
-        yield return ($"{floor}-CHARGE-SUP", "Trạm sạc xe vật tư", LocationKind.Charger);
-        yield return ($"{floor}-CHARGE-WASTE", "Trạm sạc xe gom rác", LocationKind.Charger);
-        yield return ($"{floor}-CLEAN", "Trạm robot lau", LocationKind.CleanStation);
+        // Short reason used by the backend; the full sentence is CapacityLimitNote.
+        internal string LimitReason => LimitNote == "Thể tích ngăn" ? "VOLUME" : LimitNote.StartsWith("Khối lượng") ? "WEIGHT" : "POLICY";
     }
 
-    // Proposed application keys; future services must explicitly consume these keys.
+    internal static readonly ItemSpec[] Items =
+    [
+        new("TH-PARA", "MEDICINE_DELIVERY", "Paracetamol 500 mg", "hộp", "hộp 10 vỉ × 10 viên", 0.10m, 30, "Thể tích ngăn"),
+        new("TH-AMOX", "MEDICINE_DELIVERY", "Amoxicillin 500 mg", "hộp", "hộp 10 vỉ × 10 viên", 0.12m, 30, "Thể tích ngăn"),
+        new("TH-CEFT", "MEDICINE_DELIVERY", "Ceftriaxone 1 g (tiêm)", "lọ", "lọ bột pha tiêm", 0.03m, 60, "Khay chia ô 60 lọ"),
+        new("TH-NACL", "MEDICINE_DELIVERY", "NaCl 0,9% 500 ml", "chai", "chai nhựa 500 ml", 0.55m, 8, "Khối lượng (≤ 5 kg/ngăn)"),
+        new("TH-INSU", "MEDICINE_DELIVERY", "Insulin bút tiêm", "bút", "bút 3 ml, kèm túi giữ lạnh", 0.04m, 20, "Túi giữ lạnh chiếm chỗ"),
+        new("TH-NORA", "MEDICINE_DELIVERY", "Noradrenalin 1 mg/ml", "ống", "ống thuỷ tinh 4 ml", 0.01m, 50, "Khay chống sốc 50 ô"),
+        new("TH-SALB", "MEDICINE_DELIVERY", "Salbutamol khí dung", "hộp", "hộp 20 ống 2,5 ml", 0.15m, 20, "Thể tích ngăn"),
+        new("XN-MAU", "SPECIMEN_TRANSPORT", "Ống mẫu máu", "ống", "ống 4 ml có nắp", 0.01m, 40, "Giá đỡ 40 lỗ"),
+        new("XN-KHIMAU", "SPECIMEN_TRANSPORT", "Ống khí máu (kèm đá)", "ống", "ống trong túi đá", 0.15m, 10, "Hộp giữ lạnh 10 ô"),
+        new("XN-NTIEU", "SPECIMEN_TRANSPORT", "Lọ nước tiểu", "lọ", "lọ 60 ml có nắp", 0.08m, 20, "Giá đỡ 20 lỗ"),
+        new("VT-GANG-S", "SUPPLY_DELIVERY", "Găng tay khám size S", "hộp", "hộp 100 chiếc", 0.55m, 15, "Thể tích ngăn"),
+        new("VT-GANG-M", "SUPPLY_DELIVERY", "Găng tay khám size M", "hộp", "hộp 100 chiếc", 0.55m, 15, "Thể tích ngăn"),
+        new("VT-GAC", "SUPPLY_DELIVERY", "Gạc vô khuẩn 10 × 10 cm", "gói", "gói 10 miếng", 0.05m, 80, "Thể tích ngăn"),
+        new("VT-BOM5", "SUPPLY_DELIVERY", "Bơm tiêm 5 ml", "hộp", "hộp 100 cái", 0.9m, 10, "Khối lượng (≤ 10 kg/ngăn)"),
+        new("VT-TBANG", "SUPPLY_DELIVERY", "Bộ dụng cụ thay băng", "bộ", "bộ tiệt khuẩn đóng túi", 0.4m, 20, "Thể tích ngăn"),
+        new("VT-KTRANG", "SUPPLY_DELIVERY", "Khẩu trang y tế", "hộp", "hộp 50 cái", 0.25m, 24, "Thể tích ngăn")
+    ];
+
+    internal static readonly (string Code, string Name, string Description)[] Floors =
+    [
+        ("F2", "Tầng 2 — Khối Nội", "Nội tổng hợp, Nhi, Hồi sức, Tim mạch"),
+        ("F3", "Tầng 3 — Khối Ngoại", "Ngoại, Sản, Tai Mũi Họng, Chấn thương chỉnh hình")
+    ];
+
+    // 10 px of the frontend drawing = 1 m; y is flipped so that it grows to the north like the simulator.
+    internal const double MapWidthM = 102, MapHeightM = 44, CorridorYM = 22;
+
+    internal sealed record LocationSpec(string Code, string Name, LocationKind Kind, int PxX, int PxY, int? RoomPxX, int? RoomPxY, int Ports)
+    {
+        internal double X => PxX / 10.0;
+        internal double Y => (440 - PxY) / 10.0;
+        internal double? RectX => RoomPxX / 10.0;
+        internal double? RectY => RoomPxY is null ? null : (440 - RoomPxY.Value - 160) / 10.0;
+        internal double? RectW => RoomPxX is null ? null : 14;
+        internal double? RectH => RoomPxX is null ? null : 16;
+        internal bool IsStation => Kind is LocationKind.Charger or LocationKind.CleanStation;
+    }
+
+    private static LocationSpec Room(string code, string name, LocationKind kind, char row, int slot)
+    {
+        var x = 40 + slot * 160;
+        return new(code, name, kind, x + 70, row == 'T' ? 182 : 258, x, row == 'T' ? 30 : 250, 0);
+    }
+
+    private static LocationSpec Point(string code, string name, LocationKind kind, int x, int y, int ports = 0) => new(code, name, kind, x, y, null, null, ports);
+
+    internal static LocationSpec[] Locations(string floor) => floor == "F2" ? F2 : F3;
+
+    private static readonly LocationSpec[] F2 =
+    [
+        Room("F2-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 'T', 0), Room("F2-WARD-A", "Khoa Nội A", LocationKind.Dept, 'T', 1),
+        Room("F2-WARD-B", "Khoa Nội B", LocationKind.Dept, 'T', 2), Room("F2-PEDS", "Khoa Nhi", LocationKind.Dept, 'T', 3),
+        Room("F2-ICU", "Hồi sức tích cực", LocationKind.Dept, 'T', 4), Room("F2-CARD", "Khoa Tim mạch", LocationKind.Dept, 'T', 5),
+        Room("F2-STORE", "Kho vật tư", LocationKind.Storage, 'B', 0), Room("F2-BLOOD", "Phòng lấy máu", LocationKind.Specimen, 'B', 1),
+        Room("F2-LAB", "Phòng xét nghiệm", LocationKind.Dept, 'B', 2), Room("F2-SURG", "Khoa Ngoại tổng hợp", LocationKind.Dept, 'B', 3),
+        Room("F2-RESP", "Khoa Hô hấp", LocationKind.Dept, 'B', 4), Room("F2-WASTE", "Trạm rác", LocationKind.WasteStation, 'B', 5),
+        Point("F2-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 110, 110, 2), Point("F2-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 110, 330, 1),
+        Point("F2-CS-WS", "Sạc · Trạm rác", LocationKind.Charger, 910, 330, 1), Point("F2-CLEAN", "Trạm CLEAN cuối hành lang", LocationKind.CleanStation, 968, 220, 1),
+        Point("F2-WP-1", "Rác · Nội A", LocationKind.WastePoint, 298, 182), Point("F2-WP-2", "Rác · Nội B", LocationKind.WastePoint, 458, 182),
+        Point("F2-WP-3", "Rác · Nhi", LocationKind.WastePoint, 618, 182), Point("F2-WP-4", "Rác · Hồi sức", LocationKind.WastePoint, 778, 182),
+        Point("F2-WP-5", "Rác · Ngoại", LocationKind.WastePoint, 618, 258),
+        Point("F2-COR-1", "Hành lang đoạn 1", LocationKind.Corridor, 60, 220), Point("F2-COR-2", "Hành lang đoạn 2", LocationKind.Corridor, 340, 220),
+        Point("F2-COR-3", "Hành lang đoạn 3", LocationKind.Corridor, 660, 220), Point("F2-COR-4", "Hành lang đoạn 4", LocationKind.Corridor, 930, 220)
+    ];
+
+    private static readonly LocationSpec[] F3 =
+    [
+        Room("F3-SURG-A", "Khoa Ngoại A", LocationKind.Dept, 'T', 0), Room("F3-SURG-B", "Khoa Ngoại B", LocationKind.Dept, 'T', 1),
+        Room("F3-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 'T', 2), Room("F3-OBS", "Khoa Sản", LocationKind.Dept, 'T', 3),
+        Room("F3-ENT", "Tai Mũi Họng", LocationKind.Dept, 'T', 4), Room("F3-ORTHO", "Chấn thương chỉnh hình", LocationKind.Dept, 'T', 5),
+        Room("F3-OR", "Phòng mổ", LocationKind.Dept, 'B', 0), Room("F3-RECOV", "Phòng hồi tỉnh", LocationKind.Dept, 'B', 1),
+        Room("F3-STORE", "Kho vật tư", LocationKind.Storage, 'B', 2), Room("F3-ENDO", "Phòng nội soi", LocationKind.Dept, 'B', 3),
+        Room("F3-XRAY", "Chẩn đoán hình ảnh", LocationKind.Dept, 'B', 4), Room("F3-WASTE", "Trạm rác", LocationKind.WasteStation, 'B', 5),
+        Point("F3-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 430, 110, 2), Point("F3-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 430, 330, 1),
+        Point("F3-CS-WS", "Sạc · Trạm rác", LocationKind.Charger, 910, 330, 1), Point("F3-CLEAN", "Trạm CLEAN đầu hành lang", LocationKind.CleanStation, 32, 220, 1),
+        Point("F3-WP-1", "Rác · Ngoại A", LocationKind.WastePoint, 138, 182), Point("F3-WP-2", "Rác · Ngoại B", LocationKind.WastePoint, 298, 182),
+        Point("F3-WP-3", "Rác · Sản", LocationKind.WastePoint, 618, 182), Point("F3-WP-4", "Rác · CTCH", LocationKind.WastePoint, 938, 182),
+        Point("F3-WP-5", "Rác · Phòng mổ", LocationKind.WastePoint, 138, 258),
+        Point("F3-COR-1", "Hành lang đoạn 1", LocationKind.Corridor, 70, 220), Point("F3-COR-2", "Hành lang đoạn 2", LocationKind.Corridor, 380, 220),
+        Point("F3-COR-3", "Hành lang đoạn 3", LocationKind.Corridor, 690, 220), Point("F3-COR-4", "Hành lang đoạn 4", LocationKind.Corridor, 950, 220)
+    ];
+
+    internal static readonly (string Mission, string Floor, string Location)[] Pickups =
+    [
+        ("MEDICINE_DELIVERY", "F2", "F2-PHARM"), ("MEDICINE_DELIVERY", "F3", "F3-PHARM"),
+        ("SUPPLY_DELIVERY", "F2", "F2-STORE"), ("SUPPLY_DELIVERY", "F3", "F3-STORE"),
+        ("SPECIMEN_TRANSPORT", "F2", "F2-BLOOD")
+    ];
+
+    internal static readonly (string Code, string Type, string Floor, string Home, int Battery)[] Robots =
+    [
+        ("MED-01", "MED_CART", "F2", "F2-CS-PH", 86), ("MED-02", "MED_CART", "F2", "F2-CS-PH", 64),
+        ("SUP-01", "SUPPLY_CART", "F2", "F2-CS-ST", 91), ("WASTE-01", "WASTE_CART", "F2", "F2-CS-WS", 77),
+        ("CLEAN-01", "CLEAN_BOT", "F2", "F2-CLEAN", 58), ("MED-03", "MED_CART", "F3", "F3-CS-PH", 93),
+        ("SUP-02", "SUPPLY_CART", "F3", "F3-CS-ST", 72), ("WASTE-02", "WASTE_CART", "F3", "F3-CS-WS", 81),
+        ("CLEAN-02", "CLEAN_BOT", "F3", "F3-CLEAN", 49)
+    ];
+
+    // Passwords are never stored here: they come from Seeder:DefaultPassword.
+    internal static readonly (string Username, string FullName, string Role, string? Floor, bool Active, bool Fixed)[] Accounts =
+    [
+        ("Admin12345", "Nguyễn Quốc Bảo", "ADMIN", null, true, true),
+        ("Supervisor1", "Lê Văn Hùng", "SUPERVISOR", null, true, false),
+        ("Operator1", "Trần Thị Mai", "OPERATOR", "F2", true, false),
+        ("Operator2", "Phạm Văn Khoa", "OPERATOR", "F3", true, false),
+        ("Operator3", "Đỗ Thị Lan", "OPERATOR", "F2", false, false)
+    ];
+
     internal static readonly (string Key, string Value)[] Settings =
     [
         ("Battery.MinDispatchPercent", "20"), ("Battery.ChargeCompletePercent", "90"),
-        ("Battery.WarningPercent", "15"), ("Battery.CriticalPercent", "10"),
+        ("Battery.WarningPercent", "20"), ("Battery.CriticalPercent", "10"),
         ("Pickup.LoadingSeconds", "60"), ("Robot.HeartbeatTimeoutSeconds", "5"),
         ("Incident.OperatorWaitSeconds", "120"), ("Schedule.MaxWaitMinutes", "15"),
         ("Queue.NormalPriority", "10"), ("Queue.HighPriority", "30"), ("Queue.UrgentPriority", "60"),
