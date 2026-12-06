@@ -78,7 +78,7 @@ public static class FrontendLogContractMapper
         ["PLAN_TASK_PRIORITY_CHANGED"] = "Chỉnh kế hoạch", ["PLAN_TASK_REASSIGNED"] = "Chỉnh kế hoạch", ["PLAN_TRIP_REMOVED"] = "Chỉnh kế hoạch",
         ["PLAN_TASKS_WAITING"] = "Nhiệm vụ chờ robot", ["TRIP_DISPATCHED"] = "Phát lệnh", ["TRIP_COMPLETED"] = "Hoàn thành chuyến",
         ["TRIP_LEFT_PARTIAL"] = "Xử lý sự cố", ["TRIP_RETURN_ADDED"] = "Trả hàng về điểm lấy", ["TRIP_DEPARTED_WITHOUT_BUTTON"] = "Robot tự đi tiếp",
-        ["SCHEDULE_CREATED"] = "Tạo lịch", ["SCHEDULE_UPDATED"] = "Sửa lịch", ["SCHEDULE_DELETED"] = "Xoá lịch", ["SCHEDULE_STATUS_CHANGED"] = "Bật / tắt lịch",
+        ["SCHEDULE_CREATED"] = "Tạo lịch", ["SCHEDULE_UPDATED"] = "Sửa lịch", ["SCHEDULE_DELETED"] = "Xoá lịch", ["SCHEDULE_STATUS_CHANGED"] = "Bật / tắt lịch", ["SCHEDULE_ENABLED"] = "Bật lịch", ["SCHEDULE_DISABLED"] = "Tắt lịch",
         ["SCHEDULE_RUN_REQUESTED"] = "Chạy lịch định kỳ", ["SCHEDULE_RUN_CREATED"] = "Chạy lịch định kỳ", ["SCHEDULE_RUN_MISSION_CREATED"] = "Chạy lịch định kỳ",
         ["SCHEDULE_RUN_LATE"] = "Lịch chờ robot quá lâu",
         ["INCIDENT_RAISED"] = "Sự cố", ["INCIDENT_ALERT"] = "Cảnh báo", ["INCIDENT_SELF_FIXING"] = "Robot tự xử lý", ["INCIDENT_SELF_FIXED"] = "Robot tự xử lý",

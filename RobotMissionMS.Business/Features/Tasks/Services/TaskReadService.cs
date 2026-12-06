@@ -16,11 +16,12 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
     {
         if (!IsValid(query) || !TryParseStatuses(query.Status, out var statuses)) return TaskListResult.Failure(TaskReadError.InvalidQuery);
         var floor = operatorFloor ?? Normalize(query.Floor);
-        var missions = Filter(db.Missions.AsNoTracking(), query, floor, statuses);
+        var missions = Filter(Display(), query, floor, statuses);
         var total = await missions.CountAsync(cancellationToken);
-        var entities = await missions.Include(m => m.MissionType).Include(m => m.Zone).Include(m => m.ToLocation).Include(m => m.MissionStatusHistories).Include(m => m.Trip).ThenInclude(t => t!.Robot)
-            .OrderByDescending(m => m.CreatedAt).ThenBy(m => m.MissionCode).Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(cancellationToken);
-        return TaskListResult.Success(new PagedResponse<TaskListItemResponse> { Items = entities.Select(ToListItem).ToList(), Page = query.Page, PageSize = query.PageSize, Total = total });
+        var entities = await missions.OrderByDescending(m => m.CreatedAt).ThenBy(m => m.MissionCode).Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(cancellationToken);
+        var settings = await QueuePriority.LoadAsync(db, cancellationToken);
+        var now = clock.GetUtcNow().UtcDateTime;
+        return TaskListResult.Success(new PagedResponse<TaskResponse> { Items = entities.Select(m => ToTask(m, settings, now)).ToList(), Page = query.Page, PageSize = query.PageSize, Total = total });
     }
 
     public async Task<TaskQueueResult> GetQueueAsync(TaskQueueQuery query, string? operatorFloor, CancellationToken cancellationToken = default)
@@ -63,15 +64,100 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
             .Select(m => ToTask(m, settings, now)).ToList());
     }
 
+    /// <summary>pgMHist: missions of the days that ended, failed once or were sent back to the queue, newest first.</summary>
+    public async Task<TaskHistoryResult> GetHistoryAsync(TaskHistoryQuery query, string? operatorFloor, CancellationToken cancellationToken = default)
+    {
+        if (!Validator.TryValidateObject(query, new ValidationContext(query), null, true) || query.From > query.To) return TaskHistoryResult.Failure(TaskReadError.InvalidQuery);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var from = query.From is { } first ? VietnamTime.StartOfDay(first) : VietnamTime.StartOfDay(now);
+        var to = query.To is { } last ? VietnamTime.StartOfDay(last).AddDays(1) : DateTime.MaxValue;
+        var ended = new[] { MissionStatus.Completed, MissionStatus.CompletedByHuman, MissionStatus.Cancelled, MissionStatus.DeliveryFailed, MissionStatus.Rescheduled };
+        var missions = Display().Include(m => m.FromLocation).Include(m => m.MissionStatusHistories)
+            .Include(m => m.Trip).ThenInclude(t => t!.TripStops).ThenInclude(stop => stop.Location).AsSplitQuery()
+            .Where(m => (m.CreatedAt >= from && m.CreatedAt < to) || (m.CompletedAt >= from && m.CompletedAt < to))
+            .Where(m => ended.Contains(m.Status) || m.FailCount > 0 || m.MissionStatusHistories.Any(h => h.ToStatus == MissionStatus.Rescheduled));
+        if (operatorFloor is not null) missions = missions.Where(m => m.Zone.Code == operatorFloor);
+        if (Normalize(query.Q) is { } text)
+            missions = missions.Where(m => m.MissionCode.Contains(text) || (m.RequestCode != null && m.RequestCode.Contains(text))
+                || (m.ItemCodeSnapshot != null && m.ItemCodeSnapshot.Contains(text)) || (m.ItemNameSnapshot != null && EF.Functions.ILike(m.ItemNameSnapshot, $"%{text}%")));
+        var rows = await missions.ToListAsync(cancellationToken);
+        var settings = await QueuePriority.LoadAsync(db, cancellationToken);
+        return TaskHistoryResult.Success(rows.Select(m => ToHistory(m, settings, now))
+            .OrderByDescending(item => item.DoneAt ?? item.CreatedAt).ThenBy(item => item.Task.MissionCode.Length).ThenBy(item => item.Task.MissionCode, StringComparer.Ordinal).ToList());
+    }
+
     public async Task<TaskTimelineResult> GetTimelineAsync(string code, string? operatorFloor, CancellationToken cancellationToken = default)
     {
-        var mission = await db.Missions.AsNoTracking().Include(m => m.Zone).Include(m => m.CreatedByUser).Include(m => m.MissionStatusHistories).ThenInclude(h => h.ChangedByUser)
+        var mission = await db.Missions.AsNoTracking().Include(m => m.Zone).Include(m => m.CreatedByUser).Include(m => m.Batch).Include(m => m.Schedule)
+            .Include(m => m.MissionStatusHistories).Include(m => m.DeliveryAttempts).ThenInclude(a => a.Robot)
+            .Include(m => m.Trip).ThenInclude(t => t!.Robot).Include(m => m.Trip).ThenInclude(t => t!.TripStops).AsSplitQuery()
             .SingleOrDefaultAsync(m => m.MissionCode == code, cancellationToken);
         if (mission is null) return TaskTimelineResult.Failure(TaskReadError.NotFound);
         if (operatorFloor is not null && mission.Zone.Code != operatorFloor) return TaskTimelineResult.Failure(TaskReadError.FloorForbidden);
-        var items = new List<TaskTimelineItemResponse> { new() { Event = "CREATED", OccurredAt = new DateTimeOffset(mission.CreatedAt), ToStatus = Code(MissionStatus.Pending), Actor = mission.CreatedByUser?.FullName } };
-        items.AddRange(mission.MissionStatusHistories.OrderBy(h => h.ChangedAt).Select(h => new TaskTimelineItemResponse { Event = "STATUS_CHANGED", OccurredAt = new DateTimeOffset(h.ChangedAt), FromStatus = h.FromStatus is null ? null : Code(h.FromStatus.Value), ToStatus = Code(h.ToStatus), Actor = h.ChangedByUser?.FullName, Reason = h.Reason }));
-        return TaskTimelineResult.Success(new TaskTimelineResponse { TaskId = mission.Id, Items = items.OrderBy(x => x.OccurredAt).ToList() });
+        return TaskTimelineResult.Success(Timeline(mission));
+    }
+
+    private sealed record Delivery(DateTime? Released, string? Robot, int? Slot, DateTime? Arrived, DateTime? Returned, string? FailNote);
+
+    // mTimeline: dispatch, arrival and return come from each delivery (kept attempts, then the current trip); the rest from the status history.
+    private static List<TaskTimelineEvent> Timeline(Mission m)
+    {
+        var deliveries = m.DeliveryAttempts.OrderBy(a => a.AttemptNo)
+            .Select(a => new Delivery(a.ReleasedAt, a.Robot?.RobotCode, a.SlotNo, a.ArrivedAt, a.ReturnedAt, a.FailNote)).ToList();
+        if (m.Trip is { } trip && m.DeliveryAttempts.All(a => a.TripId != trip.Id))
+            deliveries.Add(new Delivery(trip.DispatchedAt, trip.Robot.RobotCode, m.SlotNo,
+                trip.TripStops.FirstOrDefault(stop => stop.Action == TripStopAction.Drop && stop.LocationId == m.ToLocationId)?.ArrivedAt, m.ReturnedAt, m.FailNote));
+        Delivery? At(DateTime at) => deliveries.Where(d => d.Released <= at.AddSeconds(1)).MaxBy(d => d.Released) ?? deliveries.LastOrDefault();
+
+        var events = new List<TaskTimelineEvent>
+        {
+            new(m.CreatedAt, "CREATED", Detail: m.CreatedByUser?.FullName, FileName: m.Batch?.FileName, ScheduleCode: m.Schedule?.ScheduleCode)
+        };
+        foreach (var h in m.MissionStatusHistories.Where(h => h.FromStatus != h.ToStatus).OrderBy(h => h.ChangedAt))
+        {
+            var delivery = At(h.ChangedAt);
+            TaskTimelineEvent? item = h.ToStatus switch
+            {
+                MissionStatus.Assigned => new(h.ChangedAt, "ASSIGNED", delivery?.Robot, delivery?.Slot),
+                MissionStatus.InProgress when h.Reason == "ROBOT_PICKUP_COMPLETED" => new(h.ChangedAt, "PICKED_UP"),
+                MissionStatus.DeliveryFailed => new(h.ChangedAt, "DELIVERY_FAILED", Detail: delivery?.FailNote),
+                MissionStatus.Rescheduled => new(h.ChangedAt, "RESCHEDULED"),
+                MissionStatus.Completed when h.Reason == "ROBOT_COMPARTMENT_EMPTY" => new(h.ChangedAt, "COMPLETED_BY_SENSOR", Slot: m.SlotNo),
+                MissionStatus.Completed => new(h.ChangedAt, "COMPLETED"),
+                MissionStatus.CompletedByHuman => new(h.ChangedAt, "COMPLETED_BY_HUMAN", Detail: HumanName(h.Reason)),
+                MissionStatus.Cancelled => new(h.ChangedAt, "CANCELLED", Detail: h.Reason),
+                _ => null
+            };
+            if (item is not null) events.Add(item);
+        }
+        foreach (var delivery in deliveries)
+        {
+            if (delivery.Arrived is { } arrived) events.Add(new(arrived, "ARRIVED"));
+            if (delivery.Returned is { } returned) events.Add(new(returned, "RETURNED"));
+        }
+        return events.DistinctBy(e => (e.Event, e.At)).OrderBy(e => e.At).ToList();
+    }
+
+    // "SC-03: Nguyễn Văn A giao tay" of IncidentCommandService.
+    private static string? HumanName(string? reason)
+    {
+        if (reason is null) return null;
+        var name = reason[(reason.IndexOf(':') + 1)..].Trim();
+        return name.EndsWith(" giao tay", StringComparison.Ordinal) ? name[..^" giao tay".Length] : name;
+    }
+
+    private static TaskHistoryItem ToHistory(Mission m, QueuePrioritySettings settings, DateTime now)
+    {
+        var history = m.MissionStatusHistories.OrderBy(h => h.ChangedAt).ToList();
+        var failedAt = history.LastOrDefault(h => h.ToStatus == MissionStatus.DeliveryFailed)?.ChangedAt;
+        return new TaskHistoryItem
+        {
+            Task = ToTask(m, settings, now), CreatedAt = m.CreatedAt, DoneAt = m.CompletedAt ?? failedAt,
+            PickupName = m.FromLocation?.Name ?? m.Trip?.TripStops.Where(stop => stop.Action == TripStopAction.Pickup).Select(stop => stop.Location.Name).FirstOrDefault(),
+            CancelReason = m.Status == MissionStatus.Cancelled ? history.LastOrDefault(h => h.ToStatus == MissionStatus.Cancelled)?.Reason : null,
+            LastFailNote = failedAt is null ? null : m.FailNote, EverFailed = m.FailCount > 0 || failedAt is not null,
+            FromSchedule = m.MissionType.Mode != MissionMode.Batch
+        };
     }
 
     private IQueryable<Mission> Display() => db.Missions.AsNoTracking().Include(m => m.MissionType).Include(m => m.Zone).Include(m => m.Item)
@@ -83,7 +169,7 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
         if (statuses is not null) query = query.Where(m => statuses.Contains(m.Status));
         if (Normalize(q.Type) is { } type) query = query.Where(m => m.MissionType.Code == type);
         if (Normalize(q.Department) is { } department) query = query.Where(m => m.ToLocation != null && m.ToLocation.Code == department);
-        if (q.RobotId is { } robot) query = query.Where(m => m.Trip != null && m.Trip.RobotId == robot);
+        if (Normalize(q.RobotId) is { } robot) query = query.Where(m => m.Trip != null && m.Trip.Robot.RobotCode == robot);
         if (Normalize(q.RequestCode) is { } request) query = query.Where(m => m.RequestCode == request);
         if (q.ImportId is { } batch) query = query.Where(m => m.BatchId == batch);
         if (q.From is { } from) query = query.Where(m => m.CreatedAt >= from);
@@ -128,8 +214,5 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
             if (!DatabaseNames.TryParse<MissionStatus>(text, out var status)) return false; else values.Add(status);
         if (values.Count == 0) return false; statuses = values.Distinct().ToList(); return true;
     }
-    private static TaskListItemResponse ToListItem(Mission m) => new() { Id = m.Id, MissionCode = m.MissionCode, RequestCode = m.RequestCode, Status = Code(m.Status), Priority = Code(m.Priority), MissionType = m.MissionType.Code, Floor = m.Zone.Code, Department = m.ToLocation?.Code, ItemCode = m.ItemCodeSnapshot, ItemName = m.ItemNameSnapshot, Quantity = m.Quantity, CreatedAt = new DateTimeOffset(m.CreatedAt), DeadlineAt = Offset(m.DeadlineAt), CompletedAt = Offset(m.CompletedAt), FailCount = m.MissionStatusHistories.Count(history => history.ToStatus == MissionStatus.DeliveryFailed), RobotCode = m.Trip?.Robot?.RobotCode, TripCode = m.Trip?.TripCode };
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    private static DateTimeOffset? Offset(DateTime? value) => value is null ? null : new DateTimeOffset(value.Value);
-    private static string Code<T>(T value) where T : struct, Enum => DatabaseNames.Of(value);
 }

@@ -18,7 +18,7 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
 
         var sessions = db.ChargingSessions.AsNoTracking().Include(x => x.Robot).Include(x => x.ChargingStation).ThenInclude(x => x.Location).ThenInclude(x => x.Zone).AsQueryable();
         if (operatorFloor is not null) sessions = sessions.Where(x => x.ChargingStation.Location.Zone.Code == operatorFloor);
-        if (query.RobotId is { } robotId) sessions = sessions.Where(x => x.RobotId == robotId);
+        if (!string.IsNullOrWhiteSpace(query.RobotId)) sessions = sessions.Where(x => x.Robot.RobotCode == query.RobotId.Trim());
         if (!string.IsNullOrWhiteSpace(query.Station)) sessions = sessions.Where(x => x.ChargingStation.Name == query.Station.Trim() || x.ChargingStation.Location.Code == query.Station.Trim());
         if (query.From is { } from) sessions = sessions.Where(x => x.QueuedAt >= from);
         if (query.To is { } to) sessions = sessions.Where(x => x.QueuedAt < to.AddDays(1));
@@ -145,9 +145,13 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
             .OrderByDescending(x => x.QueuedAt).Select(x => new { x.Id, x.Status, x.QueuedAt }).FirstOrDefaultAsync(cancellationToken);
         if (session is null) return false;
         // Sent to charge: IDLE (after CANCEL), ERROR or RETURNING come before the station; the robot stays CHARGING in the database meanwhile.
-        if (session.Status == ChargingSessionStatus.Queued && reportedStatus is "IDLE" or "ERROR" or "RETURNING" && await db.RobotCommandOutbox.AnyAsync(x => x.RobotId == robotId
-                && x.CommandType == "CHARGE" && x.CreatedAt >= session.QueuedAt && x.Status != RobotCommandOutboxStatus.Failed, cancellationToken))
-            return false;
+        // IDLE after the robot confirmed CHARGE means it is back at its station with nothing left to charge.
+        if (session.Status == ChargingSessionStatus.Queued && reportedStatus is "IDLE" or "ERROR" or "RETURNING")
+        {
+            var charge = await db.RobotCommandOutbox.AsNoTracking().Where(x => x.RobotId == robotId && x.CommandType == "CHARGE" && x.CreatedAt >= session.QueuedAt
+                    && x.Status != RobotCommandOutboxStatus.Failed).OrderByDescending(x => x.CreatedAt).Select(x => new { x.DeliveredAt }).FirstOrDefaultAsync(cancellationToken);
+            if (charge is not null && !(reportedStatus == "IDLE" && charge.DeliveredAt < now)) return false;
+        }
         var level = Math.Clamp(battery, 0, 100);
         switch (reportedStatus)
         {
@@ -172,16 +176,22 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
             .SingleOrDefaultAsync(session => session.Id == sessionId, ct);
     }
 
+    private static string StatusCode(ChargingSessionStatus status) => status switch
+    {
+        ChargingSessionStatus.Queued => "QUEUED", ChargingSessionStatus.Charging => "CHARGING", ChargingSessionStatus.Completed => "COMPLETED",
+        _ => "INTERRUPTED"
+    };
+
     private static ChargingSessionResponse ToResponse(ChargingSession session, DateTime now)
     {
         var waitEnd = session.StartedAt ?? session.EndedAt ?? now;
         return new ChargingSessionResponse
         {
             Id = session.Id, RobotId = session.RobotId, RobotCode = session.Robot.RobotCode,
-            ChargingStationId = session.ChargingStationId, Station = session.ChargingStation.Name,
+            ChargingStationId = session.ChargingStationId, Station = session.ChargingStation.Name, StationCode = session.ChargingStation.Location.Code,
             Floor = session.ChargingStation.Location.Zone.Code, QueuedAt = session.QueuedAt,
             StartedAt = session.StartedAt, EndedAt = session.EndedAt, BatteryAtStart = session.BatteryAtStart,
-            BatteryAtEnd = session.BatteryAtEnd, Status = session.Status.ToString().ToUpperInvariant(),
+            BatteryAtEnd = session.BatteryAtEnd, Status = StatusCode(session.Status),
             WaitingDurationSeconds = Math.Max(0, (long)(waitEnd - session.QueuedAt).TotalSeconds)
         };
     }

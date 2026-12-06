@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Api.Mqtt;
+using RobotMissionMS.Business.Features.Robots.DTOs;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
 using RobotMissionMS.Business.Features.Schedules.Services;
 using RobotMissionMS.Business.Features.Trips.Services;
@@ -179,6 +181,45 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
         await ApplyAsync(trip, TripExecutionEventType.Completed);
         var done = await DbAsync(db => db.Trips.Include(value => value.Missions).Include(value => value.Robot).SingleAsync());
         Assert.Equal((TripStatus.Completed, MissionStatus.Completed, RobotState.Available), (done.Status, done.Missions.Single().Status, done.Robot.State));
+    }
+
+    [Fact]
+    public async Task A11_a_robot_sent_to_charge_with_a_full_battery_is_freed_once_it_confirmed_CHARGE()
+    {
+        var robotId = await DbAsync(db => db.Robots.Where(robot => robot.RobotCode == "MED-01").Select(robot => robot.Id).SingleAsync());
+        Task<bool> Report(string status) => api.ServiceAsync<IChargingSessionService, bool>(service => service.FollowRobotAsync(robotId, status, 100, DateTime.UtcNow));
+
+        Assert.Equal(200, (await oper.PostAsync("/robots/MED-01/charge")).Status);
+        Assert.False(await Report("IDLE"));
+        await DbAsync(db => db.RobotCommandOutbox.Where(command => command.RobotId == robotId && command.CommandType == "CHARGE")
+            .ExecuteUpdateAsync(set => set.SetProperty(command => command.Status, RobotCommandOutboxStatus.Delivered).SetProperty(command => command.DeliveredAt, DateTime.UtcNow.AddSeconds(-1))));
+        Assert.False(await Report("RETURNING"));
+        Assert.True(await Report("IDLE"));
+        var session = await DbAsync(db => db.ChargingSessions.Include(value => value.Robot).SingleAsync(value => value.RobotId == robotId));
+        Assert.Equal((ChargingSessionStatus.Completed, RobotState.Available, 100), (session.Status, session.Robot.State, session.BatteryAtEnd));
+    }
+
+    [Fact]
+    public void A_short_CHARGING_report_is_written_before_the_status_that_followed_it()
+    {
+        var clock = new TestClock();
+        var store = new RobotLiveStore(clock);
+        store.SetRobots([new RobotListItemResponse { Id = Guid.NewGuid(), RobotCode = "MED-01", Type = "MED_CART", TypeName = "Xe thuốc", Floor = "F2", FloorName = "F2", State = "CHARGING", IsConnected = true, Battery = 100 }]);
+        RobotStateMessage State(string status) => new("MED-01", clock.GetUtcNow(), 1, 1, 0, 100, 0, status);
+        store.Accept(State("IDLE"), out _, out _);
+        foreach (var item in store.TakeDue()) store.MarkPersisted(item);
+        Assert.False(store.Find("MED-01")!.Charged);
+
+        foreach (var status in new[] { "RETURNING", "CHARGING", "IDLE" }) store.Accept(State(status), out _, out _);
+        Assert.True(store.Find("MED-01")!.Charged);
+        var due = store.TakeDue();
+        Assert.Equal(["CHARGING"], due.Select(item => item.State!.Status));
+        foreach (var item in due) store.MarkPersisted(item);
+        Assert.True(store.Find("MED-01")!.Charged);
+        due = store.TakeDue();
+        Assert.Equal(["IDLE"], due.Select(item => item.State!.Status));
+        foreach (var item in due) store.MarkPersisted(item);
+        Assert.False(store.Find("MED-01")!.Charged);
     }
 
     [Fact]

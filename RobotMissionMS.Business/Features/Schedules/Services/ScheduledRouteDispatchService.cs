@@ -48,10 +48,11 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         var leg = RobotPaths.Build(routes, home ?? stopNodes[0].MapNodeCode, stopNodes, home);
         if (leg is null) return ScheduledRouteDispatchResult.NoRoute;
 
-        var now = DateTime.UtcNow; var suffix = run.Id.ToString("N")[..8];
-        var mission = new Mission { Id = Guid.NewGuid(), MissionCode = $"SCH-{suffix}", MissionTypeId = run.Schedule.MissionTypeId,
+        var now = DateTime.UtcNow;
+        var missionCode = "NV-" + await db.Database.SqlQuery<long>($"SELECT nextval('public.\"MissionCode_seq\"'::regclass) AS \"Value\"").SingleAsync(cancellationToken);
+        var mission = new Mission { Id = Guid.NewGuid(), MissionCode = missionCode, MissionTypeId = run.Schedule.MissionTypeId,
             ZoneId = run.Schedule.ZoneId, ScheduleId = run.ScheduleId, ScheduledFor = run.ScheduledFor, Status = MissionStatus.Assigned,
-            Priority = MissionPriority.Normal, CreatedAt = now, Note = "Created from scheduled route." };
+            Priority = MissionPriority.Normal, CreatedAt = now, Note = $"Từ lịch {run.Schedule.ScheduleCode}" };
         var trip = new Trip { Id = Guid.NewGuid(), TripCode = await db.NextTripCodeAsync(cancellationToken), ZoneId = run.Schedule.ZoneId, RobotId = robot.Id,
             MapVersionId = map.Id, Kind = requiredType == "WASTE_CART" ? TripKind.Waste : TripKind.Clean, Status = TripStatus.Dispatched, CreatedAt = now, DispatchedAt = now };
         foreach (var stop in snapshot.Stops.OrderBy(x => x.Seq))

@@ -24,7 +24,8 @@ public sealed class ScheduleRunProcessor(
         Guid runId,
         int maxWaitMinutes,
         DateTime now,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool notify = true)
     {
         var run = await db.MissionScheduleRuns
             .Include(x => x.Schedule).ThenInclude(x => x.Zone)
@@ -41,7 +42,7 @@ public sealed class ScheduleRunProcessor(
         if (result == ScheduledRouteDispatchResult.AlreadyCreated) return result;
         if (result == ScheduledRouteDispatchResult.Created)
         {
-            if (toasts is not null)
+            if (toasts is not null && notify)
             {
                 var robot = await db.Missions.AsNoTracking().Where(x => x.Id == run.MissionId).Select(x => x.Trip!.Robot.RobotCode).SingleOrDefaultAsync(cancellationToken);
                 await toasts.ToastAsync(floor, $"{(run.IsManual ? "Chạy thử" : "Tới giờ")}: {robot} bắt đầu {run.Schedule.MissionType.Name.ToLowerInvariant()} {floor}", cancellationToken: cancellationToken);
@@ -72,7 +73,7 @@ public sealed class ScheduleRunProcessor(
             if (activityRealtime is not null)
                 await activityRealtime.PublishAsync(floor, new ActivityRealtimeEvent(now, "SCHEDULE_RUN_LATE", $"ScheduleRun:{run.Id:D}", null), cancellationToken);
         }
-        else if (firstLook && result == ScheduledRouteDispatchResult.NoEligibleRobot && toasts is not null)
+        else if (firstLook && notify && result == ScheduledRouteDispatchResult.NoEligibleRobot && toasts is not null)
             await toasts.ToastAsync(floor, $"Lịch {name}: robot chưa sẵn sàng, chờ tối đa {maxWaitMinutes} phút", cancellationToken: cancellationToken);
         return result;
     }

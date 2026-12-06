@@ -13,6 +13,8 @@ public static partial class VietnamTime
     /// <summary>UTC instant of the start of the local day that contains the given instant.</summary>
     public static DateTime StartOfDay(DateTime utc) => DateTime.SpecifyKind(Local(utc).Date - Offset, DateTimeKind.Utc);
 
+    public static DateTime StartOfDay(DateOnly day) => DateTime.SpecifyKind(day.ToDateTime(TimeOnly.MinValue) - Offset, DateTimeKind.Utc);
+
     public static DateTime Today(TimeSpan time, DateTime nowUtc) => StartOfDay(nowUtc) + time;
 
     /// <summary>"7:05" or "07:05".</summary>

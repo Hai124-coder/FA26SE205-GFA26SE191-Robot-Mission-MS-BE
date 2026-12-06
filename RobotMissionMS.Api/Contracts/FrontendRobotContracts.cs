@@ -34,7 +34,7 @@ public static class FrontendRobotMapper
         var connected = live?.IsConnected ?? robot.IsConnected;
         var height = catalog.MapHeights.TryGetValue(robot.Floor, out var value) ? value : FrontendMapScale.DefaultHeightM;
         var battery = synced?.Battery ?? robot.Battery;
-        var state = DisplayState(robot, synced);
+        var state = DisplayState(robot, synced, live?.Charged == true);
         var display = connected || state == "waiting" ? state : "offline";
         var (label, tone) = StatePresentation(display);
         var waiting = connected ? Await(synced, catalog) : null;
@@ -49,13 +49,16 @@ public static class FrontendRobotMapper
     }
 
     /// <summary>MAINTENANCE and INACTIVE are decisions of people and only known to the database; the rest is what the robot does now.</summary>
-    private static string DisplayState(RobotListItemResponse robot, RobotStateMessage? reported)
+    private static string DisplayState(RobotListItemResponse robot, RobotStateMessage? reported, bool charged)
     {
         if (robot.State == "MAINTENANCE") return "maintenance";
         if (robot.AwaitingFirstConnection) return "waiting";
         if (robot.State == "INACTIVE") return "suspended";
         return reported?.Status switch
         {
+            // Sent to charge and not on its way yet: like rCharge of engine.js the robot shows "Về trạm" at once.
+            // Once it has reported CHARGING, IDLE means the charge ended before the database caught up.
+            "IDLE" when robot.State == "CHARGING" && robot.ActiveTripCode is null && !charged => "returning",
             "IDLE" => "idle",
             "MOVING" => "moving",
             "AT_STOP" => "stopped",

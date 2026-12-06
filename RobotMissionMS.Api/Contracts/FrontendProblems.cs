@@ -10,6 +10,7 @@ using RobotMissionMS.Business.Features.Incidents.Services;
 using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.Business.Features.Requests.Services;
 using RobotMissionMS.Business.Features.Robots.Services;
+using RobotMissionMS.Business.Features.Schedules.DTOs;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.Users.Services;
 
@@ -165,6 +166,20 @@ public static class FrontendProblems
     };
 
     /// <summary>Sending a robot to charge (A11).</summary>
+    public static FrontendProblem From(ScheduleError error) => error switch
+    {
+        ScheduleError.TypeRequired => new(400, "SCHEDULES_INVALID_REQUEST", "Chọn loại nhiệm vụ chạy theo lịch"),
+        ScheduleError.FloorRequired => new(400, "SCHEDULES_INVALID_REQUEST", "Chọn tầng"),
+        ScheduleError.TimeRequired => new(400, "SCHEDULES_INVALID_REQUEST", "Chọn giờ chạy"),
+        ScheduleError.DaysInvalid => new(400, "SCHEDULES_INVALID_REQUEST", "Ngày lặp lại là thứ trong tuần, từ 1 (thứ Hai) tới 7 (Chủ nhật), không trùng"),
+        ScheduleError.StopsInvalid => new(400, "SCHEDULES_INVALID_REQUEST", "Điểm đi qua phải là vị trí đang dùng của tầng này"),
+        ScheduleError.NotFound => new(404, "SCHEDULES_NOT_FOUND", "Không tìm thấy lịch định kỳ"),
+        ScheduleError.FloorForbidden => FloorForbidden,
+        ScheduleError.RunInProgress => new(409, "SCHEDULES_RUN_IN_PROGRESS", "Lịch đang có lượt chờ robot, chưa chạy thêm được"),
+        ScheduleError.HasOpenRun => new(409, "SCHEDULES_HAS_OPEN_RUN", "Lịch đang có lượt chờ robot, chưa xoá được"),
+        _ => throw new ArgumentOutOfRangeException(nameof(error), error, null)
+    };
+
     public static FrontendProblem From(ChargingSessionCommandError error) => error switch
     {
         ChargingSessionCommandError.RobotNotFound => new(404, "NOT_FOUND", "Không tìm thấy robot"),

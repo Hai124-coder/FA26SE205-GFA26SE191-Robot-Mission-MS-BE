@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
-using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Tasks.DTOs;
 using RobotMissionMS.Business.Features.Tasks.Services;
 
@@ -28,12 +27,21 @@ public sealed class TasksController(ITaskReadService tasks, ITaskCommandService 
         return result.IsSuccess ? Ok(result.Response!.ToFrontend(query.Filter)) : FrontendProblems.From(result.Error!.Value).ToResult();
     }
 
+    /// <summary>The list of docs/02; view=history gives SC-19 (tab, q, from, to as dates).</summary>
     [HttpGet]
-    public async Task<ActionResult<PagedResponse<TaskListItemResponse>>> List([FromQuery] TaskListQuery query, CancellationToken cancellationToken)
+    public async Task<IActionResult> List([FromQuery] TaskListQuery query, [FromQuery] string? view, [FromQuery] string? tab,
+        [FromQuery] TaskHistoryQuery history, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
+        if (view == "history")
+        {
+            var rows = await tasks.GetHistoryAsync(history, OperatorFloor, cancellationToken);
+            return rows.IsSuccess ? Ok(rows.Response!.ToFrontend(tab)) : FrontendProblems.From(rows.Error!.Value).ToResult();
+        }
         var result = await tasks.GetTasksAsync(query, OperatorFloor, cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : FrontendProblems.From(result.Error!.Value).ToResult();
+        if (!result.IsSuccess) return FrontendProblems.From(result.Error!.Value).ToResult();
+        var page = result.Response!;
+        return Ok(new FrontendTasksResponse(page.Items.Select(task => task.ToFrontend()).ToList(), page.Page, page.PageSize, page.Total));
     }
 
     [HttpGet("{id}")]
@@ -45,11 +53,11 @@ public sealed class TasksController(ITaskReadService tasks, ITaskCommandService 
     }
 
     [HttpGet("{id}/timeline")]
-    public async Task<ActionResult<TaskTimelineResponse>> Timeline(string id, CancellationToken cancellationToken)
+    public async Task<ActionResult<FrontendTimeline>> Timeline(string id, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
         var result = await tasks.GetTimelineAsync(id, OperatorFloor, cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : FrontendProblems.From(result.Error!.Value).ToResult();
+        return result.IsSuccess ? Ok(result.Response!.ToFrontend()) : FrontendProblems.From(result.Error!.Value).ToResult();
     }
 
     [HttpPut("{id}")]

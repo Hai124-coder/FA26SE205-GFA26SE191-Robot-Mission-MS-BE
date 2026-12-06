@@ -2,7 +2,7 @@
 
 ## 1. Mục đích và phạm vi
 
-> **Chuẩn là `contracts/mqtt.md` v1.1 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
+> **Chuẩn là `contracts/mqtt.md` v1.2 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
 > và phải khớp với chuẩn. Thư mục `webots/` trong repo này chỉ để tham khảo.
 
 Tài liệu này mô tả hợp đồng giữa backend RMMS, broker MQTT và controller Webots. Nó cụ thể hóa phần MQTT trong
@@ -156,6 +156,9 @@ trên `command` để có `commandId` chống lặp (v0.7).
   (`POST /robots/{id}/charge`) và sự cố "giao tay xong, robot về sạc" / "Gửi robot về trạm sạc" ghi lệnh này cùng transaction với
   phiên sạc QUEUED, sau `CANCEL`. Robot giữ `CHARGING` trong DB suốt đường về; phiên QUEUED có lệnh CHARGE bỏ qua `IDLE`,
   `RETURNING`, `ERROR` (`ChargingSessionService.FollowRobotAsync`), chỉ bắt đầu khi robot báo `CHARGING`, xong khi `IDLE` sau đó.
+  v1.2 (phiên 7d): tới trạm robot sạc tới 100% và ít nhất 5 s. `IDLE` sau khi lệnh `CHARGE` đã `DELIVERED` cũng đóng phiên QUEUED
+  (robot đã ở trạm, không còn gì để sạc). `RobotLiveStore` giữ tin `CHARGING` ngắn tới khi đã ghi, nên phiên vẫn có `StartedAt`.
+  Robot báo `IDLE` mà DB còn `CHARGING` thì web hiện "Về trạm" như `rCharge` của engine. Phiên đổi thì hub gửi `charging.changed`.
 - `SKIP` + `orderId` + `stopSeqs` (v0.9): bỏ các điểm dừng đó và đi qua các điểm còn lại; không còn điểm nào thì về trạm. Backend gửi
   khi sự cố đánh dấu điểm `SKIPPED` mà chuyến còn chạy (A5 "Đi với phần đã có", `IncidentCommandService.GoPartial`).
 - `RETURN` + `orderId` + `addStop {seq, nodeId, action: "RETURN", taskIds, timeoutSec: 60}` (v0.8): khi điểm giao cuối xong mà còn

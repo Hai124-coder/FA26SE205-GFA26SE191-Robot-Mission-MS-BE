@@ -7,6 +7,7 @@ public sealed class ChargingSessionResponse
     public required string RobotCode { get; init; }
     public required Guid ChargingStationId { get; init; }
     public required string Station { get; init; }
+    public required string StationCode { get; init; }
     public required string Floor { get; init; }
     public required DateTime QueuedAt { get; init; }
     public DateTime? StartedAt { get; init; }

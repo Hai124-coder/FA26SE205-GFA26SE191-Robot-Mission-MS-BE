@@ -188,12 +188,12 @@ public sealed class ScheduleAndCommandTests(ApiFixture api) : IAsyncLifetime
     {
         var stops = await api.DbAsync(db => db.Locations.Where(value => value.Zone.Code == "F2" && value.Kind == LocationKind.WastePoint && value.IsActive)
             .OrderByDescending(value => value.Code).Select(value => value.Code).Take(2).ToListAsync());
-        var reply = await oper.PostAsync("/schedules", new { name = $"Gom rác F2 {time}", missionTypeCode = "WASTE_COLLECTION", floor = "F2", daysOfWeek = new[] { 1, 2, 3, 4, 5, 6, 7 }, runTime = time, stops });
+        var reply = await oper.PostAsync("/schedules", new { missionType = "WASTE_COLLECTION", floor = "F2", time, stops });
         Assert.Equal(201, reply.Status);
-        Assert.Equal(stops, reply.Body!["stops"]!.AsArray().Select(stop => stop!.ToString()));
-        var id = reply.Body["id"]!.ToString();
-        Assert.Equal(stops, (await oper.GetAsync("/schedules")).Body!.AsArray().Single(item => item!["id"]!.ToString() == id)!["stops"]!.AsArray().Select(stop => stop!.ToString()));
-        return Guid.Parse(reply.Body!["id"]!.ToString());
+        Assert.Equal(stops, reply.Body!["schedule"]!["stops"]!.AsArray().Select(stop => stop!.ToString()));
+        var code = reply.Body["schedule"]!["id"]!.ToString();
+        Assert.Equal(stops, (await oper.GetAsync("/schedules")).Body!["items"]!.AsArray().Single(item => item!["id"]!.ToString() == code)!["stops"]!.AsArray().Select(stop => stop!.ToString()));
+        return await api.DbAsync(db => db.MissionSchedules.Where(value => value.ScheduleCode == code).Select(value => value.Id).SingleAsync());
     }
 
     private Task SetWasteRobotsAsync(RobotState state) =>

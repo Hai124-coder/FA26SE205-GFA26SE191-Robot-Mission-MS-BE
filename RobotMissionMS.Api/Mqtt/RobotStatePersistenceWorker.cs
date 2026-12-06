@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using RobotMissionMS.Api.Realtime;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
 using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Entities;
@@ -41,15 +42,27 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
         var freed = false;
+        ChargingSessionStatus? before = null, after = null;
         await using (var transaction = await db.Database.BeginTransactionWithRetryAsync(ct))
         {
-            if (await db.LockRobotAsync(item.RobotId, ct) is { } robot) freed = await ApplyAsync(scope.ServiceProvider, db, robot, item, ct);
+            if (await db.LockRobotAsync(item.RobotId, ct) is { } robot)
+            {
+                before = await ActiveSessionAsync(db, robot.Id, ct);
+                freed = await ApplyAsync(scope.ServiceProvider, db, robot, item, ct);
+                await db.SaveChangesAsync(ct);
+                after = await ActiveSessionAsync(db, robot.Id, ct);
+            }
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
         }
         store.MarkPersisted(item);
+        if (before != after) await scope.ServiceProvider.GetRequiredService<RobotChangeNotifier>().ChangedAsync(item.RobotCode, null, "charging.changed");
         if (freed) await scope.ServiceProvider.GetRequiredService<IPlanCommandService>().AutoDraftAsync(item.RobotId, ct);
     }
+
+    private static Task<ChargingSessionStatus?> ActiveSessionAsync(RobotMissionDbContext db, Guid robotId, CancellationToken ct) =>
+        db.ChargingSessions.AsNoTracking().Where(x => x.RobotId == robotId && (x.Status == ChargingSessionStatus.Queued || x.Status == ChargingSessionStatus.Charging))
+            .Select(x => (ChargingSessionStatus?)x.Status).FirstOrDefaultAsync(ct);
 
     /// <summary>True when a charging session ended and the robot became free.</summary>
     private static async Task<bool> ApplyAsync(IServiceProvider services, RobotMissionDbContext db, Robot robot, RobotPersistItem item, CancellationToken ct)

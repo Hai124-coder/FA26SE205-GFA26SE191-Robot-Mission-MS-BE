@@ -46,6 +46,9 @@ thêm `--single-transaction`.
 lưu lỗi. 028 mới chỉ chạy trên database cục bộ (06/12/2026, đã duyệt); database nào chưa có 028 thì EF lỗi khi đọc `RobotTypes`
 và outbox từ chối lệnh tạm ngưng, kích hoạt lại.
 
+Phiên 7d (SC-15 Lịch định kỳ, SC-18 phiên sạc, SC-19 Lịch sử nhiệm vụ, 06/12/2026) **không cần script mới**: mã lịch `LD-…` dùng
+cột `ScheduleCode` và sequence của 020, nhiệm vụ sinh từ lịch lấy mã `NV-…` từ `MissionCode_seq` của 024.
+
 Cập nhật bảng này ngay sau mỗi lần chạy. Code của nhánh này cần 016–021, 023, 024, 025, 026, 027 và 028: **phải chạy script trước khi triển khai code**,
 nếu không EF sẽ đọc cột chưa có. Chiều ngược lại an toàn: code cũ vẫn chạy được trên schema mới.
 

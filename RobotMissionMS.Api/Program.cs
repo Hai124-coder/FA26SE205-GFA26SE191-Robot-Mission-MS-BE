@@ -72,6 +72,7 @@ builder.Services.AddSingleton<IUserConnections>(services => services.GetRequired
 builder.Services.AddSingleton<IOperationsRealtimePublisher, OperationsRealtimePublisher>();
 builder.Services.AddSingleton<MapChangeNotifier>();
 builder.Services.AddSingleton<CatalogChangeNotifier>();
+builder.Services.AddSingleton<ScheduleChangeNotifier>();
 builder.Services.AddScoped<RobotChangeNotifier>();
 builder.Services.AddSingleton<IRobotStateRealtimePublisher, OperationsRobotRealtimePublisher>();
 builder.Services.AddScoped<ITripRealtimePublisher, OperationsTripRealtimePublisher>();

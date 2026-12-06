@@ -1,5 +1,6 @@
 using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Catalog.Services;
+using RobotMissionMS.Business.Features.ChargingSessions.DTOs;
 using RobotMissionMS.Business.Features.Configuration.DTOs;
 using RobotMissionMS.Business.Features.ChargingStations.DTOs;
 using RobotMissionMS.Business.Features.Floors.DTOs;
@@ -54,6 +55,10 @@ public sealed record FrontendChargingStationsResponse(IReadOnlyList<FrontendChar
 public sealed record FrontendChargingStation(string Code, string Name, string Floor, string Kind, string Status, int Ports, int Used, int Free,
     IReadOnlyList<FrontendChargingRobot> Charging, IReadOnlyList<FrontendChargingRobot> Queued);
 public sealed record FrontendChargingRobot(string Robot, int Battery, string Since);
+/// <summary>GET /charging-sessions: a session by robot and station code, times HH:mm of its day (Vietnam), no GUID.</summary>
+public sealed record FrontendChargingSessionsResponse(IReadOnlyList<FrontendChargingSession> Items, int Page, int PageSize, int Total);
+public sealed record FrontendChargingSession(string Robot, string Station, string StationName, string Floor, string Date, string QueuedAt,
+    string? StartedAt, string? EndedAt, int? BatteryStart, int? BatteryEnd, string Status, string StatusLabel, long WaitSeconds);
 public sealed record FrontendMapFloor(string Code, string Name);
 public sealed record FrontendRobotsResponse(IReadOnlyList<FrontendRobot> Robots, IReadOnlyList<object> Humans);
 public sealed record FrontendRobot(string Id, string Type, string TypeName, string Color, string Floor, string Home,
@@ -128,6 +133,14 @@ public static class FrontendLiveContractMapper
         station.FreePorts,
         station.ChargingRobots.Select(robot => new FrontendChargingRobot(robot.RobotCode, robot.Battery, VietnamTime.Clock(robot.StartedAt))).ToList(),
         station.QueuedRobots.Select(robot => new FrontendChargingRobot(robot.RobotCode, robot.Battery, VietnamTime.Clock(robot.QueuedAt))).ToList());
+
+    public static FrontendChargingSession ToFrontendChargingSession(this ChargingSessionResponse session) => new(session.RobotCode, session.StationCode,
+        session.Station, session.Floor, VietnamTime.Local(session.QueuedAt).ToString("dd'/'MM"), VietnamTime.Clock(session.QueuedAt),
+        session.StartedAt is { } started ? VietnamTime.Clock(started) : null, session.EndedAt is { } ended ? VietnamTime.Clock(ended) : null,
+        session.BatteryAtStart, session.BatteryAtEnd, session.Status, session.Status switch
+        {
+            "QUEUED" => "Đang về trạm", "CHARGING" => "Đang sạc", "COMPLETED" => "Sạc xong", _ => "Ngắt sạc"
+        }, session.WaitingDurationSeconds);
 
     public static IReadOnlyList<FrontendLocation> ToFrontendLocations(this IEnumerable<LocationResponse> locations, IReadOnlyCollection<FloorMapResponse> maps)
     {

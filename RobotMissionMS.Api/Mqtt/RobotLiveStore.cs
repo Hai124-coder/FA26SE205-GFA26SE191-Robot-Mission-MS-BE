@@ -37,6 +37,8 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
         public DateTime InitSentAt;
         public bool Seen;                    // reported since the backend started
         public bool DisconnectReported;      // DISCONNECTED raised (or covered by BROKER_DOWN) for this silence
+        public (RobotStateMessage State, DateTime At)? UnwrittenCharging;
+        public bool ChargedSinceWrite;      // CHARGING reported after the last write of another status: IDLE then means the charge ended // CHARGING seen between two writes, so a short charge still starts its session
     }
 
     public DateTime Now => clock.GetUtcNow().UtcDateTime;
@@ -86,6 +88,8 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
             entry.Seen = true;
             entry.DisconnectReported = false;
             entry.State = state;
+            if (state is { IsSynced: true, Status: "CHARGING" } && entry.RobotRowStatus != "CHARGING") entry.UnwrittenCharging ??= (state, entry.LastSeenAt);
+            if (state is { IsSynced: true, Status: "CHARGING" }) entry.ChargedSinceWrite = true;
             derived = Derive(previous, state);
             if (reconnected) derived.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "RECONNECTED", state.OrderId));
             view = View(entry);
@@ -236,6 +240,8 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
                     && (entry.TelemetryRowAt is not { } rowAt || now - rowAt >= PersistInterval);
                 var snapshot = usable && (state!.Status != entry.RobotRowStatus
                     || now - entry.RobotRowAt >= PersistInterval && entry.RobotRowValues != (state.X, state.Y, state.Battery));
+                if (usable && entry.UnwrittenCharging is { } charging && state!.Status != "CHARGING")
+                    due.Add(new RobotPersistItem(entry.Robot.Id, entry.Robot.RobotCode, entry.IsConnected, charging.At, charging.State, false));
                 if (connectionChanged || telemetry || snapshot)
                     due.Add(new RobotPersistItem(entry.Robot.Id, entry.Robot.RobotCode, entry.IsConnected, entry.LastSeenAt, state, telemetry));
             }
@@ -250,6 +256,8 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
         {
             entry.PersistedConnected = item.IsConnected;
             if (item.State is not { IsSynced: true } state) return;
+            if (state.Status == "CHARGING") entry.UnwrittenCharging = null;
+            else entry.ChargedSinceWrite = false;
             entry.RobotRowStatus = state.Status;
             entry.RobotRowAt = Now;
             entry.RobotRowValues = (state.X, state.Y, state.Battery);
@@ -259,8 +267,8 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
         }
     }
 
-    private static RobotLiveView View(Entry entry) => new(entry.Robot, entry.State, entry.IsConnected, entry.LastSeenAt);
+    private static RobotLiveView View(Entry entry) => new(entry.Robot, entry.State, entry.IsConnected, entry.LastSeenAt, entry.ChargedSinceWrite);
 }
 
-public sealed record RobotLiveView(RobotListItemResponse Robot, RobotStateMessage? State, bool IsConnected, DateTime LastSeenAt);
+public sealed record RobotLiveView(RobotListItemResponse Robot, RobotStateMessage? State, bool IsConnected, DateTime LastSeenAt, bool Charged = false);
 public sealed record RobotPersistItem(Guid RobotId, string RobotCode, bool IsConnected, DateTime ReceivedAt, RobotStateMessage? State, bool WriteTelemetry);

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using RobotMissionMS.Business.Features.Schedules.DTOs;
 using RobotMissionMS.Business.Features.Schedules.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -65,22 +64,7 @@ if (await processor.EvaluateAsync(createdRun.Id, 15, now) != ScheduledRouteDispa
     throw new InvalidOperationException("Repeat evaluation created a duplicate mission.");
 if (await db.Trips.CountAsync() != 1) throw new InvalidOperationException("Duplicate trip detected.");
 
-var scheduleService = new ScheduleService(db);
-var manual = await scheduleService.RunAsync(schedule.Id, user.Id, zone.Code, "manual-run-key");
-if (!manual.IsSuccess || manual.Response!.Replayed) throw new InvalidOperationException("Manual run was not created.");
-if (await db.ActivityLogs.CountAsync(x => x.Action == "SCHEDULE_RUN_REQUESTED" && x.TargetObject == $"ScheduleRun:{manual.Response.RunId:D}" && x.UserId == user.Id) != 1)
-    throw new InvalidOperationException("Manual run activity was not logged with its actor.");
-var replay = await scheduleService.RunAsync(schedule.Id, user.Id, zone.Code, "manual-run-key");
-if (!replay.IsSuccess || !replay.Response!.Replayed || replay.Response.RunId != manual.Response.RunId) throw new InvalidOperationException("Manual run was not replayed.");
-if (await db.ActivityLogs.CountAsync(x => x.Action == "SCHEDULE_RUN_REQUESTED" && x.TargetObject == $"ScheduleRun:{manual.Response.RunId:D}") != 1)
-    throw new InvalidOperationException("Manual run replay duplicated its activity.");
-var blocked = await scheduleService.RunAsync(schedule.Id, user.Id, zone.Code, "different-manual-run-key");
-if (blocked.Error != ScheduleRunError.RunInProgress) throw new InvalidOperationException("Concurrent manual run was not blocked.");
-var scheduleList = await scheduleService.ListAsync(zone.Code);
-var scheduleSummary = scheduleList.Single(x => x.Id == schedule.Id);
-if (scheduleSummary.LastRunAt is null || scheduleSummary.LastResult != "WAITING_FOR_ROBOT" || scheduleSummary.NextRunAt is null || scheduleSummary.NextRunAt <= now)
-    throw new InvalidOperationException("Schedule list metadata is incorrect.");
-
+// Manual runs and create/update/delete of schedules are covered by RobotMissionMS.Tests (ScheduleApiTests).
 var waitingRun = AddRun(schedule, now.AddSeconds(1));
 db.MissionScheduleRuns.Add(waitingRun);
 await db.SaveChangesAsync();
@@ -118,19 +102,5 @@ var noMap = await db.MissionScheduleRuns.SingleAsync(x => x.Id == noMapRun.Id);
 if (noMap.Status != ScheduleRunStatus.WaitingForRobot || noMap.FailureReason != "MAP_NOT_PUBLISHED")
     throw new InvalidOperationException("Missing map reason was not persisted.");
 
-var request = new ScheduleRequest { Name = "audit", MissionTypeCode = "WASTE_COLLECTION", Floor = zone.Code, DaysOfWeek = [1], RunTime = now.ToString("HH:mm"), Stops = [location.Code], IsActive = true };
-var audited = await scheduleService.CreateAsync(user.Id, zone.Code, request);
-if (audited is null) throw new InvalidOperationException("Schedule audit fixture was not created.");
-var updatedRequest = new ScheduleRequest { Name = "audit updated", MissionTypeCode = "WASTE_COLLECTION", Floor = zone.Code, DaysOfWeek = [1], RunTime = now.ToString("HH:mm"), Stops = [location.Code], IsActive = true };
-var updated = await scheduleService.UpdateAsync(audited.Id, user.Id, zone.Code, updatedRequest);
-if (updated is null || await scheduleService.SetStatusAsync(audited.Id, user.Id, zone.Code, false) != true
-    || await scheduleService.SetStatusAsync(audited.Id, user.Id, zone.Code, false) != true
-    || await scheduleService.DeleteAsync(audited.Id, user.Id, zone.Code) != true)
-    throw new InvalidOperationException("Schedule audit fixture could not be modified.");
-var scheduleTarget = $"Schedule:{audited.Id:D}";
-var expectedActions = new[] { "SCHEDULE_CREATED", "SCHEDULE_UPDATED", "SCHEDULE_STATUS_CHANGED", "SCHEDULE_DELETED" };
-if (await db.ActivityLogs.CountAsync(x => x.UserId == user.Id && x.TargetObject == scheduleTarget && expectedActions.Contains(x.Action)) != expectedActions.Length)
-    throw new InvalidOperationException("Schedule CRUD activities are incomplete or duplicated.");
-
-Console.WriteLine("schedule-worker=verified created=1 idempotent=1 waiting=1 late-e1=1 map-blocked=1 activity=crud-worker rollback=planned");
+Console.WriteLine("schedule-worker=verified created=1 idempotent=1 waiting=1 late-e1=1 map-blocked=1 activity=worker rollback=planned");
 await transaction.RollbackAsync();

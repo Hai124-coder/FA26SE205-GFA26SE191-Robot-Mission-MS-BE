@@ -22,6 +22,15 @@ public sealed record FrontendTask(string Id, string? RequestCode, int Part, int 
     bool Late, long WaitedSeconds, FrontendScore? Score, string Status, string StatusLabel, string StatusTone,
     string? RobotId, int? Slot, string FailReason, int FailCount, bool Onboard, IReadOnlyList<string> Actions);
 public sealed record FrontendScore(int Level, int Deadline, int Wait, int Requeue, int Total);
+public sealed record FrontendTasksResponse(IReadOnlyList<FrontendTask> Items, int Page, int PageSize, int Total);
+
+/// <summary>SC-19: tabs of pgMHist with their counts and the rows of the chosen tab.</summary>
+public sealed record FrontendTaskHistory(string Tab, IReadOnlyList<FrontendQueueFilter> Tabs, IReadOnlyList<FrontendHistoryTask> Items);
+public sealed record FrontendHistoryTask(string Id, string? RequestCode, int Part, int Parts, string Type, string TypeName, string ItemText,
+    string UserNote, string? Department, string? DepartmentName, string Floor, string Priority, string? Deadline, string Status, string StatusLabel,
+    string StatusTone, string? RobotId, int? Slot, int FailCount, string CreatedAt, string? DoneAt, string? PickupName, string CancelReason, string FailReason);
+public sealed record FrontendTimeline(IReadOnlyList<FrontendTimelineItem> Items);
+public sealed record FrontendTimelineItem(string T, string Text, string Detail);
 
 public static class FrontendTaskContractMapper
 {
@@ -52,6 +61,50 @@ public static class FrontendTaskContractMapper
             task.Priority, task.DeadlineAt is { } deadline ? VietnamTime.Clock(deadline) : null, task.IsLate, task.WaitedSeconds, ToFrontend(task.Score),
             task.Status, label, tone, task.RobotCode, task.SlotNo, task.FailNote ?? string.Empty, task.FailCount, task.IsOnboard, task.Actions);
     }
+
+    public static FrontendTaskHistory ToFrontend(this IReadOnlyList<TaskHistoryItem> history, string? tab)
+    {
+        var tabs = new List<(string Key, string Label, Func<TaskHistoryItem, bool> Match)>
+        {
+            ("all", "Tất cả", _ => true), ("COMPLETED", "Hoàn thành", item => item.Task.Status == "COMPLETED"),
+            ("COMPLETED_BY_HUMAN", "Người giao tay", item => item.Task.Status == "COMPLETED_BY_HUMAN"),
+            ("DELIVERY_FAILED", "Từng giao không thành công", item => item.EverFailed), ("RESCHEDULED", "Chờ giao lại", item => item.Task.Status == "RESCHEDULED"),
+            ("CANCELLED", "Đã huỷ", item => item.Task.Status == "CANCELLED"), ("sched", "Theo lịch", item => item.FromSchedule)
+        };
+        var selected = tabs.FirstOrDefault(value => value.Key == tab, tabs[0]);
+        return new FrontendTaskHistory(selected.Key, tabs.Select(value => new FrontendQueueFilter(value.Key, value.Label, history.Count(value.Match))).ToList(),
+            history.Where(selected.Match).Select(ToFrontend).ToList());
+    }
+
+    private static FrontendHistoryTask ToFrontend(TaskHistoryItem item)
+    {
+        var task = item.Task.ToFrontend();
+        var waiting = task.Status is "PENDING" or "RESCHEDULED";
+        return new FrontendHistoryTask(task.Id, task.RequestCode, task.Part, task.Parts, task.Type, task.TypeName, task.ItemText, task.UserNote, task.Department,
+            task.DepartmentName, task.Floor, task.Priority, task.Deadline, task.Status, task.StatusLabel, task.StatusTone, task.RobotId, task.Slot, task.FailCount,
+            VietnamTime.Clock(item.CreatedAt), item.DoneAt is { } done && !waiting ? VietnamTime.Clock(done) : null, item.PickupName,
+            item.CancelReason ?? string.Empty, item.LastFailNote ?? string.Empty);
+    }
+
+    /// <summary>The sentences of mTimeline.</summary>
+    public static FrontendTimeline ToFrontend(this IReadOnlyList<TaskTimelineEvent> events) => new(events.Select(item =>
+    {
+        var (text, detail) = item.Event switch
+        {
+            "CREATED" => ("Tạo nhiệm vụ (PENDING)", item.FileName is { } file ? $"từ {file}" : item.ScheduleCode is { } code ? $"sinh từ lịch {code}" : item.Detail),
+            "ASSIGNED" => ($"Phát lệnh cho {item.Robot ?? "robot"} (ASSIGNED)", item.Slot is { } slot ? $"ngăn {slot}" : null),
+            "PICKED_UP" => ("Đã xếp vào ngăn, robot rời điểm lấy (IN_PROGRESS)", null),
+            "ARRIVED" => ("Robot tới khoa, mở ngăn", null),
+            "DELIVERY_FAILED" => ("Giao không thành công (DELIVERY_FAILED)", item.Detail),
+            "RETURNED" => ("Hàng đã về điểm lấy", null),
+            "RESCHEDULED" => ("Operator chọn giao lại (RESCHEDULED)", null),
+            "COMPLETED_BY_SENSOR" => ("Cảm biến báo ngăn trống (COMPLETED)", item.Slot is { } sensorSlot ? $"ngăn {sensorSlot}" : null),
+            "COMPLETED_BY_HUMAN" => ("Người giao tay (COMPLETED_BY_HUMAN)", item.Detail),
+            "CANCELLED" => ("Huỷ (CANCELLED)", item.Detail),
+            _ => ("Hoàn thành (COMPLETED)", null)
+        };
+        return new FrontendTimelineItem(VietnamTime.Clock(item.At), text, detail ?? string.Empty);
+    }).ToList());
 
     private static FrontendScore? ToFrontend(QueueScore? score) =>
         score is null ? null : new FrontendScore(score.Level, score.Deadline, score.Wait, score.Requeue, score.Total);
