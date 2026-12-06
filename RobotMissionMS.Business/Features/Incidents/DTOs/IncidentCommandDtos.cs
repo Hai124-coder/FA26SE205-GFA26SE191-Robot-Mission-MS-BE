@@ -48,6 +48,8 @@ public sealed record RaiseIncidentRequest
     public bool RobotStopped { get; init; }
     public IReadOnlyList<string>? Notes { get; init; }
     public string? ScenarioCode { get; init; }
+    /// <summary>Floor of an incident without a robot (SCHEDULE_LATE of a schedule).</summary>
+    public Guid? ZoneId { get; init; }
     public Guid? ActorUserId { get; init; }
 }
 

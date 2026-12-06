@@ -122,7 +122,7 @@ public sealed class ScheduleService(RobotMissionDbContext db) : IScheduleService
     private static ScheduleResponse Map(MissionSchedule schedule, MissionScheduleRun? latest, DateTime now, string? typeCode = null, string? floor = null, IReadOnlyList<Location>? locations = null) => new()
     {
         Id = schedule.Id, Name = schedule.Name, MissionTypeCode = typeCode ?? schedule.MissionType.Code, Floor = floor ?? schedule.Zone.Code, DaysOfWeek = schedule.DaysOfWeek,
-        RunTime = schedule.RunTime.ToString("HH:mm"), Stops = (locations ?? schedule.MissionScheduleStops.Select(x => x.Location).ToList()).Select(x => x.Code).ToList(), IsActive = schedule.IsActive,
+        RunTime = schedule.RunTime.ToString("HH:mm"), Stops = schedule.MissionScheduleStops.OrderBy(x => x.Seq).Select(x => x.Location?.Code ?? locations!.Single(l => l.Id == x.LocationId).Code).ToList(), IsActive = schedule.IsActive,
         LastRunAt = latest?.ScheduledFor, LastResult = latest is null ? null : StatusCode(latest.Status), NextRunAt = NextRunAt(schedule, now)
     };
     private static DateTime? NextRunAt(MissionSchedule schedule, DateTime now)

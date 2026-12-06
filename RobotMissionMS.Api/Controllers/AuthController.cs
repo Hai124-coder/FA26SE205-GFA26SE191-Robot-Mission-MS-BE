@@ -53,7 +53,8 @@ public sealed class AuthController(IAuthService authService, IUserService users,
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request, CancellationToken cancellationToken)
     {
         var result = await authService.ForgotPasswordAsync(request, cancellationToken);
-        if (result.CreatedCode is not null) await realtime.PublishResetRequestsChangedAsync();
+        if (result.CreatedCode is not null)
+            await realtime.PublishResetRequestedAsync(await db.PasswordResetRequests.CountAsync(value => value.Status == PasswordResetRequestStatus.Open, cancellationToken));
         return Accepted(new { accepted = true });
     }
 

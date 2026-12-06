@@ -52,7 +52,7 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
 
     public async Task<ImportDraft> OpenHospitalFileAsync(Guid userId, string floor, string fileCode, CancellationToken cancellationToken = default)
     {
-        var file = await db.HospitalFiles.AsNoTracking().SingleOrDefaultAsync(value => value.FileCode == fileCode, cancellationToken)
+        var file = await db.HospitalFiles.AsNoTracking().SingleOrDefaultAsync(value => value.FileCode == fileCode && value.ReceivedAt <= Now, cancellationToken)
             ?? throw new ImportException(FrontendProblems.HospitalFileNotFound);
         if (file.ImportedBatchId is not null) throw new ImportException(FrontendProblems.HospitalFileImported);
         using var content = new MemoryStream(file.Content, writable: false);
@@ -154,8 +154,9 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
     /// <summary>Files of today, and older files nobody has imported yet.</summary>
     public async Task<IReadOnlyList<InboxFile>> ListHospitalFilesAsync(CancellationToken cancellationToken = default)
     {
-        var today = VietnamTime.StartOfDay(Now);
-        return await db.HospitalFiles.AsNoTracking().Where(file => file.ReceivedAt >= today || file.ImportedBatchId == null)
+        var now = Now;
+        var today = VietnamTime.StartOfDay(now);
+        return await db.HospitalFiles.AsNoTracking().Where(file => file.ReceivedAt <= now && (file.ReceivedAt >= today || file.ImportedBatchId == null))
             .OrderByDescending(file => file.ReceivedAt).ThenByDescending(file => file.FileCode)
             .Select(file => new InboxFile(file.FileCode, file.FileName, file.SenderName, file.ReceivedAt, file.RowCount, file.ImportedBatchId != null))
             .ToListAsync(cancellationToken);

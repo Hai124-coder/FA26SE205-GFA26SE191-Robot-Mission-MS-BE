@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Mqtt;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Configuration.Services;
 using RobotMissionMS.Business.Features.Incidents.DTOs;
 using RobotMissionMS.Business.Features.Incidents.Services;
@@ -38,7 +39,7 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
         ("B6C", "B", "B6 · Pin còn 8% giữa chuyến", "running"), ("B7", "B", "B7 · Hai robot gặp nhau trên một đoạn", "moving"),
         ("BI", "B", "Robot rảnh báo lỗi (không chở hàng)", "idle"),
         ("E1", "E", "E1 · Tới giờ lịch mà không có robot", "none"), ("E3", "E", "E3 · AI Scheduler không phản hồi", "none"),
-        ("E4", "E", "E4 · MQTT broker ngừng chạy", "none")
+        ("E4", "E", "E4 · MQTT broker ngừng chạy", "none"), ("FILE", "E", "Bệnh viện gửi file mới", "none")
     ];
 
     private static readonly (string Key, string Name)[] Groups = [("A", "A. Giao nhận hàng"), ("B", "B. Robot gặp sự cố"), ("E", "E. Lịch, sạc, hệ thống")];
@@ -220,7 +221,21 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
             {
                 var schedule = await db.MissionSchedules.AsNoTracking().Where(value => value.Zone.Code == floor).OrderBy(value => value.ScheduleCode).Select(value => value.ScheduleCode).FirstOrDefaultAsync(ct);
                 var wait = (await configuration.GetAsync(ct)).ScheduleMaxWaitMinutes;
-                raise = new RaiseIncidentRequest { Type = "SCHEDULE_LATE", Alert = true, Proposal = IncidentAction.Notify, Why = $"lịch {schedule} tới giờ nhưng robot đúng loại đều bận quá {wait} phút" };
+                var zone = await db.Zones.AsNoTracking().Where(value => value.Code == floor).Select(value => (Guid?)value.Id).SingleOrDefaultAsync(ct);
+                raise = new RaiseIncidentRequest { Type = "SCHEDULE_LATE", Alert = true, Proposal = IncidentAction.Notify, ZoneId = zone, Why = $"lịch {schedule} tới giờ nhưng robot đúng loại đều bận quá {wait} phút" };
+                break;
+            }
+            case "FILE":
+            {
+                // A copy of the latest file arrives now; HospitalFileArrivalWorker announces it (import.received, toast).
+                var source = await db.HospitalFiles.AsNoTracking().OrderByDescending(value => value.ReceivedAt).FirstOrDefaultAsync(ct);
+                if (source is null) return (null, [new IncidentMessage("Chưa có file bệnh viện mẫu (chạy Seeder --demo)", "crit")]);
+                var at = Now;
+                db.HospitalFiles.Add(new HospitalFile
+                {
+                    Id = Guid.NewGuid(), FileName = $"yeu-cau-bo-sung-{VietnamTime.Local(at):HH'h'mm}.xlsx", SenderName = source.SenderName, Content = source.Content,
+                    SizeBytes = source.SizeBytes, ContentType = source.ContentType, RowCount = source.RowCount, ReceivedAt = at
+                });
                 break;
             }
             case "E3":

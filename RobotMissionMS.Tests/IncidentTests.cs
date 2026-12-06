@@ -116,7 +116,39 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(200, (await ActAsync(code, new { action = "HUMAN_DONE", after = "CHARGE" })).Status);
         Assert.Equal(RobotState.Charging, (await RobotAsync(trip.Robot.RobotCode)).State);
         Assert.True(await api.DbAsync(db => db.ChargingSessions.AnyAsync(session => session.RobotId == trip.RobotId && session.Status == ChargingSessionStatus.Queued)));
+        // CANCEL stops the trip, then CHARGE sends the robot to its station (contracts/mqtt.md v0.9).
+        Assert.Equal(["CANCEL", "CHARGE"], (await CommandsAsync(trip.Robot.RobotCode)).TakeLast(2));
+
+        // On its way the robot is IDLE (after CANCEL) or RETURNING: still CHARGING in the database, not free with a low battery.
+        foreach (var status in new[] { "IDLE", "ERROR", "RETURNING" })
+        {
+            await FollowAsync(trip.RobotId, status, 9);
+            Assert.Equal(ChargingSessionStatus.Queued, await SessionAsync(trip.RobotId));
+            Assert.Equal(RobotState.Charging, (await RobotAsync(trip.Robot.RobotCode)).State);
+        }
+        await FollowAsync(trip.RobotId, "CHARGING", 9);
+        Assert.Equal(ChargingSessionStatus.Charging, await SessionAsync(trip.RobotId));
+        await FollowAsync(trip.RobotId, "IDLE", 95);
+        Assert.Equal(ChargingSessionStatus.Completed, await SessionAsync(trip.RobotId));
+        Assert.Equal(RobotState.Available, (await RobotAsync(trip.Robot.RobotCode)).State);
     }
+
+    [Fact]
+    public async Task The_charge_button_sends_charge_to_the_robot()
+    {
+        var robot = await RobotAsync("SUP-01");
+        Assert.Equal(204, (await oper.PostAsync($"/robots/{robot.Id}/charge")).Status);
+        Assert.Equal(["CHARGE"], await CommandsAsync("SUP-01"));
+        Assert.Equal(RobotState.Charging, (await RobotAsync("SUP-01")).State);
+        await FollowAsync(robot.Id, "IDLE", 90);
+        Assert.Equal(ChargingSessionStatus.Queued, await SessionAsync(robot.Id));
+    }
+
+    private Task<bool> FollowAsync(Guid robotId, string status, int battery) =>
+        api.ServiceAsync<RobotMissionMS.Business.Features.ChargingSessions.Services.IChargingSessionService, bool>(service => service.FollowRobotAsync(robotId, status, battery, DateTime.UtcNow));
+
+    private Task<ChargingSessionStatus> SessionAsync(Guid robotId) =>
+        api.DbAsync(db => db.ChargingSessions.Where(session => session.RobotId == robotId).OrderByDescending(session => session.QueuedAt).Select(session => session.Status).FirstAsync());
 
     [Fact]
     public async Task B1_with_a_free_robot_is_handed_over_by_the_system()
@@ -272,7 +304,9 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(200, (await ActAsync(code, new { action = "GO_PARTIAL" })).Status);
         Assert.Equal((MissionStatus.Rescheduled, MissionPriority.Normal), ((await MissionAsync(mission.Id)).Status, (await MissionAsync(mission.Id)).Priority));
         Assert.Equal(TripStopStatus.Skipped, await api.DbAsync(db => db.TripStops.Where(stop => stop.TripId == trip.Id && stop.Seq == 2).Select(stop => stop.Status).SingleAsync()));
-        Assert.Equal(["CONFIRM"], await CommandsAsync(trip.Robot.RobotCode));
+        Assert.Equal(["SKIP", "CONFIRM"], await CommandsAsync(trip.Robot.RobotCode));
+        var skip = JsonNode.Parse(await api.DbAsync(db => db.RobotCommandOutbox.Where(command => command.CommandType == "SKIP").Select(command => command.PayloadJson).SingleAsync()))!;
+        Assert.Equal((trip.TripCode, 2), (skip["orderId"]!.ToString(), (int)skip["stopSeqs"]![0]!));
     }
 
     [Fact]
@@ -329,7 +363,7 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(200, (await ActAsync(code, new { action = "CHARGE" })).Status);
         Assert.Equal(RobotState.Charging, (await RobotAsync("MED-01")).State);
         Assert.Equal("Gửi robot về trạm sạc", (await AlertAsync(code)).ResolutionNote);
-        Assert.Equal(["STOP", "CANCEL"], await CommandsAsync("MED-01"));
+        Assert.Equal(["STOP", "CANCEL", "CHARGE"], await CommandsAsync("MED-01"));
     }
 
     [Fact]

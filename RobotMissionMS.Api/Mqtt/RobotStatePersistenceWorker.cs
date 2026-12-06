@@ -71,7 +71,7 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
                 robot.State = RobotState.Available;
             }
         }
-        // A11: there is no charge command; the robot charges at its station on its own and reports CHARGING, then IDLE.
+        // The robot charges at its station (after a trip, or sent with CHARGE) and reports CHARGING, then IDLE.
         var charging = services.GetRequiredService<IChargingSessionService>();
         var freed = item.IsConnected && await charging.FollowRobotAsync(robot.Id, state.Status, state.Battery, item.ReceivedAt, ct);
         // Charging without a session (back from a trip, or after INIT): the database follows, so the robot is not planned meanwhile.

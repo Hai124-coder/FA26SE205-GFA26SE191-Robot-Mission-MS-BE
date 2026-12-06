@@ -10,7 +10,6 @@ public static class ScheduleServiceCollectionExtensions
         services.AddScoped<IScheduleService, ScheduleService>();
         services.AddScoped<ScheduledRouteDispatchService>();
         services.AddScoped<ScheduleRunProcessor>();
-        // Off in Development until docs/06 A6 is fixed: scheduled trips leave robots stuck ON_TRIP.
         if (configuration.GetValue("Schedules:Enabled", true))
             services.AddHostedService<ScheduleWorker>();
         return services;

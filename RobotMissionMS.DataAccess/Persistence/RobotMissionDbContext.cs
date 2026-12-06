@@ -106,7 +106,7 @@ public partial class RobotMissionDbContext : DbContext
             .HasPostgresEnum("dispatch_plan_status", new[] { "DRAFT", "RELEASED", "DISCARDED" })
             .HasPostgresEnum("dispatch_plan_source", new[] { "AI", "FALLBACK" })
             .HasPostgresEnum("dispatch_plan_task_status", new[] { "ASSIGNED", "WAITING" })
-            .HasPostgresEnum("robot_command_outbox_status", new[] { "PENDING", "PROCESSING", "SENT", "FAILED" })
+            .HasPostgresEnum("robot_command_outbox_status", new[] { "PENDING", "PROCESSING", "SENT", "DELIVERED", "FAILED" })
             .HasPostgresEnum("schedule_run_status", new[] { "WAITING_FOR_ROBOT", "MISSION_CREATED", "LATE", "FAILED", "CANCELLED" })
             .HasPostgresEnum("trip_kind", new[] { "DELIVERY", "REASSIGN", "WASTE", "CLEAN" })
             .HasPostgresEnum("compartment_state", new[] { "EMPTY", "LOADED", "FAILED_ONBOARD" })

@@ -109,6 +109,19 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
         }
     }
 
+    /// <summary>COMMAND_DONE: the outbox row of this robot is delivered (contracts/mqtt.md 2e). INIT is sent outside the outbox.</summary>
+    private async Task ConfirmCommandAsync(Guid robotId, RobotEventMessage item, CancellationToken ct)
+    {
+        if (!Guid.TryParse(item.CommandId, out var commandId)) return;
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
+        var now = DateTime.UtcNow;
+        var rows = await db.RobotCommandOutbox.Where(command => command.Id == commandId && command.RobotId == robotId && command.Status != RobotCommandOutboxStatus.Delivered)
+            .ExecuteUpdateAsync(set => set.SetProperty(command => command.Status, RobotCommandOutboxStatus.Delivered).SetProperty(command => command.DeliveredAt, now)
+                .SetProperty(command => command.LockedBy, (string?)null).SetProperty(command => command.LockedUntil, (DateTime?)null).SetProperty(command => command.UpdatedAt, now), ct);
+        logger.LogDebug("{RobotCode} confirmed {Command} {CommandId} ({Rows} outbox row).", item.RobotId, item.Command, item.CommandId, rows);
+    }
+
     private static bool IsTransient(Exception exception) => exception switch
     {
         PostgresException postgres => postgres.IsTransient || postgres.SqlState.StartsWith("08", StringComparison.Ordinal)
@@ -126,7 +139,7 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
         var robot = view.Robot;
         if (item.Type == "COMMAND_DONE")
         {
-            logger.LogInformation("{RobotCode} finished command {Command} {CommandId}.", item.RobotId, item.Command, item.CommandId);
+            await ConfirmCommandAsync(robot.Id, item, ct);
             return;
         }
 

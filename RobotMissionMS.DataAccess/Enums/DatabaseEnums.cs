@@ -269,6 +269,8 @@ public enum RobotCommandOutboxStatus
     Processing,
     [PgName("SENT")]
     Sent,
+    [PgName("DELIVERED")]
+    Delivered,
     [PgName("FAILED")]
     Failed,
 }

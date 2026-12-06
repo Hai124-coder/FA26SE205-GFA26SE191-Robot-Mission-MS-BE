@@ -50,15 +50,16 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
             trip.TripStops.Add(new TripStop { Id = Guid.NewGuid(), TripId = trip.Id, Seq = stop.Seq,
                 LocationId = locations.Single(x => x.Code == stop.Code).Id, Action = TripStopAction.RoutePoint, Status = TripStopStatus.Pending });
         // The robot only moves once it gets the order (A6): it goes through the same outbox as a delivery.
+        var commandId = Guid.NewGuid();
         var order = new
         {
-            orderId = trip.TripCode, robotId = robot.RobotCode, mapVersionId = map.Id, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
+            orderId = trip.TripCode, commandId, robotId = robot.RobotCode, mapVersionId = map.Id, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
             stops = snapshot.Stops.OrderBy(x => x.Seq).Select(x => new { seq = x.Seq, nodeId = locations.Single(l => l.Code == x.Code).MapNodeCode, action = "ROUTE_POINT", taskIds = new[] { mission.MissionCode } }).ToList(),
             compartments = Array.Empty<object>()
         };
         db.RobotCommandOutbox.Add(new RobotCommandOutbox
         {
-            Id = Guid.NewGuid(), CommandType = "DISPATCH_TRIP", RobotId = robot.Id, TripId = trip.Id, Topic = $"rmms/v1/{robot.RobotCode}/order",
+            Id = commandId, CommandType = "DISPATCH_TRIP", RobotId = robot.Id, TripId = trip.Id, Topic = $"rmms/v1/{robot.RobotCode}/order",
             PayloadJson = JsonSerializer.Serialize(order), Status = RobotCommandOutboxStatus.Pending, AttemptCount = 0, NextAttemptAt = now, CreatedAt = now, UpdatedAt = now
         });
         mission.TripId = trip.Id; robot.State = RobotState.OnTrip; run.MissionId = mission.Id; run.Status = ScheduleRunStatus.MissionCreated;

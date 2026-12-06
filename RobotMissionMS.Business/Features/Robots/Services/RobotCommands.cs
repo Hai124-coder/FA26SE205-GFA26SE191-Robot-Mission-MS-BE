@@ -5,8 +5,8 @@ using RobotMissionMS.DataAccess.Enums;
 namespace RobotMissionMS.Business.Features.Robots.Services;
 
 /// <summary>
-/// Outbox rows for the command topic (contracts/mqtt.md): STOP, RESUME, CANCEL, CONFIRM, EXTEND, FAULT. The robot handles a command the
-/// same way on the order and the command topic; the command topic carries the commandId that drops repeated deliveries.
+/// Outbox rows for the command topic (contracts/mqtt.md): STOP, RESUME, CANCEL, CONFIRM, EXTEND, FAULT, RETURN, CHARGE, SKIP. The commandId
+/// drops repeated deliveries; the robot answers each one with COMMAND_DONE.
 /// </summary>
 public static class RobotCommands
 {

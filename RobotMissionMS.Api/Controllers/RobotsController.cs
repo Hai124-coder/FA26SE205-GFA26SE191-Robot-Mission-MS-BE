@@ -421,7 +421,7 @@ public sealed class RobotsController(
     {
         if (!TryGetActor(out var actorUserId)) return Unauthorized();
         if (await CheckRobotFloorAsync(id, cancellationToken) is { } denied) return denied;
-        var result = await chargingSessions.QueueToHomeStationAsync(id, actorUserId, DateTime.UtcNow, cancellationToken);
+        var result = await chargingSessions.QueueToHomeStationAsync(id, actorUserId, DateTime.UtcNow, cancellationToken, sendCharge: true);
         if (result.IsSuccess)
             return NoContent();
 

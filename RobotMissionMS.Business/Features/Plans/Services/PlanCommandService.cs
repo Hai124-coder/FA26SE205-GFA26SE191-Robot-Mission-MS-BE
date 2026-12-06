@@ -15,7 +15,7 @@ namespace RobotMissionMS.Business.Features.Plans.Services;
 
 public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? timeProvider = null, IMissionRealtimePublisher? realtime = null,
     IActivityRealtimePublisher? activityRealtime = null, IPlanRealtimePublisher? planRealtime = null, ITripRealtimePublisher? tripRealtime = null,
-    IAiScheduler? ai = null, IAiDownReporter? aiDown = null) : IPlanCommandService
+    IAiScheduler? ai = null, IAiDownReporter? aiDown = null, IToastPublisher? toasts = null) : IPlanCommandService
 {
     private const string OperatorReason = "Lập lại theo yêu cầu Operator", StaleReason = "Lập lại vì robot thay đổi";
     /// <summary>autoDraft of engine.js does not announce a new draft again within 45 seconds.</summary>
@@ -123,6 +123,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         await transaction.CommitAsync(cancellationToken);
         if (!edited) await PublishDraftAsync(robot.Zone.Code, cancellationToken);
         await PublishActivityAsync(robot.Zone.Code, log, cancellationToken);
+        if (log.EventKind == "draft" && toasts is not null) await toasts.ToastAsync(robot.Zone.Code, log.DisplayText!, "draft", "SC-11", cancellationToken);
         await ReportAiAsync(answer, cancellationToken);
     }
 
@@ -278,10 +279,11 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
             robot.State = RobotState.OnTrip;
             logs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "TRIP_DISPATCHED", TargetObject = $"Trip:{trip.Id:D}", ZoneId = plan.ZoneId, EventKind = "ok",
                 DisplayText = $"{robot.RobotCode} nhận chuyến {trip.TripCode}: lấy hàng ở {locations[stops[0].LocationId].Name}, {tasks.Count} ngăn, giao {stops.Count - 1} khoa" });
+            var commandId = Guid.NewGuid();
             db.RobotCommandOutbox.Add(new RobotCommandOutbox
             {
-                Id = Guid.NewGuid(), CommandType = "DISPATCH_TRIP", RobotId = robot.Id, TripId = trip.Id, PlanId = plan.Id,
-                Topic = $"rmms/v1/{robot.RobotCode}/order", PayloadJson = BuildDispatchPayload(trip, robot, stops, tasks, locations, orderStops, now),
+                Id = commandId, CommandType = "DISPATCH_TRIP", RobotId = robot.Id, TripId = trip.Id, PlanId = plan.Id,
+                Topic = $"rmms/v1/{robot.RobotCode}/order", PayloadJson = BuildDispatchPayload(commandId, trip, robot, stops, tasks, locations, orderStops, now),
                 Status = RobotCommandOutboxStatus.Pending, AttemptCount = 0, NextAttemptAt = now, CreatedAt = now, UpdatedAt = now
             });
             tripUpdates.Add(new TripRealtimeUpdate(trip.Id, stops[0].Seq, stops.Select(stop => new TripRealtimeStop(stop.Seq, DatabaseNames.Of(stop.Action), "PENDING")).ToList(),
@@ -465,12 +467,13 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
     private static decimal Round(double value) => Math.Round((decimal)value, 2);
     private static int Seconds(DateTime at, DateTime now) => (int)Math.Max(0, (at - now).TotalSeconds);
 
-    private static string BuildDispatchPayload(Trip trip, Robot robot, IReadOnlyList<DispatchPlanStop> stops, IReadOnlyList<DispatchPlanTask> tasks, IReadOnlyDictionary<Guid, Location> locations,
+    private static string BuildDispatchPayload(Guid commandId, Trip trip, Robot robot, IReadOnlyList<DispatchPlanStop> stops, IReadOnlyList<DispatchPlanTask> tasks, IReadOnlyDictionary<Guid, Location> locations,
         RobotOrderStops orderStops, DateTime now)
     {
         var payload = new
         {
             orderId = trip.TripCode,
+            commandId,
             robotId = robot.RobotCode,
             mapVersionId = trip.MapVersionId,
             issuedAt = new DateTimeOffset(now, TimeSpan.Zero),

@@ -19,7 +19,8 @@ namespace RobotMissionMS.Business.Features.Incidents.Services;
 /// <summary>raiseIncident, raiseAlert, resolve, incMis, asFault, selfTick and simConn of engine.js on the database.</summary>
 public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvider? timeProvider = null, ITripExecutionService? tripExecution = null,
     IPlanCommandService? plans = null, IChargingSessionService? charging = null, IMissionRealtimePublisher? missionRealtime = null,
-    ITripRealtimePublisher? tripRealtime = null, IActivityRealtimePublisher? activityRealtime = null, IIncidentRealtimePublisher? incidentRealtime = null) : IIncidentCommandService
+    ITripRealtimePublisher? tripRealtime = null, IActivityRealtimePublisher? activityRealtime = null, IIncidentRealtimePublisher? incidentRealtime = null,
+    IToastPublisher? toasts = null) : IIncidentCommandService
 {
     private const string SystemName = "Hệ thống";
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -43,7 +44,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var alert = new Alert
         {
             Id = Guid.NewGuid(), AlertType = type, Category = IncidentRules.Category(type), Severity = IncidentRules.Severity(type), Status = AlertStatus.Open,
-            Phase = self ? IncidentPhase.Self : IncidentPhase.Decide, ZoneId = robot?.ZoneId, RobotId = robot?.Id, TripId = trip?.Id,
+            Phase = self ? IncidentPhase.Self : IncidentPhase.Decide, ZoneId = robot?.ZoneId ?? request.ZoneId, RobotId = robot?.Id, TripId = trip?.Id,
             ScenarioCode = request.ScenarioCode, CreatedAt = work.Now, Message = string.Empty
         };
         var item = new Case(alert) { Robot = robot, Trip = trip, AsFault = request.AsFault };
@@ -83,7 +84,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             alert.SuggestedAction = request.Proposal ?? IncidentAction.Notify;
             Note(alert, IncidentTimelineEventType.Suggested, $"Đề xuất: {IncidentRules.ActionLabel(type, alert.SuggestedAction.Value)}", work, action: alert.SuggestedAction);
             Audit(work, alert, "INCIDENT_ALERT");
-            work.Toast($"{code}: {name}{(robotCode is null ? string.Empty : " · " + robotCode)}", alert.Severity == AlertSeverity.Critical ? "crit" : string.Empty);
+            work.Toast($"{code}: {name}{(robotCode is null ? string.Empty : " · " + robotCode)}",
+                alert.Severity == AlertSeverity.Critical || alert.Category == AlertCategory.System ? "crit" : string.Empty);
         }
         else if (self)
         {
@@ -647,16 +649,17 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         foreach (var (stop, _, _) in stops) db.TripStops.Add(stop);
         target.State = RobotState.OnTrip;
         var orderStops = await RobotOrderStops.LoadAsync(db, ct);
+        var commandId = Guid.NewGuid();
         var order = new
         {
-            orderId = trip.TripCode, robotId = target.RobotCode, mapVersionId = trip.MapVersionId, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
+            orderId = trip.TripCode, commandId, robotId = target.RobotCode, mapVersionId = trip.MapVersionId, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
             stops = stops.Select(value => orderStops.Stop(value.Stop.Seq, value.Location.MapNodeCode, value.Stop.Action, value.Missions)).ToList(),
             compartments = stops.Where(value => value.Stop.Action == TripStopAction.Pickup).SelectMany(value => value.Missions)
                 .Select(mission => new { slot = mission.SlotNo, taskId = mission.MissionCode, item = mission.ItemCodeSnapshot, qty = mission.Quantity, expectedKg = mission.WeightKgSnapshot }).ToList()
         };
         db.RobotCommandOutbox.Add(new RobotCommandOutbox
         {
-            Id = Guid.NewGuid(), CommandType = "DISPATCH_TRIP", RobotId = target.Id, TripId = trip.Id, PlanId = trip.PlanId, Topic = $"rmms/v1/{target.RobotCode}/order",
+            Id = commandId, CommandType = "DISPATCH_TRIP", RobotId = target.Id, TripId = trip.Id, PlanId = trip.PlanId, Topic = $"rmms/v1/{target.RobotCode}/order",
             PayloadJson = JsonSerializer.Serialize(order), Status = RobotCommandOutboxStatus.Pending, AttemptCount = 0, NextAttemptAt = now, CreatedAt = now, UpdatedAt = now
         });
         var first = stops.FirstOrDefault();
@@ -702,7 +705,11 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var trip = item.Trip!;
         foreach (var mission in item.Remaining) Requeue(mission, work, item.Alert, raisePriority: false);
         var kept = trip.Missions.Where(mission => mission.TripId == trip.Id).Select(mission => mission.ToLocationId).ToHashSet();
-        foreach (var stop in trip.TripStops.Where(value => value.Seq > pickup.Seq && value.Action == TripStopAction.Drop && !kept.Contains(value.LocationId))) stop.Status = TripStopStatus.Skipped;
+        var skipped = trip.TripStops.Where(value => value.Seq > pickup.Seq && value.Action == TripStopAction.Drop && !kept.Contains(value.LocationId)).ToList();
+        foreach (var stop in skipped) stop.Status = TripStopStatus.Skipped;
+        // The robot would still drive to these departments (it routes through every stop of the order).
+        if (skipped.Count > 0 && item.Robot is { IsConnected: true } robot)
+            Command(robot, "SKIP", work, new Dictionary<string, object> { ["orderId"] = trip.TripCode, ["stopSeqs"] = skipped.Select(stop => stop.Seq).OrderBy(seq => seq).ToList() });
         work.Trips.Add(trip.Id);
         work.Feed.Add(new ActivityLog
         {
@@ -765,8 +772,9 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         if (!charge) { Maintain(robot, work); return; }
         robot.State = RobotState.Available;
         work.Robots.Add(robot.RobotCode);
-        // No MQTT charge command exists (A11): the session follows what the robot reports.
+        // The session waits for the robot to report CHARGING at its station. CHARGE goes after the CANCEL of CutTrip (outbox order).
         if (charging is not null) await charging.QueueToHomeStationAsync(robot.Id, work.ActorId, work.Now, ct);
+        if (robot.IsConnected) Command(robot, "CHARGE", work);
     }
 
     private static void Maintain(Robot robot, Work work)
@@ -920,7 +928,11 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         await db.SaveChangesAsync(ct);
         if (transaction is null) return;
         await transaction.CommitAsync(ct);
-        await PublishAsync(item, work, created, ct);
+        var floor = alert.ZoneId is { } alertZone ? await db.Zones.AsNoTracking().Where(zone => zone.Id == alertZone).Select(zone => zone.Code).SingleAsync(ct) : null;
+        await PublishAsync(item, work, floor, created, ct);
+        // Nobody asked: what the system did by itself is announced as a toast instead of in a response (docs/06 6.3 #4).
+        if (work.ActorId is null && toasts is not null)
+            foreach (var message in work.Messages) await toasts.ToastAsync(floor, message.Message, message.Kind, "SC-16", ct);
         if (work.Requeued && plans is not null && alert.ZoneId is { } zoneId) await DraftAfterRequeueAsync(alert, zoneId, ct);
     }
 
@@ -939,10 +951,9 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task PublishAsync(Case item, Work work, bool created, CancellationToken ct)
+    private async Task PublishAsync(Case item, Work work, string? floor, bool created, CancellationToken ct)
     {
         var alert = item.Alert;
-        var floor = alert.ZoneId is { } zoneId ? await db.Zones.AsNoTracking().Where(zone => zone.Id == zoneId).Select(zone => zone.Code).SingleAsync(ct) : null;
         if (item.Robot is { } robot) work.Robots.Add(robot.RobotCode);
         if (incidentRealtime is not null)
         {

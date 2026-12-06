@@ -56,7 +56,6 @@ Robot mới ở trạng thái INACTIVE, chờ kết nối MQTT lần đầu, gi�
 - Không ghi `RobotCommandOutbox`: không lệnh nào xuống robot.
 - Đã có kế hoạch L-001 thì không thêm gì.
 
-**Cẩn thận khi chạy API sau `--demo`:** `ScheduleWorker` chạy mọi lịch trong ngày đã qua giờ mà chưa có lượt chạy, kể cả
-khi API mở muộn. `--demo` ghi sẵn lượt chạy cho các giờ đã qua của hôm đó, nhưng các giờ còn lại trong ngày và từ hôm sau
-lịch vẫn chạy, và do lỗi A6 (docs/06) robot sẽ kẹt ON_TRIP. Vì vậy `appsettings.Development.json` đặt `Schedules:Enabled=false`: `ScheduleWorker` không chạy ở Development cho tới khi
-sửa xong A6. Không khai báo thì mặc định là `true`.
+**Lịch định kỳ khi chạy API sau `--demo`:** `ScheduleWorker` bật ở mọi môi trường (phiên 6c). Nó không chạy bù giờ đã qua lúc API
+tắt: chỉ các giờ từ lúc API mở (trừ 1 phút) trở đi. Chuyến định kỳ gửi `order` cho robot như chuyến giao hàng (A6 đã sửa).
+Muốn tắt thì đặt `Schedules:Enabled=false`.

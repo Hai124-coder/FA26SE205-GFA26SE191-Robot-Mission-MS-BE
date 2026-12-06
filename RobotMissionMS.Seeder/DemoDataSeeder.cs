@@ -315,7 +315,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
             {
                 var content = Workbook(rows, now.AddMinutes(after));
                 db.HospitalFiles.Add(new HospitalFile { Id = Guid.NewGuid(), FileCode = code, FileName = name, SenderName = from, Content = content, SizeBytes = content.Length,
-                    ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", RowCount = rows.Length, ReceivedAt = now });
+                    ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", RowCount = rows.Length, ReceivedAt = now.AddMinutes(after) });
             }
         }
     }

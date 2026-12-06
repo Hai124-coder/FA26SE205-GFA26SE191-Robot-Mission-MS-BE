@@ -2,7 +2,7 @@
 
 ## 1. Mục đích và phạm vi
 
-> **Chuẩn là `contracts/mqtt.md` v0.8 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
+> **Chuẩn là `contracts/mqtt.md` v0.9 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
 > và phải khớp với chuẩn. Thư mục `webots/` trong repo này chỉ để tham khảo.
 
 Tài liệu này mô tả hợp đồng giữa backend RMMS, broker MQTT và controller Webots. Nó cụ thể hóa phần MQTT trong
@@ -34,11 +34,13 @@ Frontend chỉ nhận dữ liệu từ backend qua SignalR; không kết nối t
 
 Backend tạo một bản ghi `RobotCommandOutbox` có `CommandType = DISPATCH_TRIP`
 trong cùng transaction với `Trip`, `TripStop` và cập nhật Mission. Worker gửi
-bản ghi này tới `rmms/v1/{robotCode}/order`.
+bản ghi này tới `rmms/v1/{robotCode}/order`. `commandId` là Id dòng outbox (v0.9): robot trả `COMMAND_DONE` với
+`command: "ORDER"`; gặp lại cùng `orderId` đang chạy thì không chạy lại, chỉ trả lại `COMMAND_DONE`.
 
 ```json
 {
   "orderId": "CH-100",
+  "commandId": "5b0f3c1e-2a7d-4f43-9a51-0c3f2f8e6d10",
   "robotId": "MED-01",
   "mapVersionId": "7a7d6b41-3b68-4c76-8be8-e16c4aa07d04",
   "issuedAt": "2026-12-02T03:00:00+00:00",
@@ -111,7 +113,7 @@ Payload hiện hỗ trợ:
 }
 ```
 
-`command` trên topic này là `STOP`, `RESUME`, `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT`, `RETURN` (qua outbox, có thêm `robotId`) hoặc
+`command` trên topic này là `STOP`, `RESUME`, `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT`, `RETURN`, `CHARGE`, `SKIP` (qua outbox, có thêm `robotId`) hoặc
 `INIT` (backend gửi thẳng, không qua outbox). `BUTTON` do y tá giả trong Webots gửi, backend không gửi. Robot xử lý `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT` giống hệt trên topic `order`; backend gửi
 trên `command` để có `commandId` chống lặp (v0.7).
 
@@ -122,6 +124,12 @@ trên `command` để có `commandId` chống lặp (v0.7).
 - `EXTEND` + `seconds`: sau khi hết giờ chờ, chờ thêm.
 - `FAULT` + `fault` (`OFFLINE` kèm `seconds`, `BATTERY` kèm `value`): chỉ dùng khi demo, do `/dev/scenarios` gửi.
 - `INIT`: trạng thái đầu, xem mục 6.
+- `CHARGE` (v0.9): bỏ lệnh đang dở, xoá lỗi, về trạm nhà (`RETURNING`), tới trạm luôn chuyển `CHARGING` dù pin đã cao. Nút Sạc
+  (`POST /robots/{id}/charge`) và sự cố "giao tay xong, robot về sạc" / "Gửi robot về trạm sạc" ghi lệnh này cùng transaction với
+  phiên sạc QUEUED, sau `CANCEL`. Robot giữ `CHARGING` trong DB suốt đường về; phiên QUEUED có lệnh CHARGE bỏ qua `IDLE`,
+  `RETURNING`, `ERROR` (`ChargingSessionService.FollowRobotAsync`), chỉ bắt đầu khi robot báo `CHARGING`, xong khi `IDLE` sau đó.
+- `SKIP` + `orderId` + `stopSeqs` (v0.9): bỏ các điểm dừng đó và đi qua các điểm còn lại; không còn điểm nào thì về trạm. Backend gửi
+  khi sự cố đánh dấu điểm `SKIPPED` mà chuyến còn chạy (A5 "Đi với phần đã có", `IncidentCommandService.GoPartial`).
 - `RETURN` + `orderId` + `addStop {seq, nodeId, action: "RETURN", taskIds, timeoutSec: 60}` (v0.8): khi điểm giao cuối xong mà còn
   hàng giao hụt trên robot, `TripExecutionService` thêm `TripStop` RETURN tại điểm lấy và ghi lệnh này cùng transaction. Gửi trên
   `command` (không phải `order`) vì CHECK của outbox chỉ cho `DISPATCH_TRIP` dùng `order`; `commandId` chống thêm điểm hai lần.
@@ -135,8 +143,15 @@ gửi theo thứ tự (`NextAttemptAt` tăng dần), ví dụ `STOP` trước `C
 
 Endpoint `POST /api/v1/robots/{id}/commands` là endpoint kiểm thử/điều khiển
 khẩn cấp hiện có trong code. Các endpoint nghiệp vụ `suspend`, `resume`,
-`charge`, `maintenance` trong API updated cần được nối với command contract
-này hoặc được đặc tả riêng trước khi dùng cho Webots.
+`maintenance` trong API updated cần được nối với command contract
+này hoặc được đặc tả riêng trước khi dùng cho Webots. `charge` gửi `CHARGE` (phiên 6c).
+
+Giao chắc chắn (v0.9, `contracts/mqtt.md` 2e): robot trả `COMMAND_DONE {command, commandId}` cho **mọi** lệnh có `commandId`
+(order là `ORDER`), kể cả khi nhận trùng. `RobotEventWorker` đặt dòng outbox `DELIVERED` (`DeliveredAt`) theo `commandId` và đúng
+robot. Dòng `SENT` quá `Mqtt:AckTimeoutSeconds` (15) mà robot đang kết nối thì về `PENDING` để gửi lại (`ResendCount`), tối đa
+`Mqtt:MaxResends` (3) lần; quá số lần thì `FAILED`: `DISPATCH_TRIP`, `STOP`, `CANCEL`, `CHARGE`, `SKIP` tạo sự cố `FAULT` (B1/B2,
+không tạo thêm khi robot đã có sự cố mở), lệnh khác chỉ ghi nhật ký `MQTT_COMMAND_UNCONFIRMED`. Dòng tạo quá 10 phút không gửi lại.
+Robot mất kết nối thì không đếm (B5 xử lý). `INIT` gửi thẳng, không theo dõi.
 
 ## 6. `state`, `event`, `connection`
 
@@ -153,8 +168,7 @@ Dạng tin, quy tắc và bảng xử lý: `contracts/mqtt.md` mục 2 tới 3. 
 - `STOP_DONE` có `stopSeq`, `by`, `action`, `taskIds`. `by: SENSOR` cảm biến đủ; `by: OPERATOR` lệnh `CONFIRM`;
   `by: TIMER` điểm dừng không biết ngăn (lệnh không có `compartments`, robot rác, robot lau), robot đứng cứng 5 giây, hoặc điểm
   `RETURN` hết 60 giây mà hàng còn trên robot. Điểm giao `by: SENSOR` có `button` (A2, v0.8).
-- `COMMAND_DONE`: backend hiện **chỉ ghi log**. Outbox thành SENT khi broker nhận tin; đánh dấu outbox đã giao theo
-  `COMMAND_DONE` là việc của phiên 6c.
+- `COMMAND_DONE`: đánh dấu outbox `DELIVERED` (mục 5, phiên 6c). Outbox `SENT` nghĩa là broker đã nhận.
 - `event` có `orderId`. STARTED (tin `MOVING` đầu tiên của một `orderId`), ARRIVED, RETURNED (kèm `status` mới) và FAULTED (`ERROR`
   với mã khác `OPERATOR_STOP`, `BATTERY_CRITICAL`) do backend tự suy từ `state`, không nhận từ broker.
 - Tạo và đóng sự cố theo event: `Api/Mqtt/RobotIncidentDetector`, bảng ở `contracts/mqtt.md` 2d. Mất kết nối và mất broker:
@@ -176,12 +190,12 @@ Kết quả chạy thử: `capstone-project/docs/06-hien-trang-tich-hop.md` mụ
 | --- | --- |
 | `state`, heartbeat, `connection`, `INIT` | Có |
 | `event`: ngăn, điểm dừng, chuyến | Có |
-| Outbox `order`, `STOP`, `RESUME` | Có |
+| Outbox `order`, `STOP`, `RESUME`, `CHARGE`, `SKIP` | Có (`CHARGE`, `SKIP`: phiên 6c) |
 | Tạo sự cố từ event, B5, BROKER_DOWN, điểm RETURN, theo robot tự sạc | Có (phiên 6b) |
 | `timeoutSec`, `graceSec`, `departSec` trong `order` | Có (phiên 6b) |
 | `path` trong `order` | Chưa làm, robot tự tìm đường |
 | Chạy chuyến thật từ phát lệnh tới hoàn thành | Có (phiên 5c) |
-| Dùng `COMMAND_DONE` để đánh dấu outbox đã giao | Chưa làm, chỉ ghi log (phiên 6c) |
+| Dùng `COMMAND_DONE` để đánh dấu outbox đã giao, gửi lại khi quá hạn | Có (phiên 6c, script 026) |
 
 Một chuyến được xem là hoàn
 thành khi telemetry và các event làm Trip chuyển tuần tự

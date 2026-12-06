@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore.Diagnostics;
+﻿using RobotMissionMS.Business.Common;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using RobotMissionMS.Api.Extensions;
@@ -75,6 +76,7 @@ builder.Services.AddScoped<IPlanRealtimePublisher, OperationsPlanRealtimePublish
 builder.Services.AddScoped<IMissionRealtimePublisher, OperationsMissionRealtimePublisher>();
 builder.Services.AddScoped<IActivityRealtimePublisher, OperationsActivityRealtimePublisher>();
 builder.Services.AddScoped<IIncidentRealtimePublisher, OperationsIncidentRealtimePublisher>();
+builder.Services.AddSingleton<IToastPublisher, OperationsToastPublisher>();
 builder.Services.AddAuthConfiguration(builder.Configuration);
 builder.Services.AddAuthServices();
 builder.Services.AddUserServices();

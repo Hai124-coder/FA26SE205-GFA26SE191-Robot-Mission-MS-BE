@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.ChargingSessions.DTOs;
+using RobotMissionMS.Business.Features.Robots.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
@@ -31,7 +32,7 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
         });
     }
 
-    public async Task<ChargingSessionCommandResult> QueueAsync(Guid robotId, Guid stationId, Guid? actorUserId, DateTime now, CancellationToken cancellationToken = default)
+    public async Task<ChargingSessionCommandResult> QueueAsync(Guid robotId, Guid stationId, Guid? actorUserId, DateTime now, CancellationToken cancellationToken = default, bool sendCharge = false)
     {
         var ownsTransaction = db.Database.CurrentTransaction is null;
         await using var transaction = ownsTransaction ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken) : null;
@@ -46,9 +47,10 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
         if (!robot.IsAvailableForWork()) return ChargingSessionCommandResult.Failure(ChargingSessionCommandError.RobotNotAvailable);
 
         var session = new ChargingSession { Id = Guid.NewGuid(), RobotId = robotId, ChargingStationId = stationId, QueuedAt = now, Status = ChargingSessionStatus.Queued };
-        // Not ON_TRIP (A11): no trip will ever end it. The session follows what the robot reports (FollowRobotAsync).
+        // Not ON_TRIP: no trip will ever end it. The session follows what the robot reports (FollowRobotAsync).
         robot.State = RobotState.Charging;
         db.ChargingSessions.Add(session);
+        if (sendCharge && robot.IsConnected) db.RobotCommandOutbox.Add(RobotCommands.Create(robot, "CHARGE", now));
         db.ActivityLogs.Add(new ActivityLog { UserId = actorUserId, Timestamp = now, Action = "CHARGING_SESSION_QUEUED", TargetObject = $"ChargingSession:{session.Id:D}" });
         await db.SaveChangesAsync(cancellationToken);
         if (ownsTransaction) await transaction!.CommitAsync(cancellationToken);
@@ -56,7 +58,7 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
         return ChargingSessionCommandResult.Success(ToResponse(session, now));
     }
 
-    public async Task<ChargingSessionCommandResult> QueueToHomeStationAsync(Guid robotId, Guid? actorUserId, DateTime now, CancellationToken cancellationToken = default)
+    public async Task<ChargingSessionCommandResult> QueueToHomeStationAsync(Guid robotId, Guid? actorUserId, DateTime now, CancellationToken cancellationToken = default, bool sendCharge = false)
     {
         var stationId = await db.Robots.AsNoTracking().Where(x => x.Id == robotId)
             .Select(x => (Guid?)x.HomeChargingStationId).SingleOrDefaultAsync(cancellationToken);
@@ -65,7 +67,7 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
             var robotExists = await db.Robots.AsNoTracking().AnyAsync(x => x.Id == robotId, cancellationToken);
             return ChargingSessionCommandResult.Failure(robotExists ? ChargingSessionCommandError.RobotHasNoHomeStation : ChargingSessionCommandError.RobotNotFound);
         }
-        return await QueueAsync(robotId, stationId.Value, actorUserId, now, cancellationToken);
+        return await QueueAsync(robotId, stationId.Value, actorUserId, now, cancellationToken, sendCharge);
     }
 
     public async Task<ChargingSessionCommandResult> StartAsync(Guid sessionId, DateTime now, CancellationToken cancellationToken = default)
@@ -140,8 +142,12 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
     public async Task<bool> FollowRobotAsync(Guid robotId, string reportedStatus, int battery, DateTime now, CancellationToken cancellationToken = default)
     {
         var session = await db.ChargingSessions.AsNoTracking().Where(x => x.RobotId == robotId && (x.Status == ChargingSessionStatus.Queued || x.Status == ChargingSessionStatus.Charging))
-            .OrderByDescending(x => x.QueuedAt).Select(x => new { x.Id, x.Status }).FirstOrDefaultAsync(cancellationToken);
+            .OrderByDescending(x => x.QueuedAt).Select(x => new { x.Id, x.Status, x.QueuedAt }).FirstOrDefaultAsync(cancellationToken);
         if (session is null) return false;
+        // Sent to charge: IDLE (after CANCEL), ERROR or RETURNING come before the station; the robot stays CHARGING in the database meanwhile.
+        if (session.Status == ChargingSessionStatus.Queued && reportedStatus is "IDLE" or "ERROR" or "RETURNING" && await db.RobotCommandOutbox.AnyAsync(x => x.RobotId == robotId
+                && x.CommandType == "CHARGE" && x.CreatedAt >= session.QueuedAt && x.Status != RobotCommandOutboxStatus.Failed, cancellationToken))
+            return false;
         var level = Math.Clamp(battery, 0, 100);
         switch (reportedStatus)
         {
