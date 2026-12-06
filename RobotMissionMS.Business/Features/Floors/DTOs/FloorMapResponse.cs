@@ -26,10 +26,14 @@ public sealed class MapNodeResponse
 
 public sealed class MapEdgeResponse
 {
-    public required Guid Id { get; init; }
-    public required Guid FromNodeId { get; init; }
-    public required Guid ToNodeId { get; init; }
+    /// <summary>Public code of the edge: "{from}~{to}" with the node codes.</summary>
+    public required string Code { get; init; }
+    public required string From { get; init; }
+    public required string To { get; init; }
     public required double DistanceMeters { get; init; }
     public required bool IsBidirectional { get; init; }
     public required bool IsBlocked { get; init; }
+    public string? BlockReason { get; init; }
+
+    public static string CodeOf(string from, string to) => $"{from}~{to}";
 }

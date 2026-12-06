@@ -648,12 +648,17 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         }
         foreach (var (stop, _, _) in stops) db.TripStops.Add(stop);
         target.State = RobotState.OnTrip;
+        var home = await db.ChargingStations.AsNoTracking().Where(value => value.Id == target.HomeChargingStationId).Select(value => value.Location.MapNodeCode).SingleOrDefaultAsync(ct);
+        var stopNodes = stops.Select(value => (value.Stop.Seq, value.Location.MapNodeCode)).ToList();
+        // Without a way (a locked edge) the order goes without path and the robot finds its own way.
+        var leg = stopNodes.Count == 0 ? null : RobotPaths.Build(await MapRoutes.LoadAsync(db, trip.MapVersionId, ct), home ?? stopNodes[0].MapNodeCode, stopNodes, home);
         var orderStops = await RobotOrderStops.LoadAsync(db, ct);
         var commandId = Guid.NewGuid();
         var order = new
         {
             orderId = trip.TripCode, commandId, robotId = target.RobotCode, mapVersionId = trip.MapVersionId, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
             stops = stops.Select(value => orderStops.Stop(value.Stop.Seq, value.Location.MapNodeCode, value.Stop.Action, value.Missions)).ToList(),
+            path = leg?.Path, returnPath = leg?.ReturnPath,
             compartments = stops.Where(value => value.Stop.Action == TripStopAction.Pickup).SelectMany(value => value.Missions)
                 .Select(mission => new { slot = mission.SlotNo, taskId = mission.MissionCode, item = mission.ItemCodeSnapshot, qty = mission.Quantity, expectedKg = mission.WeightKgSnapshot }).ToList()
         };

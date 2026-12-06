@@ -4,7 +4,7 @@ public sealed class ChargingStationListQuery
 {
     [System.ComponentModel.DataAnnotations.StringLength(50)] public string? Floor { get; init; }
     [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] public int Page { get; init; } = 1;
-    [System.ComponentModel.DataAnnotations.Range(1, 100)] public int PageSize { get; init; } = 20;
+    [System.ComponentModel.DataAnnotations.Range(1, 100)] public int PageSize { get; init; } = 100;
 }
 
 /// <summary>

@@ -34,7 +34,8 @@ public sealed class PlanEvaluation
 /// Planning of engine.js for one floor (robots never change floor, BR-12). Times are estimates for the plan screen; the robot is
 /// the truth once the trip runs. Objective: priority-weighted late minutes first, then Σ weight × delivery time + β × distance.
 /// </summary>
-public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<PlannerRobot> robots, IReadOnlyList<PlannerMission> pending, Func<string, string, double> distanceM)
+public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<PlannerRobot> robots, IReadOnlyList<PlannerMission> pending, Func<string, string, double> distanceM,
+    Func<string, string, bool>? reachable = null)
 {
     private const int NextRound = 600, NoRobot = 7200;
     private readonly double now = 0;
@@ -46,7 +47,7 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
         var used = new HashSet<Guid>();
         foreach (var mission in pending.Where(mission => mission.Pickup is not null).OrderByDescending(mission => mission.Score))
         {
-            var robot = ready.Where(robot => !used.Contains(robot.Id) && robot.TypeId == mission.RobotTypeId)
+            var robot = ready.Where(robot => !used.Contains(robot.Id) && robot.TypeId == mission.RobotTypeId && CanReach(robot, mission))
                 .OrderBy(robot => Distance(robot.Home ?? mission.Pickup!, mission.Pickup!)).FirstOrDefault();
             if (robot is null) continue;
             assign[robot.Id].Add(mission); used.Add(robot.Id);
@@ -59,7 +60,7 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
     {
         var assign = ready.ToDictionary(robot => robot.Id, _ => new List<PlannerMission>());
         foreach (var mission in pending.OrderBy(mission => mission.Code, StringComparer.Ordinal))
-            if (ready.FirstOrDefault(robot => Fits(robot, assign[robot.Id], mission)) is { } robot) assign[robot.Id].Add(mission);
+            if (ready.FirstOrDefault(robot => Fits(robot, assign[robot.Id], mission) && CanReach(robot, mission)) is { } robot) assign[robot.Id].Add(mission);
         return assign;
     }
 
@@ -67,6 +68,14 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
     public static bool Fits(PlannerRobot robot, IReadOnlyList<PlannerMission> list, PlannerMission mission) =>
         mission.RobotTypeId == robot.TypeId && list.Count < robot.Slots && mission.Pickup is not null
         && (list.Count == 0 || list[0].Pickup == mission.Pickup);
+
+    /// <summary>D3: with a locked edge the robot must still get from home to the pickup, to the department and back.</summary>
+    public bool CanReach(PlannerRobot robot, PlannerMission mission)
+    {
+        if (reachable is null || mission.Pickup is null) return true;
+        var home = robot.Home ?? mission.Pickup;
+        return reachable(home, mission.Pickup) && reachable(mission.Pickup, mission.Dest) && reachable(mission.Dest, home);
+    }
 
     /// <summary>
     /// evaluate() and reasonFor() of engine.js. With fixedOrder the stops keep the given order, otherwise the best order is searched

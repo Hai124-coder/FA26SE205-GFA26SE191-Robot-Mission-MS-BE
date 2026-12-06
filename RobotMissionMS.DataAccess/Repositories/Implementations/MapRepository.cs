@@ -8,14 +8,17 @@ namespace RobotMissionMS.DataAccess.Repositories.Implementations;
 
 public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
 {
+    /// <summary>A node may move this much (metres) and still be the node of the Webots world.</summary>
+    private const double WorldTolerance = 0.05;
+
     public Task<MapFloorRow?> FindFloorAsync(string floorCode, CancellationToken cancellationToken = default) => db.Zones.AsNoTracking()
-        .Where(zone => zone.Code == floorCode).Select(zone => new MapFloorRow(zone.Id, zone.Code, zone.Name))
+        .Where(zone => zone.Code == floorCode && zone.IsActive).Select(zone => new MapFloorRow(zone.Id, zone.Code, zone.Name))
         .SingleOrDefaultAsync(cancellationToken);
 
     public async Task<IReadOnlyList<MapVersionRow>> GetVersionsAsync(Guid floorId, CancellationToken cancellationToken = default) =>
         await db.MapVersions.AsNoTracking().Where(version => version.ZoneId == floorId).OrderByDescending(version => version.VersionNo)
-            .Select(version => new MapVersionRow(version.Id, version.VersionNo, version.Status, version.WidthM, version.HeightM,
-                version.BackgroundImagePath, version.ImportedAt, version.PublishedAt, version.MapNodes.Count, version.MapEdges.Count))
+            .Select(version => new MapVersionRow(version.VersionNo, version.Status, version.WidthM, version.HeightM, version.ImportedAt,
+                version.ImportedByUser == null ? null : version.ImportedByUser.FullName, version.PublishedAt, version.MapNodes.Count, version.MapEdges.Count))
             .ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<string>> FindActiveLocationCodesWithoutNodesAsync(Guid floorId,
@@ -24,8 +27,16 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
             && !nodeCodes.Contains(location.MapNodeCode)).OrderBy(location => location.Code).Select(location => location.Code)
             .ToListAsync(cancellationToken);
 
+    public async Task<PublishedMapShapeRow?> GetPublishedShapeAsync(Guid floorId, CancellationToken cancellationToken = default)
+    {
+        var map = await db.MapVersions.AsNoTracking().Include(version => version.MapNodes)
+            .SingleOrDefaultAsync(version => version.ZoneId == floorId && version.Status == MapVersionStatus.Published, cancellationToken);
+        return map is null ? null : new PublishedMapShapeRow(map.WidthM, map.HeightM, map.CorridorY, map.BackgroundImagePath,
+            map.MapNodes.ToDictionary(node => node.Code, node => (node.CoordX, node.CoordY), StringComparer.Ordinal));
+    }
+
     public async Task<MapVersionRow> CreateDraftAsync(Guid floorId, string sourceJson, string? backgroundImagePath, double widthM,
-        double heightM, IReadOnlyList<MapNodeCreateRow> nodes, IReadOnlyList<MapEdgeCreateRow> edges, Guid userId,
+        double heightM, double? corridorY, IReadOnlyList<MapNodeCreateRow> nodes, IReadOnlyList<MapEdgeCreateRow> edges, Guid userId,
         DateTime occurredAtUtc, CancellationToken cancellationToken = default)
     {
         await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
@@ -34,7 +45,7 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
         var versionNo = (await db.MapVersions.Where(version => version.ZoneId == floorId).MaxAsync(version => (int?)version.VersionNo,
             cancellationToken) ?? 0) + 1;
         var map = new MapVersion { Id = Guid.NewGuid(), ZoneId = floorId, VersionNo = versionNo, SourceJson = sourceJson,
-            BackgroundImagePath = backgroundImagePath, WidthM = widthM, HeightM = heightM, Status = MapVersionStatus.Draft,
+            BackgroundImagePath = backgroundImagePath, WidthM = widthM, HeightM = heightM, CorridorY = corridorY, Status = MapVersionStatus.Draft,
             ImportedByUserId = userId, ImportedAt = DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc) };
         var nodeEntities = nodes.Select(node => new MapNode { Id = Guid.NewGuid(), MapVersionId = map.Id, Code = node.Code,
             NodeType = node.NodeType, CoordX = node.X, CoordY = node.Y }).ToList();
@@ -43,52 +54,71 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
             FromNodeId = nodeIds[edge.FromCode], ToNodeId = nodeIds[edge.ToCode], DistanceMeters = edge.DistanceMeters,
             IsBidirectional = edge.IsBidirectional, IsBlocked = false }).ToList();
         db.MapVersions.Add(map); db.MapNodes.AddRange(nodeEntities); db.MapEdges.AddRange(edgeEntities);
-        AddAuditLog(userId, occurredAtUtc, "MAP_VERSION_IMPORTED", $"MapVersion:{map.Id:D};Floor:{floorId:D}");
+        var floorCode = await db.Zones.Where(zone => zone.Id == floorId).Select(zone => zone.Code).SingleAsync(cancellationToken);
+        AddAuditLog(userId, occurredAtUtc, "MAP_VERSION_IMPORTED", $"Floor:{floorCode};MapVersion:{versionNo}", floorId);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new MapVersionRow(map.Id, map.VersionNo, map.Status, map.WidthM, map.HeightM, map.BackgroundImagePath,
-            map.ImportedAt, map.PublishedAt, nodeEntities.Count, edgeEntities.Count);
+        var importedBy = await db.Users.AsNoTracking().Where(user => user.Id == userId).Select(user => user.FullName).SingleOrDefaultAsync(cancellationToken);
+        return new MapVersionRow(map.VersionNo, map.Status, map.WidthM, map.HeightM, map.ImportedAt, importedBy, map.PublishedAt,
+            nodeEntities.Count, edgeEntities.Count);
     }
 
-    public async Task<MapPublishData> PublishAsync(Guid floorId, Guid versionId, Guid userId, DateTime occurredAtUtc,
+    public async Task<MapPublishData> PublishAsync(Guid floorId, int versionNo, Guid userId, DateTime occurredAtUtc,
         CancellationToken cancellationToken = default)
     {
         await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
-        await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {floorId} FOR UPDATE")
+        var floor = await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {floorId} FOR UPDATE")
             .SingleAsync(cancellationToken);
-        var map = await db.MapVersions.Include(version => version.MapNodes).SingleOrDefaultAsync(version => version.Id == versionId
-            && version.ZoneId == floorId, cancellationToken);
-        if (map is null) return new MapPublishData(MapPublishDataKind.VersionNotFound, null, Array.Empty<string>());
-        if (map.Status != MapVersionStatus.Draft) return new MapPublishData(MapPublishDataKind.VersionNotDraft, null, Array.Empty<string>());
+        var map = await db.MapVersions.Include(version => version.MapNodes).Include(version => version.ImportedByUser)
+            .SingleOrDefaultAsync(version => version.VersionNo == versionNo && version.ZoneId == floorId, cancellationToken);
+        if (map is null) return new MapPublishData(MapPublishDataKind.VersionNotFound, null, []);
+        if (map.Status != MapVersionStatus.Draft) return new MapPublishData(MapPublishDataKind.VersionNotDraft, null, []);
         var affectedLocations = await FindActiveLocationCodesWithoutNodesAsync(floorId,
             map.MapNodes.Select(node => node.Code).ToList(), cancellationToken);
         if (affectedLocations.Count != 0)
             return new MapPublishData(MapPublishDataKind.LocationsUseRemovedNodes, null, affectedLocations);
+        var current = await GetPublishedShapeAsync(floorId, cancellationToken);
+        if (current is not null && Moved(current, map) is { Count: > 0 } moved)
+            return new MapPublishData(MapPublishDataKind.WorldMismatch, null, moved);
 
         var published = await db.MapVersions.Where(version => version.ZoneId == floorId && version.Status == MapVersionStatus.Published)
             .ToListAsync(cancellationToken);
         foreach (var oldVersion in published) oldVersion.Status = MapVersionStatus.Archived;
         map.Status = MapVersionStatus.Published; map.PublishedByUserId = userId;
         map.PublishedAt = DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc);
-        AddAuditLog(userId, occurredAtUtc, "MAP_VERSION_PUBLISHED", $"MapVersion:{map.Id:D};Floor:{floorId:D}");
+        AddAuditLog(userId, occurredAtUtc, "MAP_VERSION_PUBLISHED", $"Floor:{floor.Code};MapVersion:{map.VersionNo}", floorId);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return new MapPublishData(MapPublishDataKind.Success, new MapVersionRow(map.Id, map.VersionNo, map.Status, map.WidthM,
-            map.HeightM, map.BackgroundImagePath, map.ImportedAt, map.PublishedAt, map.MapNodes.Count,
-            await db.MapEdges.CountAsync(edge => edge.MapVersionId == map.Id, cancellationToken)), Array.Empty<string>());
+        return new MapPublishData(MapPublishDataKind.Success, new MapVersionRow(map.VersionNo, map.Status, map.WidthM,
+            map.HeightM, map.ImportedAt, map.ImportedByUser?.FullName, map.PublishedAt, map.MapNodes.Count,
+            await db.MapEdges.CountAsync(edge => edge.MapVersionId == map.Id, cancellationToken)), []);
     }
 
-    public async Task<MapEdgeUpdateData> UpdateEdgeAsync(Guid floorId, Guid edgeId, bool isBlocked, string? reason, Guid userId,
+    /// <summary>
+    /// The Webots world (simulator/worlds/*.wbt and map/*.json) was built from the published map: a new version must keep the floor size
+    /// and every node it keeps at the same place. New nodes are allowed.
+    /// </summary>
+    private static List<string> Moved(PublishedMapShapeRow current, MapVersion map)
+    {
+        var moved = new List<string>();
+        if (Math.Abs(current.WidthM - map.WidthM) > WorldTolerance || Math.Abs(current.HeightM - map.HeightM) > WorldTolerance)
+            moved.Add($"kích thước tầng {current.WidthM:0.##} × {current.HeightM:0.##} m");
+        foreach (var node in map.MapNodes.OrderBy(node => node.Code, StringComparer.Ordinal))
+            if (current.Nodes.TryGetValue(node.Code, out var at) && Math.Sqrt(Math.Pow(at.X - node.CoordX, 2) + Math.Pow(at.Y - node.CoordY, 2)) > WorldTolerance)
+                moved.Add(node.Code);
+        return moved;
+    }
+
+    public async Task<MapEdgeUpdateData> UpdateEdgeAsync(Guid floorId, string fromCode, string toCode, bool isBlocked, string? reason, Guid userId,
         DateTime occurredAtUtc, CancellationToken cancellationToken = default)
     {
         await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
-        var edge = await db.MapEdges.Include(item => item.MapVersion).SingleOrDefaultAsync(item => item.Id == edgeId
-            && item.MapVersion.ZoneId == floorId, cancellationToken);
+        var edge = await db.MapEdges.Include(item => item.MapVersion).SingleOrDefaultAsync(item => item.MapVersion.ZoneId == floorId
+            && item.MapVersion.Status == MapVersionStatus.Published && item.FromNode.Code == fromCode && item.ToNode.Code == toCode, cancellationToken);
         if (edge is null) return MapEdgeUpdateData.EdgeNotFound;
-        if (edge.MapVersion.Status != MapVersionStatus.Published) return MapEdgeUpdateData.EdgeNotPublished;
         edge.IsBlocked = isBlocked; edge.BlockedAt = isBlocked ? DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc) : null;
         edge.BlockedByUserId = isBlocked ? userId : null; edge.BlockReason = isBlocked ? reason : null;
-        AddAuditLog(userId, occurredAtUtc, "MAP_EDGE_UPDATED", $"MapEdge:{edge.Id:D};Blocked:{isBlocked}");
+        AddAuditLog(userId, occurredAtUtc, isBlocked ? "MAP_EDGE_BLOCKED" : "MAP_EDGE_UNBLOCKED", $"MapEdge:{fromCode}~{toCode}", floorId);
         await db.SaveChangesAsync(cancellationToken); await transaction.CommitAsync(cancellationToken);
         return MapEdgeUpdateData.Success;
     }
@@ -103,11 +133,11 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
         var activeTrips = await db.Trips.CountAsync(trip => trip.ZoneId == floorId
             && (trip.Status == TripStatus.Dispatched || trip.Status == TripStatus.InProgress), cancellationToken);
         floor.OperationMode = enabled ? (activeTrips == 0 ? ZoneMode.Maintenance : ZoneMode.Draining) : ZoneMode.Normal;
-        AddAuditLog(userId, occurredAtUtc, "FLOOR_MAINTENANCE_UPDATED", $"Floor:{floor.Code};Mode:{floor.OperationMode}");
+        AddAuditLog(userId, occurredAtUtc, enabled ? "FLOOR_MAINTENANCE_ON" : "FLOOR_MAINTENANCE_OFF", $"Floor:{floor.Code};ActiveTrips:{activeTrips}", floorId);
         await db.SaveChangesAsync(cancellationToken); await transaction.CommitAsync(cancellationToken);
         return new FloorMaintenanceData(floor.Code, floor.OperationMode, activeTrips);
     }
 
-    private void AddAuditLog(Guid userId, DateTime occurredAtUtc, string action, string targetObject) => db.ActivityLogs.Add(new ActivityLog
-    { UserId = userId, Timestamp = DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc), Action = action, TargetObject = targetObject });
+    private void AddAuditLog(Guid userId, DateTime occurredAtUtc, string action, string targetObject, Guid floorId) => db.ActivityLogs.Add(new ActivityLog
+    { UserId = userId, Timestamp = DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc), Action = action, TargetObject = targetObject, ZoneId = floorId });
 }

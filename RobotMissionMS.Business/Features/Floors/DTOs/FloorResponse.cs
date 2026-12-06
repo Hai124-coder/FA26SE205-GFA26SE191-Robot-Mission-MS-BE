@@ -8,5 +8,15 @@ public sealed class FloorResponse
     public required string Name { get; init; }
     public string? Description { get; init; }
     public required bool IsActive { get; init; }
+
+    /// <summary>NORMAL, DRAINING (maintenance asked, trips still running) or MAINTENANCE.</summary>
     public required string OperationMode { get; init; }
+    public bool HasBackground { get; init; }
+    public FloorUsageResponse? Usage { get; init; }
 }
+
+/// <summary>floorUse() of engine.js.</summary>
+public sealed record FloorUsageResponse(int Locations, int Robots, int OpenTasks, int Schedules);
+
+public sealed record CreatedFloorResponse(FloorResponse Floor, int CopiedLocations);
+public sealed record UpdatedFloorResponse(FloorResponse Floor, bool Changed);

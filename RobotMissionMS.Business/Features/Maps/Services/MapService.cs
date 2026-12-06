@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
-using RobotMissionMS.Business.Common.DTOs;
+using RobotMissionMS.Business.Features.Floors.DTOs;
+using RobotMissionMS.Business.Features.Floors.Services;
 using RobotMissionMS.Business.Features.Maps.DTOs;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Repositories.Interfaces;
@@ -9,125 +10,133 @@ namespace RobotMissionMS.Business.Features.Maps.Services;
 
 public sealed class MapService(IMapRepository repository) : IMapService
 {
-    public async Task<MapImportResult> ImportDraftAsync(Guid userId, string floorCode, MapImportRequest request,
+    public async Task<MapResult<MapImportResponse>> ImportDraftAsync(Guid userId, string floorCode, MapImportRequest request,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floorCode)) return MapImportResult.Failure(MapImportError.InvalidRequest);
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floorCode)) return MapResult<MapImportResponse>.Failure(MapError.InvalidRequest);
         var floor = await repository.FindFloorAsync(floorCode.Trim(), cancellationToken);
-        if (floor is null) return MapImportResult.Failure(MapImportError.FloorNotFound);
+        if (floor is null) return MapResult<MapImportResponse>.Failure(MapError.FloorNotFound);
         var validation = ValidatePackage(request, out var nodes, out var edges);
-        if (validation.Count != 0) return MapImportResult.Failure(MapImportError.InvalidMap, validation);
+        if (validation.Count != 0) return MapResult<MapImportResponse>.Failure(MapError.InvalidMap, validation);
 
         var affectedLocationCodes = await repository.FindActiveLocationCodesWithoutNodesAsync(floor.Id,
             nodes.Select(node => node.Code).ToList(), cancellationToken);
+        var current = await repository.GetPublishedShapeAsync(floor.Id, cancellationToken);
+        var corridorY = request.CorridorY ?? current?.CorridorY;
+        var background = string.IsNullOrWhiteSpace(request.BackgroundImagePath) ? current?.BackgroundImagePath : request.BackgroundImagePath.Trim();
 
         var sourceJson = JsonSerializer.Serialize(new
         {
-            widthM = request.WidthM, heightM = request.HeightM, backgroundImagePath = request.BackgroundImagePath?.Trim(),
+            widthM = request.WidthM, heightM = request.HeightM, corridorY,
             nodes = nodes.Select(node => new { code = node.Code, nodeType = ToDatabaseName(node.NodeType), x = node.X, y = node.Y }),
             edges = edges.Select(edge => new { from = edge.FromCode, to = edge.ToCode, edge.DistanceMeters, bidirectional = edge.IsBidirectional })
         });
-        var row = await repository.CreateDraftAsync(floor.Id, sourceJson, request.BackgroundImagePath?.Trim(), request.WidthM, request.HeightM,
+        var row = await repository.CreateDraftAsync(floor.Id, sourceJson, background, request.WidthM, request.HeightM, corridorY,
             nodes, edges, userId, DateTime.UtcNow, cancellationToken);
-        var warnings = affectedLocationCodes.Count == 0
-            ? Array.Empty<string>()
-            : new[] { "The draft omits nodes used by active locations and cannot be published until they are restored or those locations are disabled." };
-        return MapImportResult.Success(new MapImportResponse { MapVersion = ToResponse(row), Warnings = warnings,
+        var warnings = new List<string>();
+        if (affectedLocationCodes.Count > 0)
+            warnings.Add($"Bản nháp thiếu điểm của {affectedLocationCodes.Count} vị trí đang dùng ({string.Join(", ", affectedLocationCodes)}). Chưa phát hành được cho tới khi thêm lại các điểm này hoặc tắt các vị trí đó (D2).");
+        var added = current is null ? [] : nodes.Where(node => !current.Nodes.ContainsKey(node.Code)).Select(node => node.Code).ToList();
+        if (added.Count > 0)
+            warnings.Add($"Có {added.Count} điểm mới chưa có trong world Webots ({string.Join(", ", added.Take(8))}{(added.Count > 8 ? ", …" : string.Empty)}). Robot đi thẳng giữa các điểm, hãy chắc đoạn đường mới không xuyên tường.");
+        return MapResult<MapImportResponse>.Success(new MapImportResponse { MapVersion = ToResponse(row), Warnings = warnings,
             AffectedLocationCodes = affectedLocationCodes });
     }
 
-    public async Task<MapVersionListResult> GetVersionsAsync(string floorCode, MapVersionListQuery query, CancellationToken cancellationToken = default)
+    public async Task<MapResult<IReadOnlyList<MapVersionResponse>>> GetVersionsAsync(string floorCode, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(query);
-        if (!Validator.TryValidateObject(query, new ValidationContext(query), null, true)) return MapVersionListResult.Failure(MapVersionListError.InvalidQuery);
-        if (string.IsNullOrWhiteSpace(floorCode)) return MapVersionListResult.Failure(MapVersionListError.FloorNotFound);
+        if (string.IsNullOrWhiteSpace(floorCode)) return MapResult<IReadOnlyList<MapVersionResponse>>.Failure(MapError.FloorNotFound);
         var floor = await repository.FindFloorAsync(floorCode.Trim(), cancellationToken);
-        if (floor is null) return MapVersionListResult.Failure(MapVersionListError.FloorNotFound);
+        if (floor is null) return MapResult<IReadOnlyList<MapVersionResponse>>.Failure(MapError.FloorNotFound);
         var items = (await repository.GetVersionsAsync(floor.Id, cancellationToken)).Select(ToResponse).ToList();
-        return MapVersionListResult.Success(new PagedResponse<MapVersionResponse> { Items = items.Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToList(), Page = query.Page, PageSize = query.PageSize, Total = items.Count });
+        return MapResult<IReadOnlyList<MapVersionResponse>>.Success(items);
     }
 
-    public async Task<PublishMapResult> PublishAsync(Guid userId, string floorCode, Guid versionId,
+    public async Task<MapResult<MapVersionResponse>> PublishAsync(Guid userId, string floorCode, int versionNo,
         CancellationToken cancellationToken = default)
     {
-        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floorCode) || versionId == Guid.Empty)
-            return PublishMapResult.Failure(PublishMapError.VersionNotFound);
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floorCode) || versionNo <= 0)
+            return MapResult<MapVersionResponse>.Failure(MapError.VersionNotFound);
         var floor = await repository.FindFloorAsync(floorCode.Trim(), cancellationToken);
-        if (floor is null) return PublishMapResult.Failure(PublishMapError.FloorNotFound);
-        var result = await repository.PublishAsync(floor.Id, versionId, userId, DateTime.UtcNow, cancellationToken);
+        if (floor is null) return MapResult<MapVersionResponse>.Failure(MapError.FloorNotFound);
+        var result = await repository.PublishAsync(floor.Id, versionNo, userId, DateTime.UtcNow, cancellationToken);
         return result.Kind switch
         {
-            MapPublishDataKind.Success => PublishMapResult.Success(ToResponse(result.Version!)),
-            MapPublishDataKind.VersionNotFound => PublishMapResult.Failure(PublishMapError.VersionNotFound),
-            MapPublishDataKind.VersionNotDraft => PublishMapResult.Failure(PublishMapError.VersionNotDraft),
-            MapPublishDataKind.LocationsUseRemovedNodes => PublishMapResult.Failure(PublishMapError.LocationsUseRemovedNodes, result.Locations),
+            MapPublishDataKind.Success => MapResult<MapVersionResponse>.Success(ToResponse(result.Version!)),
+            MapPublishDataKind.VersionNotFound => MapResult<MapVersionResponse>.Failure(MapError.VersionNotFound),
+            MapPublishDataKind.VersionNotDraft => MapResult<MapVersionResponse>.Failure(MapError.VersionNotDraft),
+            MapPublishDataKind.LocationsUseRemovedNodes => MapResult<MapVersionResponse>.Failure(MapError.NodesInUse, result.Details),
+            MapPublishDataKind.WorldMismatch => MapResult<MapVersionResponse>.Failure(MapError.WorldMismatch, result.Details),
             _ => throw new InvalidOperationException("Map repository returned an invalid publish result.")
         };
     }
 
-    public async Task<UpdateMapEdgeResult> UpdateEdgeAsync(Guid userId, string floorCode, Guid edgeId, UpdateMapEdgeRequest request,
+    /// <summary>D3: an edge of the published map is locked or opened again without a new file. Its code is "{from}~{to}".</summary>
+    public async Task<MapResult<MapEdgeUpdateResponse>> UpdateEdgeAsync(Guid userId, string floorCode, string edgeCode, UpdateMapEdgeRequest request,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floorCode) || edgeId == Guid.Empty
-            || !Validator.TryValidateObject(request, new ValidationContext(request), null, true)
-            || (request.IsBlocked && string.IsNullOrWhiteSpace(request.Reason)))
-            return UpdateMapEdgeResult.Failure(UpdateMapEdgeError.InvalidRequest);
+        var parts = (edgeCode ?? string.Empty).Split('~');
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floorCode) || !Validator.TryValidateObject(request, new ValidationContext(request), null, true))
+            return MapResult<MapEdgeUpdateResponse>.Failure(MapError.InvalidRequest);
+        if (parts.Length != 2 || parts.Any(string.IsNullOrWhiteSpace)) return MapResult<MapEdgeUpdateResponse>.Failure(MapError.EdgeNotFound);
         var floor = await repository.FindFloorAsync(floorCode.Trim(), cancellationToken);
-        if (floor is null) return UpdateMapEdgeResult.Failure(UpdateMapEdgeError.FloorNotFound);
-        var result = await repository.UpdateEdgeAsync(floor.Id, edgeId, request.IsBlocked, request.Reason?.Trim(), userId,
-            DateTime.UtcNow, cancellationToken);
-        return result switch
-        {
-            MapEdgeUpdateData.Success => UpdateMapEdgeResult.Success(),
-            MapEdgeUpdateData.EdgeNotFound => UpdateMapEdgeResult.Failure(UpdateMapEdgeError.EdgeNotFound),
-            MapEdgeUpdateData.EdgeNotPublished => UpdateMapEdgeResult.Failure(UpdateMapEdgeError.EdgeNotPublished),
-            _ => throw new InvalidOperationException("Map repository returned an invalid edge result.")
-        };
+        if (floor is null) return MapResult<MapEdgeUpdateResponse>.Failure(MapError.FloorNotFound);
+        var reason = request.Blocked ? (string.IsNullOrWhiteSpace(request.Reason) ? "Khoá tạm thời" : request.Reason.Trim()) : null;
+        var result = await repository.UpdateEdgeAsync(floor.Id, parts[0], parts[1], request.Blocked, reason, userId, DateTime.UtcNow, cancellationToken);
+        return result == MapEdgeUpdateData.Success
+            ? MapResult<MapEdgeUpdateResponse>.Success(new MapEdgeUpdateResponse(MapEdgeResponse.CodeOf(parts[0], parts[1]), request.Blocked, reason))
+            : MapResult<MapEdgeUpdateResponse>.Failure(MapError.EdgeNotFound);
     }
 
-    public async Task<FloorMaintenanceResult> UpdateMaintenanceAsync(Guid userId, string floorCode,
+    /// <summary>D4: no new trip is sent; trips already running finish, new orders still join the queue.</summary>
+    public async Task<MapResult<FloorMaintenanceResponse>> UpdateMaintenanceAsync(Guid userId, string floorCode,
         UpdateFloorMaintenanceRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floorCode)) return FloorMaintenanceResult.Failure(FloorMaintenanceError.FloorNotFound);
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floorCode)) return MapResult<FloorMaintenanceResponse>.Failure(MapError.FloorNotFound);
         var floor = await repository.FindFloorAsync(floorCode.Trim(), cancellationToken);
-        if (floor is null) return FloorMaintenanceResult.Failure(FloorMaintenanceError.FloorNotFound);
+        if (floor is null) return MapResult<FloorMaintenanceResponse>.Failure(MapError.FloorNotFound);
         var result = await repository.UpdateMaintenanceAsync(floor.Id, request.Enabled, userId, DateTime.UtcNow, cancellationToken)
             ?? throw new InvalidOperationException("The floor disappeared after its maintenance update.");
-        return FloorMaintenanceResult.Success(new FloorMaintenanceResponse { Floor = result.FloorCode,
-            OperationMode = result.OperationMode.ToString().ToUpperInvariant(), ActiveTripCount = result.ActiveTripCount });
+        return MapResult<FloorMaintenanceResponse>.Success(new FloorMaintenanceResponse { Floor = result.FloorCode,
+            OperationMode = FloorService.ModeName(result.OperationMode), ActiveTripCount = result.ActiveTripCount });
     }
 
+    /// <summary>D1 of docs/03: what is wrong in the file, one sentence per problem.</summary>
     private static List<string> ValidatePackage(MapImportRequest request, out IReadOnlyList<MapNodeCreateRow> nodes,
         out IReadOnlyList<MapEdgeCreateRow> edges)
     {
         var errors = new List<string>(); var parsedNodes = new List<MapNodeCreateRow>(); var parsedEdges = new List<MapEdgeCreateRow>();
-        if (!Validator.TryValidateObject(request, new ValidationContext(request), null, true)) errors.Add("Map dimensions or fields are invalid.");
-        if (request.Nodes.Count == 0) errors.Add("A map must contain at least one node.");
-        if (request.Edges.Count == 0) errors.Add("A map must contain at least one edge.");
+        if (!Validator.TryValidateObject(request, new ValidationContext(request), null, true)) errors.Add("Kích thước tầng (widthM, heightM) hoặc dữ liệu chung không hợp lệ.");
+        if (request.Nodes is not { Count: > 0 }) errors.Add("Bản đồ cần ít nhất một điểm.");
+        if (request.Edges is not { Count: > 0 }) errors.Add("Bản đồ cần ít nhất một đoạn đường.");
         var codes = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var node in request.Nodes)
+        foreach (var node in request.Nodes ?? [])
         {
-            if (node is null || !Validator.TryValidateObject(node, new ValidationContext(node!), null, true)) { errors.Add("A node is invalid."); continue; }
+            if (node is null || !Validator.TryValidateObject(node, new ValidationContext(node), null, true)) { errors.Add("Có điểm thiếu mã hoặc loại."); continue; }
             var code = node.Code.Trim();
-            if (!codes.Add(code)) { errors.Add($"Duplicate node code: {code}."); continue; }
-            if (!TryParseNodeType(node.NodeType, out var nodeType)) { errors.Add($"Invalid node type for {code}."); continue; }
-            if (node.X < 0 || node.X > request.WidthM || node.Y < 0 || node.Y > request.HeightM) { errors.Add($"Node {code} is outside map bounds."); continue; }
+            if (!codes.Add(code)) { errors.Add($"Trùng mã điểm {code}."); continue; }
+            if (!TryParseNodeType(node.NodeType, out var nodeType)) { errors.Add($"Loại của điểm {code} phải là WAYPOINT, STOP hoặc CHARGER."); continue; }
+            if (node.X < 0 || node.X > request.WidthM || node.Y < 0 || node.Y > request.HeightM) { errors.Add($"Điểm {code} nằm ngoài tầng."); continue; }
             parsedNodes.Add(new MapNodeCreateRow(code, nodeType, node.X, node.Y));
         }
         var edgeKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var edge in request.Edges)
+        var linked = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var edge in request.Edges ?? [])
         {
-            if (edge is null || !Validator.TryValidateObject(edge, new ValidationContext(edge!), null, true)) { errors.Add("An edge is invalid."); continue; }
+            if (edge is null || !Validator.TryValidateObject(edge, new ValidationContext(edge), null, true)) { errors.Add("Có đoạn đường thiếu điểm đầu, điểm cuối hoặc độ dài."); continue; }
             var from = edge.From.Trim(); var to = edge.To.Trim();
-            if (from == to) { errors.Add($"Edge {from} cannot reference itself."); continue; }
-            if (!codes.Contains(from) || !codes.Contains(to)) { errors.Add($"Edge {from}->{to} references an unknown node."); continue; }
+            if (from == to) { errors.Add($"Đoạn {from} → {to} nối một điểm với chính nó."); continue; }
+            if (!codes.Contains(from) || !codes.Contains(to)) { errors.Add($"Đoạn {from} → {to} trỏ tới điểm không có."); continue; }
             var key = edge.IsBidirectional && string.CompareOrdinal(from, to) > 0 ? $"{to}|{from}|B" : $"{from}|{to}|{(edge.IsBidirectional ? "B" : "D")}";
-            if (!edgeKeys.Add(key)) { errors.Add($"Duplicate edge: {from}->{to}."); continue; }
+            if (!edgeKeys.Add(key)) { errors.Add($"Trùng đoạn {from} → {to}."); continue; }
             parsedEdges.Add(new MapEdgeCreateRow(from, to, edge.DistanceMeters, edge.IsBidirectional));
+            linked.Add(from); linked.Add(to);
         }
+        if (parsedEdges.Count > 0)
+            foreach (var node in parsedNodes.Where(node => !linked.Contains(node.Code))) errors.Add($"Điểm {node.Code} tách rời, không nối với đoạn đường nào.");
         nodes = parsedNodes; edges = parsedEdges; return errors;
     }
 
@@ -137,7 +146,12 @@ public sealed class MapService(IMapRepository repository) : IMapService
         return value.Trim().ToUpperInvariant() is "WAYPOINT" or "STOP" or "CHARGER";
     }
     private static string ToDatabaseName(NodeType nodeType) => nodeType switch { NodeType.Waypoint => "WAYPOINT", NodeType.Stop => "STOP", NodeType.Charger => "CHARGER", _ => throw new ArgumentOutOfRangeException(nameof(nodeType)) };
-    private static MapVersionResponse ToResponse(MapVersionRow row) => new() { Id = row.Id, VersionNo = row.VersionNo,
-        Status = row.Status.ToString().ToUpperInvariant(), WidthM = row.WidthM, HeightM = row.HeightM, BackgroundImagePath = row.BackgroundImagePath,
-        ImportedAt = row.ImportedAt, PublishedAt = row.PublishedAt, NodeCount = row.NodeCount, EdgeCount = row.EdgeCount };
+    private static string StatusName(MapVersionStatus status) => status switch
+    {
+        MapVersionStatus.Draft => "DRAFT", MapVersionStatus.Published => "PUBLISHED", MapVersionStatus.Archived => "ARCHIVED",
+        _ => throw new ArgumentOutOfRangeException(nameof(status))
+    };
+    private static MapVersionResponse ToResponse(MapVersionRow row) => new() { VersionNo = row.VersionNo,
+        Status = StatusName(row.Status), WidthM = row.WidthM, HeightM = row.HeightM, ImportedAt = row.ImportedAt, ImportedBy = row.ImportedBy,
+        PublishedAt = row.PublishedAt, NodeCount = row.NodeCount, EdgeCount = row.EdgeCount };
 }

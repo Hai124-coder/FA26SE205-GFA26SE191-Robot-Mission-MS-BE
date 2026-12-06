@@ -21,8 +21,9 @@ public sealed class RobotCatalogWorker(IServiceScopeFactory scopes, RobotLiveSto
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                if (DateTime.UtcNow - catalogAt > TimeSpan.FromMinutes(1))
+                if (catalog.Stale || DateTime.UtcNow - catalogAt > TimeSpan.FromMinutes(1))
                 {
+                    catalog.Stale = false;
                     var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
                     catalog.MapHeights = await db.MapVersions.AsNoTracking().Where(x => x.Status == MapVersionStatus.Published)
                         .Select(x => new { x.Zone.Code, x.HeightM }).ToDictionaryAsync(x => x.Code, x => x.HeightM, stoppingToken);

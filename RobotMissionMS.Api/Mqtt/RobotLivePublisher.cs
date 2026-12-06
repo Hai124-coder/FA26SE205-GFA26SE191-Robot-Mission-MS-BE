@@ -9,6 +9,9 @@ public sealed class RobotLiveCatalog
     public volatile int LowBatteryPercent = 20;
     public volatile IReadOnlyDictionary<string, double> MapHeights = new Dictionary<string, double>();
     public volatile IReadOnlyDictionary<string, string> LocationNames = new Dictionary<string, string>();
+
+    /// <summary>Set after a map, floor or location changes so RobotCatalogWorker reloads on its next round, not a minute later.</summary>
+    public volatile bool Stale;
 }
 
 public sealed class RobotLivePublisher(IRobotStateRealtimePublisher realtime, RobotLiveCatalog catalog, ILogger<RobotLivePublisher> logger)

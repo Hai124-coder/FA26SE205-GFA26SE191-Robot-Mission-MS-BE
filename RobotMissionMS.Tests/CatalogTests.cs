@@ -34,7 +34,7 @@ public sealed class CatalogTests(ApiFixture api)
         var sup = await api.LoginAsync("Supervisor1");
         var all = await sup.GetAsync("/locations");
         Assert.Equal(50, all.Body!["items"]!.AsArray().Count);
-        Assert.Equal(["code", "floor", "floorName", "kind", "kindName", "name", "ports", "room", "x", "y"], Keys(all.Body["items"]![0]!));
+        Assert.Equal(["blockers", "charging", "code", "floor", "floorName", "kind", "kindName", "name", "ports", "room", "usedBy", "x", "y"], Keys(all.Body["items"]![0]!));
         var ward = Find(all, "F2-WARD-A");
         Assert.Equal("""{"x":200,"y":30,"w":140,"h":160}""", ward["room"]!.ToJsonString());
         Assert.Equal((270d, 182d), ((double)ward["x"]!, (double)ward["y"]!));

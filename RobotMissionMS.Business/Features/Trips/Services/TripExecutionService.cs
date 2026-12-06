@@ -45,7 +45,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
             _ => TripExecutionResult.Failure(TripExecutionError.InvalidEvent)
         };
         if (!result.IsSuccess) return result;
-        if (input.Type == TripExecutionEventType.StopCompleted) AddReturnStop(trip, at);
+        if (input.Type == TripExecutionEventType.StopCompleted) await AddReturnStopAsync(trip, at, cancellationToken);
         if (previousTripStatus != TripStatus.Completed && trip.Status == TripStatus.Completed)
             await db.SetRobotStateAfterWorkAsync(trip.Robot, cancellationToken, finishingTripId: trip.Id);
         var stateChanged = db.ChangeTracker.HasChanges();
@@ -169,13 +169,16 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
     /// stopDone() of engine.js: after the last department, cargo still on the robot goes back to the pickup. The stop is added to the trip
     /// and sent to the robot as the RETURN command with addStop.
     /// </summary>
-    private void AddReturnStop(Trip trip, DateTime at)
+    private async Task AddReturnStopAsync(Trip trip, DateTime at, CancellationToken ct)
     {
         if (trip.Kind is not (TripKind.Delivery or TripKind.Reassign) || trip.TripStops.Any(value => value.Action == TripStopAction.Return)
             || trip.TripStops.Any(value => value.Action == TripStopAction.Drop && !IsPassed(value))) return;
         var back = trip.Missions.Where(value => value.OnboardSince is not null).OrderBy(value => value.SlotNo).ToList();
         var pickup = trip.TripStops.OrderBy(value => value.Seq).FirstOrDefault(value => value.Action == TripStopAction.Pickup);
         if (back.Count == 0 || pickup is null) return;
+        var last = trip.TripStops.OrderBy(value => value.Seq).Last().Location.MapNodeCode;
+        var routes = await MapRoutes.LoadAsync(db, trip.MapVersionId, ct);
+        var home = await db.ChargingStations.AsNoTracking().Where(value => value.Id == trip.Robot.HomeChargingStationId).Select(value => value.Location.MapNodeCode).SingleOrDefaultAsync(ct);
         var stop = new TripStop
         {
             Id = Guid.NewGuid(), TripId = trip.Id, Seq = trip.TripStops.Max(value => value.Seq) + 1, LocationId = pickup.LocationId, Location = pickup.Location,
@@ -184,11 +187,15 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         trip.TripStops.Add(stop);
         db.TripStops.Add(stop);
         // On the command topic: its commandId keeps a repeated delivery from adding the stop twice.
-        db.RobotCommandOutbox.Add(RobotCommands.Create(trip.Robot, "RETURN", at, new Dictionary<string, object>
+        var command = new Dictionary<string, object>
         {
             ["orderId"] = trip.TripCode,
             ["addStop"] = new { seq = stop.Seq, nodeId = pickup.Location.MapNodeCode, action = "RETURN", taskIds = back.Select(value => value.MissionCode).ToList(), timeoutSec = ReturnWaitSeconds }
-        }));
+        };
+        // Without a way (a locked edge) the command goes without path and the robot finds its own way.
+        if (RobotPaths.Build(routes, last, [(stop.Seq, pickup.Location.MapNodeCode)], home) is { } leg)
+            (command["path"], command["returnPath"]) = (leg.Path, leg.ReturnPath);
+        db.RobotCommandOutbox.Add(RobotCommands.Create(trip.Robot, "RETURN", at, command));
         db.ActivityLogs.Add(new ActivityLog
         {
             Timestamp = at, Action = "TRIP_RETURN_ADDED", TargetObject = $"Trip:{trip.Id:D}", ZoneId = trip.ZoneId, EventKind = "info",

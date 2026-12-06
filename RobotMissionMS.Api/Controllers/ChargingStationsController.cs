@@ -3,7 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using RobotMissionMS.Api.Authorization;
-using RobotMissionMS.Business.Common.DTOs;
+using RobotMissionMS.Api.Contracts;
+using RobotMissionMS.Api.Realtime;
 using RobotMissionMS.Business.Features.ChargingStations.DTOs;
 using RobotMissionMS.Business.Features.ChargingStations.Services;
 
@@ -12,39 +13,38 @@ namespace RobotMissionMS.Api.Controllers;
 [ApiController]
 [Route("api/v1/charging-stations")]
 [Authorize]
-public sealed class ChargingStationsController(IChargingStationService chargingStationService) : ControllerBase
+public sealed class ChargingStationsController(IChargingStationService chargingStationService, MapChangeNotifier changes) : ControllerBase
 {
     [HttpGet]
-    [ProducesResponseType(typeof(PagedResponse<ChargingStationResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(FrontendChargingStationsResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<PagedResponse<ChargingStationResponse>>> GetChargingStations([FromQuery] ChargingStationListQuery query,
+    public async Task<ActionResult<FrontendChargingStationsResponse>> GetChargingStations([FromQuery] ChargingStationListQuery query,
         CancellationToken cancellationToken)
     {
         var operatorFloor = User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;
         if (User.IsInRole("OPERATOR") && string.IsNullOrWhiteSpace(operatorFloor))
-            return Problem(type: "OPERATOR_FLOOR_NOT_CONFIGURED", statusCode: StatusCodes.Status409Conflict);
+            return FrontendProblems.OperatorFloorNotConfigured.ToResult();
 
         var result = await chargingStationService.GetChargingStationsAsync(query, operatorFloor, cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : Problem(type: "CHARGING_STATIONS_INVALID_QUERY", statusCode: 400);
+        return result.IsSuccess
+            ? Ok(new FrontendChargingStationsResponse(result.Response!.Items.Select(station => station.ToFrontendChargingStation()).ToList()))
+            : FrontendProblems.Validation.ToResult();
     }
 
+    /// <summary>Number of ports, 1 to 8 and not below the robots charging there now.</summary>
     [HttpPatch("{code}")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
-    [ProducesResponseType(typeof(ChargingStationResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<ChargingStationResponse>> UpdateChargingStation(string code,
+    [ProducesResponseType(typeof(FrontendChargingStation), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<FrontendChargingStation>> UpdateChargingStation(string code,
         [FromBody] UpdateChargingStationRequest request, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId)) return Unauthorized();
         var result = await chargingStationService.UpdateChargingStationAsync(userId, code, request, cancellationToken);
-        if (result.IsSuccess) return Ok(result.Response);
-        return result.Error switch
-        {
-            UpdateChargingStationError.InvalidRequest => Problem(type: "CHARGING_STATIONS_INVALID_REQUEST", title: "The charging station request is invalid.", statusCode: 400),
-            UpdateChargingStationError.NotFound => Problem(type: "CHARGING_STATIONS_NOT_FOUND", title: "The requested charging station was not found.", statusCode: 404),
-            UpdateChargingStationError.AmbiguousCode => Problem(type: "CHARGING_STATIONS_AMBIGUOUS_CODE", title: "The charging station code is not unique.", statusCode: 409),
-            UpdateChargingStationError.CapacityBelowActiveSessions => Problem(type: "CHARGING_STATIONS_CAPACITY_IN_USE", title: "Capacity cannot be lower than active charging sessions.", statusCode: 409),
-            _ => throw new InvalidOperationException("Charging station service returned an invalid update result.")
-        };
+        if (!result.IsSuccess) return FrontendProblems.From(result, request.Capacity).ToResult();
+        await changes.ChangedAsync(result.Response!.Floor);
+        return Ok(result.Response!.ToFrontendChargingStation());
     }
 }

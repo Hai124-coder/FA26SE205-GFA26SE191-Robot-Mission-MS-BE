@@ -9,7 +9,7 @@ public static class AiPlanning
     public static AiPlanRequest Request(PlanningContext context)
     {
         var settings = context.Settings;
-        var tasks = context.Pending.Where(mission => mission.Pickup is not null)
+        var tasks = context.Pending.Where(mission => mission.Pickup is not null && context.Routes.Reachable(mission.Pickup, mission.Dest))
             .Select(mission => new AiPlanTask(mission.Code, DatabaseNames.Of(mission.Priority), Type(context, mission.RobotTypeId), mission.Pickup!, mission.Dest, 1, mission.Deadline))
             .ToList();
         // engine.js plans with the robots that may take a trip now and only waits on the others (evaluate(): robots outside assign).
@@ -21,7 +21,9 @@ public static class AiPlanning
             .Distinct().Order(StringComparer.Ordinal).ToList();
         var distances = new Dictionary<string, Dictionary<string, double>>();
         for (var i = 0; i < nodes.Count; i++)
-            distances[nodes[i]] = nodes.Skip(i + 1).ToDictionary(node => node, node => Math.Round(context.Routes.Distance(nodes[i], node), 2));
+            // contracts/ai-api.md: a pair left out has no way (a locked edge, D3).
+            distances[nodes[i]] = nodes.Skip(i + 1).Where(node => context.Routes.Reachable(nodes[i], node) && context.Routes.Reachable(node, nodes[i]))
+                .ToDictionary(node => node, node => Math.Round(context.Routes.Distance(nodes[i], node), 2));
 
         var weights = settings.Weights.ToDictionary(pair => DatabaseNames.Of(pair.Key), pair => (double)pair.Value);
         var config = new AiPlanConfig(weights, settings.GraceSeconds, (double)settings.Beta, settings.StopSeconds, context.MinBattery);
@@ -42,13 +44,15 @@ public static class AiPlanning
         var assign = context.Ready.ToDictionary(robot => robot.Id, _ => new List<PlannerMission>());
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var trips = new HashSet<string>(StringComparer.Ordinal);
+        var planner = context.Planner();
         foreach (var trip in reply.Plans ?? [])
         {
             if (!robots.TryGetValue(trip.RobotId, out var robot) || !trips.Add(trip.RobotId)) return null;
             var picked = trip.Stops.Where(stop => stop.Action == "PICKUP").SelectMany(stop => stop.TaskIds).ToHashSet(StringComparer.Ordinal);
             foreach (var code in trip.Stops.Where(stop => stop.Action == "DELIVER").SelectMany(stop => stop.TaskIds))
             {
-                if (!picked.Contains(code) || !seen.Add(code) || !missions.TryGetValue(code, out var mission) || !DispatchPlanner.Fits(robot, assign[robot.Id], mission)) return null;
+                if (!picked.Contains(code) || !seen.Add(code) || !missions.TryGetValue(code, out var mission) || !DispatchPlanner.Fits(robot, assign[robot.Id], mission)
+                    || !planner.CanReach(robot, mission)) return null;
                 assign[robot.Id].Add(mission);
             }
             if (picked.Count != assign[robot.Id].Count) return null;

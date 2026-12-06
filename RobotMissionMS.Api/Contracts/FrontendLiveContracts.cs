@@ -1,5 +1,8 @@
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Configuration.DTOs;
+using RobotMissionMS.Business.Features.ChargingStations.DTOs;
 using RobotMissionMS.Business.Features.Floors.DTOs;
+using RobotMissionMS.Business.Features.Maps.DTOs;
 using RobotMissionMS.Business.Features.Items.DTOs;
 using RobotMissionMS.Business.Features.Locations.DTOs;
 using RobotMissionMS.Business.Features.MissionTypes.DTOs;
@@ -20,12 +23,31 @@ public sealed record FrontendRobotTypesResponse(IReadOnlyList<FrontendRobotType>
 public sealed record FrontendRobotType(string Code, string Name, string Color, int Slots, decimal? SlotKg,
     string? SlotSize, decimal? Payload, string PayloadUnit, decimal? Speed, string? Description);
 public sealed record FrontendFloorsResponse(IReadOnlyList<FrontendFloor> Items);
-public sealed record FrontendFloor(string Code, string Name, string ShortName, string? Description);
+public sealed record FrontendFloor(string Code, string Name, string ShortName, string? Description, string Mode = "NORMAL",
+    bool HasBackground = false, FrontendFloorUsage? Usage = null);
+
+/// <summary>floorUse() of engine.js, only for the Administrator.</summary>
+public sealed record FrontendFloorUsage(int Locations, int Robots, int OpenTasks, int Schedules);
+public sealed record FrontendFloorCreated(FrontendFloor Floor, int Copied);
+public sealed record FrontendFloorUpdated(FrontendFloor Floor, bool Changed);
 public sealed record FrontendLocationsResponse(IReadOnlyList<FrontendLocation> Items);
 public sealed record FrontendLocation(string Code, string Name, string Floor, string FloorName, string Kind,
-    string KindName, double? X, double? Y, FrontendRoom? Room, int? Ports);
+    string KindName, double? X, double? Y, FrontendRoom? Room, int? Ports, int? Charging = null, IReadOnlyList<string>? UsedBy = null,
+    IReadOnlyList<string>? Blockers = null);
 public sealed record FrontendMapResponse(FrontendMapFloor Floor, double[] ViewBox, double CorridorY,
-    IReadOnlyList<FrontendLocation> Locations);
+    IReadOnlyList<FrontendLocation> Locations, int Version, string? Background, double[] SizeM, IReadOnlyList<FrontendMapNode> Nodes,
+    IReadOnlyList<FrontendMapEdge> Edges);
+public sealed record FrontendMapNode(string Code, string Type, double X, double Y);
+
+/// <summary>Length in metres, as docs/02 gives it.</summary>
+public sealed record FrontendMapEdge(string Code, string From, string To, double Length, bool Bidirectional, bool Blocked, string? Reason);
+public sealed record FrontendMapVersionsResponse(IReadOnlyList<FrontendMapVersion> Items);
+public sealed record FrontendMapVersion(int Version, string Status, int Nodes, int Edges, string ImportedAt, string? ImportedBy, string? PublishedAt);
+public sealed record FrontendMapImportResponse(FrontendMapVersion Version, IReadOnlyList<string> Warnings, IReadOnlyList<string> AffectedLocations);
+public sealed record FrontendChargingStationsResponse(IReadOnlyList<FrontendChargingStation> Items);
+public sealed record FrontendChargingStation(string Code, string Name, string Floor, string Kind, string Status, int Ports, int Used, int Free,
+    IReadOnlyList<FrontendChargingRobot> Charging, IReadOnlyList<FrontendChargingRobot> Queued);
+public sealed record FrontendChargingRobot(string Robot, int Battery, string Since);
 public sealed record FrontendMapFloor(string Code, string Name);
 public sealed record FrontendRobotsResponse(IReadOnlyList<FrontendRobot> Robots, IReadOnlyList<object> Humans);
 public sealed record FrontendRobot(string Id, string Type, string TypeName, string Color, string Floor, string Home,
@@ -62,13 +84,30 @@ public static class FrontendLiveContractMapper
         types.Select(type => new FrontendRobotType(type.TypeCode, type.Name, FrontendRobotMapper.Color(type.TypeCode), type.Slots,
             type.MaxLoadPerSlotKg, SlotSize(type), type.MaxPayloadKg, type.PayloadUnit, type.SpeedMs, type.Description)).ToList());
 
-    public static FrontendFloorsResponse ToFrontendFloors(this IReadOnlyList<FloorResponse> floors) => new(
-        floors.Where(floor => floor.IsActive).Select(floor => new FrontendFloor(floor.Code, floor.Name,
-            FrontendUserContractMapper.ShortFloorName(floor.Name)!, floor.Description)).ToList());
+    public static FrontendFloorsResponse ToFrontendFloors(this IReadOnlyList<FloorResponse> floors, bool withUsage = false) => new(
+        floors.Where(floor => floor.IsActive).Select(floor => floor.ToFrontendFloor(withUsage)).ToList());
+
+    public static FrontendFloor ToFrontendFloor(this FloorResponse floor, bool withUsage) => new(floor.Code, floor.Name,
+        FrontendUserContractMapper.ShortFloorName(floor.Name)!, floor.Description, floor.OperationMode, floor.HasBackground,
+        withUsage && floor.Usage is { } usage ? new FrontendFloorUsage(usage.Locations, usage.Robots, usage.OpenTasks, usage.Schedules) : null);
 
     public static FrontendMapResponse ToFrontendMap(this FloorMapResponse map, IEnumerable<LocationResponse> locations) => new(
         new FrontendMapFloor(map.FloorCode, map.FloorName), [FrontendMapScale.ViewWidth, FrontendMapScale.ViewHeight],
-        FrontendMapScale.Y(map.CorridorY ?? map.HeightM / 2, map.HeightM), locations.ToFrontendLocations([map]));
+        FrontendMapScale.Y(map.CorridorY ?? map.HeightM / 2, map.HeightM), locations.ToFrontendLocations([map]), map.VersionNo,
+        map.BackgroundImagePath, [map.WidthM, map.HeightM],
+        map.Nodes.Select(node => new FrontendMapNode(node.Code, node.NodeType, FrontendMapScale.X(node.X), FrontendMapScale.Y(node.Y, map.HeightM))).ToList(),
+        map.Edges.Select(edge => new FrontendMapEdge(edge.Code, edge.From, edge.To, Math.Round(edge.DistanceMeters, 1), edge.IsBidirectional,
+            edge.IsBlocked, edge.BlockReason)).ToList());
+
+    public static FrontendMapVersion ToFrontendMapVersion(this MapVersionResponse version) => new(version.VersionNo, version.Status,
+        version.NodeCount, version.EdgeCount, Stamp(version.ImportedAt), version.ImportedBy,
+        version.PublishedAt is { } at ? Stamp(at) : null);
+
+    public static FrontendChargingStation ToFrontendChargingStation(this ChargingStationResponse station) => new(station.Code, station.Name,
+        station.Floor, station.StationType == "CLEAN" ? "CLEAN_STATION" : "CHARGER", station.Status, station.Capacity, station.UsedPorts,
+        station.FreePorts,
+        station.ChargingRobots.Select(robot => new FrontendChargingRobot(robot.RobotCode, robot.Battery, VietnamTime.Clock(robot.StartedAt))).ToList(),
+        station.QueuedRobots.Select(robot => new FrontendChargingRobot(robot.RobotCode, robot.Battery, VietnamTime.Clock(robot.QueuedAt))).ToList());
 
     public static IReadOnlyList<FrontendLocation> ToFrontendLocations(this IEnumerable<LocationResponse> locations, IReadOnlyCollection<FloorMapResponse> maps)
     {
@@ -79,7 +118,8 @@ public static class FrontendLiveContractMapper
             var placed = nodes.TryGetValue((location.Floor, location.MapNodeCode), out var at);
             return new FrontendLocation(location.Code, location.Name, location.Floor, location.FloorName, location.Kind, LocationKindName(location.Kind),
                 placed ? FrontendMapScale.X(at.Node.X) : null, placed ? FrontendMapScale.Y(at.Node.Y, at.HeightM) : null,
-                placed ? FrontendMapScale.Room(location, at.HeightM) : null, location.Ports);
+                placed ? FrontendMapScale.Room(location, at.HeightM) : null, location.Ports, location.Charging, location.UsedBy,
+                location.Blockers);
         }).ToList();
     }
 
@@ -101,6 +141,8 @@ public static class FrontendLiveContractMapper
     };
     private static string? SlotSize(RobotTypeResponse type) => type.SlotLengthCm is { } length && type.SlotWidthCm is { } width && type.SlotHeightCm is { } height
         ? $"{length} × {width} × {height} cm" : null;
+    private static string Stamp(DateTime utc) => VietnamTime.Local(utc).ToString("dd'/'MM HH':'mm");
+
     private static string LocationKindName(string kind) => kind switch
     {
         "PHARMACY" => "Phòng thuốc (điểm lấy thuốc)", "STORAGE" => "Kho vật tư (điểm lấy vật tư)",
@@ -109,3 +151,25 @@ public static class FrontendLiveContractMapper
         "CORRIDOR" => "Đoạn hành lang", _ => kind
     };
 }
+
+/// <summary>Body of saveLoc() in the web: x, y in pixels of the 1000 × 440 floor plan, as the mock keeps them.</summary>
+public sealed record FrontendLocationSave(string? Code, string? Name, string? Floor, string? Kind, double? X, double? Y, int? Ports,
+    string? MapNodeCode = null, string? Description = null)
+{
+    public bool InView => X is null && Y is null
+        || X is >= 0 and <= FrontendMapScale.ViewWidth && Y is >= 0 and <= FrontendMapScale.ViewHeight;
+
+    public CreateLocationRequest ToCreateRequest() => new()
+    {
+        Code = Code, Name = Name, Floor = Floor, Kind = Kind, MapNodeCode = MapNodeCode, Description = Description, Ports = Ports,
+        X = X / FrontendMapScale.PixelsPerMeter, Y = Y / FrontendMapScale.PixelsPerMeter
+    };
+
+    public UpdateLocationRequest ToUpdateRequest() => new()
+    {
+        Name = Name, Floor = Floor, Kind = Kind, MapNodeCode = MapNodeCode, Description = Description, Ports = Ports,
+        X = X / FrontendMapScale.PixelsPerMeter, Y = Y / FrontendMapScale.PixelsPerMeter
+    };
+}
+
+public sealed record FrontendLocationUpdated(FrontendLocation Location, bool Changed);

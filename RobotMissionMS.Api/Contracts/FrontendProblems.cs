@@ -1,6 +1,10 @@
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Business.Features.Auth.Services;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
+using RobotMissionMS.Business.Features.ChargingStations.Services;
+using RobotMissionMS.Business.Features.Floors.Services;
+using RobotMissionMS.Business.Features.Locations.Services;
+using RobotMissionMS.Business.Features.Maps.Services;
 using RobotMissionMS.Business.Features.Incidents.Services;
 using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.Business.Features.Requests.Services;
@@ -153,6 +157,8 @@ public static class FrontendProblems
         PlanCommandError.VersionConflict => ConcurrentUpdate,
         PlanCommandError.PlanStale => PlanStale,
         PlanCommandError.NoAssignedTasks => new(409, "PLAN_EMPTY", "Kế hoạch chưa có chuyến nào"),
+        PlanCommandError.FloorMaintenance => FloorMaintenance,
+        PlanCommandError.NoRoute => NoRoute,
         _ => throw new ArgumentOutOfRangeException(nameof(result))
     };
 
@@ -209,5 +215,86 @@ public static class FrontendProblems
         IncidentCommandError.NoSpareRobot => new(409, "NO_SPARE_ROBOT", "Không có robot cùng loại đang rảnh"),
         IncidentCommandError.RobotNotFound => new(404, "NOT_FOUND", "Không có robot này"),
         _ => throw new ArgumentOutOfRangeException(nameof(error))
+    };
+
+    public static readonly FrontendProblem FloorMaintenance = new(409, "FLOOR_MAINTENANCE", "Tầng đang bảo trì, chưa phát chuyến mới");
+    public static readonly FrontendProblem NoRoute = new(409, "MAP_NO_ROUTE", "Không còn đường tới một điểm dừng vì có đoạn đường đang khoá. Hãy lập lại kế hoạch.");
+
+    /// <summary>saveFloor(), floorDelDo() and the background upload of engine.js.</summary>
+    public static FrontendProblem From<T>(FloorWriteResult<T> result) where T : class => result.Error switch
+    {
+        FloorError.InvalidRequest => Validation,
+        FloorError.NotFound => new(404, "NOT_FOUND", "Tầng không còn tồn tại"),
+        FloorError.NameRequired => new(400, "VALIDATION", "Nhập tên tầng"),
+        FloorError.NameTaken => new(409, "FLOOR_DUPLICATE_NAME", "Đã có tầng trùng tên"),
+        FloorError.CodeInvalid => new(400, "VALIDATION", "Mã tầng gồm 1 đến 8 ký tự: chữ, số, gạch dưới hoặc gạch ngang (VD: F4)"),
+        FloorError.CodeTaken => new(409, "FLOOR_DUPLICATE_CODE", "Mã tầng đã tồn tại"),
+        FloorError.CopySourceNotFound => new(404, "NOT_FOUND", "Tầng dùng để sao chép không còn tồn tại"),
+        FloorError.MapNotPublished => new(409, "MAP_NOT_PUBLISHED", "Tầng này chưa có bản đồ được phát hành"),
+        FloorError.BackgroundNotImage => new(400, "VALIDATION", "Chỉ nhận file ảnh (PNG, JPG, SVG)"),
+        FloorError.BackgroundTooLarge => new(413, "PAYLOAD_TOO_LARGE", "Ảnh lớn hơn 2 MB. Hãy giảm kích thước rồi tải lại."),
+        FloorError.InUse => new(409, "FLOOR_IN_USE", "Không thể xoá tầng này") { Extensions = new Dictionary<string, object?> { ["references"] = result.Blockers } },
+        _ => throw new ArgumentOutOfRangeException(nameof(result))
+    };
+
+    public static FrontendProblem From<T>(MapResult<T> result) where T : class => result.Error switch
+    {
+        MapError.InvalidRequest => Validation,
+        MapError.FloorNotFound => FloorNotFound,
+        MapError.InvalidMap => MapInvalid(result.Details),
+        MapError.VersionNotFound => new(404, "NOT_FOUND", "Không có phiên bản bản đồ này"),
+        MapError.VersionNotDraft => new(409, "MAP_VERSION_NOT_DRAFT", "Chỉ phát hành được bản nháp"),
+        MapError.NodesInUse => new(409, "MAP_NODE_IN_USE", $"Bản đồ mới thiếu điểm của vị trí đang dùng: {string.Join(", ", result.Details)}")
+            { Extensions = new Dictionary<string, object?> { ["references"] = result.Details } },
+        MapError.WorldMismatch => new(409, "MAP_WORLD_MISMATCH",
+            $"Bản đồ mới dời {string.Join(", ", result.Details)} khỏi chỗ cũ, robot Webots sẽ đi lệch. Giữ nguyên toạ độ các điểm đã có rồi tải lại.")
+            { Extensions = new Dictionary<string, object?> { ["references"] = result.Details } },
+        MapError.EdgeNotFound => new(404, "NOT_FOUND", "Không có đoạn đường này trên bản đồ đang dùng"),
+        _ => throw new ArgumentOutOfRangeException(nameof(result))
+    };
+
+    public static FrontendProblem MapInvalid(IReadOnlyList<string> errors) => new(400, "MAP_INVALID",
+        errors.Count == 0 ? "File bản đồ chưa hợp lệ" : $"File bản đồ chưa hợp lệ: {errors[0]}{(errors.Count > 1 ? $" (và {errors.Count - 1} lỗi khác)" : string.Empty)}")
+        { Extensions = new Dictionary<string, object?> { ["errors"] = errors } };
+
+    public static readonly FrontendProblem CoordinatesOutOfMap = new(400, "VALIDATION", "Toạ độ phải nằm trong khung bản đồ: x từ 0 đến 1000, y từ 0 đến 440");
+
+    /// <summary>saveLoc(), locDelDo() of engine.js; ports is the number asked for, for PortsBelowCharging.</summary>
+    public static FrontendProblem From<T>(LocationWriteResult<T> result, int? ports = null) where T : class => result.Error switch
+    {
+        LocationError.InvalidRequest => Validation,
+        LocationError.NotFound => new(404, "NOT_FOUND", "Vị trí không còn tồn tại"),
+        LocationError.AmbiguousCode => new(409, "LOCATION_AMBIGUOUS_CODE", "Mã vị trí có ở nhiều tầng, hãy báo Administrator"),
+        LocationError.NameRequired => new(400, "VALIDATION", "Nhập tên vị trí"),
+        LocationError.NameTaken => new(409, "LOCATION_DUPLICATE_NAME", "Tầng này đã có vị trí trùng tên"),
+        LocationError.CodeInvalid => new(400, "VALIDATION", "Mã gồm 2 đến 24 ký tự: chữ, số, gạch dưới hoặc gạch ngang"),
+        LocationError.CodeTaken => new(409, "LOCATION_DUPLICATE_CODE", "Mã vị trí đã tồn tại"),
+        LocationError.KindInvalid => new(400, "VALIDATION", "Loại vị trí không hợp lệ"),
+        LocationError.FloorNotFound => FloorNotFound,
+        LocationError.FloorInactive => new(409, "FLOOR_INACTIVE", "Tầng này đang ngừng hoạt động"),
+        LocationError.FloorChangeNotAllowed => new(409, "VALIDATION", "Không chuyển vị trí sang tầng khác được"),
+        LocationError.MapNotPublished => new(409, "MAP_NOT_PUBLISHED", "Tầng này chưa có bản đồ được phát hành"),
+        LocationError.MapNodeNotFound => new(400, "MAP_NODE_NOT_FOUND", "Không có điểm này trên bản đồ đang dùng"),
+        LocationError.NoFreeNode => new(400, "MAP_NODE_NOT_FOUND", "Chưa có điểm dừng trên bản đồ ở chỗ này; tải bản đồ có điểm này trước"),
+        LocationError.PortsInvalid => new(400, "VALIDATION", "Số cổng sạc phải từ 1 đến 8"),
+        LocationError.PortsBelowCharging => new(409, "CHARGING_STATIONS_CAPACITY_IN_USE", $"Đang có {result.Busy} robot sạc tại đây, không giảm xuống {ports} cổng được"),
+        LocationError.KindInUse => new(409, "LOCATION_IN_USE", $"Đang được dùng ({string.Join("; ", result.Details)}) nên chưa đổi loại được")
+            { Extensions = new Dictionary<string, object?> { ["references"] = result.Details } },
+        LocationError.InUse when result.Usage is { } usage => new(409, "LOCATION_IN_USE", "Vị trí đang được dùng, chưa tắt được")
+            { Extensions = new Dictionary<string, object?> { ["references"] = usage.PendingMissionCodes.Concat(usage.ActiveScheduleNames).ToList(),
+                ["activeChargingSessions"] = usage.ActiveChargingSessions } },
+        LocationError.InUse => new(409, "LOCATION_IN_USE", "Vị trí đang được dùng, chưa xoá được")
+            { Extensions = new Dictionary<string, object?> { ["references"] = result.Details } },
+        _ => throw new ArgumentOutOfRangeException(nameof(result))
+    };
+
+    public static FrontendProblem From(UpdateChargingStationResult result, int ports) => result.Error switch
+    {
+        UpdateChargingStationError.InvalidRequest => new(400, "VALIDATION", "Số cổng sạc phải từ 1 đến 8"),
+        UpdateChargingStationError.NotFound => new(404, "NOT_FOUND", "Trạm sạc không còn tồn tại"),
+        UpdateChargingStationError.AmbiguousCode => new(409, "LOCATION_AMBIGUOUS_CODE", "Mã vị trí có ở nhiều tầng, hãy báo Administrator"),
+        UpdateChargingStationError.CapacityBelowActiveSessions => new(409, "CHARGING_STATIONS_CAPACITY_IN_USE",
+            $"Đang có {result.Busy} robot sạc tại đây, không giảm xuống {ports} cổng được"),
+        _ => throw new ArgumentOutOfRangeException(nameof(result))
     };
 }

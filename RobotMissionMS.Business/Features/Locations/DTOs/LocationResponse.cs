@@ -21,4 +21,12 @@ public sealed class LocationResponse
     public double? RectH { get; init; }
     /// <summary>Charging ports, null when the location is not a charging station.</summary>
     public int? Ports { get; init; }
+    /// <summary>Robots charging there now, null when the location is not a charging station.</summary>
+    public int? Charging { get; init; }
+    /// <summary>locUse() of engine.js, only filled for the Administrator.</summary>
+    public IReadOnlyList<string>? UsedBy { get; init; }
+    /// <summary>locBlockers() of engine.js: reasons that stop a delete, only filled for the Administrator.</summary>
+    public IReadOnlyList<string>? Blockers { get; init; }
 }
+
+public sealed record UpdatedLocationResponse(LocationResponse Location, bool Changed);

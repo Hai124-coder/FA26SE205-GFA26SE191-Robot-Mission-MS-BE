@@ -2,13 +2,14 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Business.Features.Schedules.Services;
 
-public enum ScheduledRouteDispatchResult { Created, NoEligibleRobot, MapNotPublished, InvalidSnapshot, AlreadyCreated }
+public enum ScheduledRouteDispatchResult { Created, NoEligibleRobot, MapNotPublished, InvalidSnapshot, AlreadyCreated, FloorMaintenance, NoRoute }
 
 public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMissionRealtimePublisher? realtime = null, IActivityRealtimePublisher? activityRealtime = null)
 {
@@ -24,6 +25,8 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         try { snapshot = JsonSerializer.Deserialize<Snapshot>(run.RouteSnapshot, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }); }
         catch (JsonException) { return ScheduledRouteDispatchResult.InvalidSnapshot; }
         if (snapshot?.Stops is not { Count: > 0 }) return ScheduledRouteDispatchResult.InvalidSnapshot;
+        // D4: no new trip on a floor under maintenance; the run keeps waiting.
+        if (run.Schedule.Zone.OperationMode != ZoneMode.Normal) return ScheduledRouteDispatchResult.FloorMaintenance;
 
         var requiredType = run.Schedule.MissionType.Code == "WASTE_COLLECTION" ? "WASTE_CART" : "CLEAN_BOT";
         var candidateId = await db.Robots.AsNoTracking().Where(x => x.ZoneId == run.Schedule.ZoneId && x.IsConnected
@@ -39,6 +42,11 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         var codes = snapshot.Stops.Select(x => x.Code).ToList();
         var locations = await db.Locations.Where(x => x.ZoneId == run.Schedule.ZoneId && codes.Contains(x.Code) && x.IsActive).ToListAsync(cancellationToken);
         if (locations.Count != codes.Distinct().Count()) return ScheduledRouteDispatchResult.InvalidSnapshot;
+        var routes = await MapRoutes.LoadAsync(db, map.Id, cancellationToken);
+        var home = await db.ChargingStations.Where(x => x.Id == robot.HomeChargingStationId).Select(x => x.Location.MapNodeCode).SingleOrDefaultAsync(cancellationToken);
+        var stopNodes = snapshot.Stops.OrderBy(x => x.Seq).Select(x => (x.Seq, locations.Single(l => l.Code == x.Code).MapNodeCode)).ToList();
+        var leg = RobotPaths.Build(routes, home ?? stopNodes[0].MapNodeCode, stopNodes, home);
+        if (leg is null) return ScheduledRouteDispatchResult.NoRoute;
 
         var now = DateTime.UtcNow; var suffix = run.Id.ToString("N")[..8];
         var mission = new Mission { Id = Guid.NewGuid(), MissionCode = $"SCH-{suffix}", MissionTypeId = run.Schedule.MissionTypeId,
@@ -55,6 +63,7 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         {
             orderId = trip.TripCode, commandId, robotId = robot.RobotCode, mapVersionId = map.Id, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
             stops = snapshot.Stops.OrderBy(x => x.Seq).Select(x => new { seq = x.Seq, nodeId = locations.Single(l => l.Code == x.Code).MapNodeCode, action = "ROUTE_POINT", taskIds = new[] { mission.MissionCode } }).ToList(),
+            path = leg.Path, returnPath = leg.ReturnPath,
             compartments = Array.Empty<object>()
         };
         db.RobotCommandOutbox.Add(new RobotCommandOutbox

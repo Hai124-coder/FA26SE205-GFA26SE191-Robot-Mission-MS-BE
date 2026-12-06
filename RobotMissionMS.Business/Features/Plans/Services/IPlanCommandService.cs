@@ -46,5 +46,6 @@ public sealed class PlanCommandResult
 public enum PlanCommandError
 {
     InvalidRequest, FloorNotFound, FloorInactive, QueueConfigurationInvalid, NoCurrentPlan, TaskNotFound, TripNotFound, PriorityInvalid,
-    NoPendingTasks, RobotNotInPlan, SlotFull, PickupMismatch, MapNotPublished, VersionConflict, PlanStale, NoAssignedTasks
+    NoPendingTasks, RobotNotInPlan, SlotFull, PickupMismatch, MapNotPublished, VersionConflict, PlanStale, NoAssignedTasks,
+    FloorMaintenance, NoRoute
 }

@@ -5,197 +5,108 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
-using RobotMissionMS.Business.Common.DTOs;
+using RobotMissionMS.Api.Realtime;
 using RobotMissionMS.Business.Features.Maps.DTOs;
 using RobotMissionMS.Business.Features.Maps.Services;
 
 namespace RobotMissionMS.Api.Controllers;
 
+/// <summary>Navigation map of a floor (docs/03 D1–D4): versions by number, edges by "{from}~{to}".</summary>
 [ApiController]
 [Route("api/v1/floors")]
-[Authorize]
-public sealed class MapsController(IMapService mapService) : ControllerBase
+[Authorize(Policy = AuthPolicies.AdminOnly)]
+public sealed class MapsController(IMapService mapService, MapChangeNotifier changes) : ControllerBase
 {
     private const long MaxMapPackageSize = 2 * 1024 * 1024;
 
     [HttpGet("{floorCode}/map-versions")]
-    [Authorize(Policy = AuthPolicies.AdminOnly)]
-    [ProducesResponseType(typeof(PagedResponse<MapVersionResponse>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<PagedResponse<MapVersionResponse>>> GetVersions(
-        string floorCode,
-        [FromQuery] MapVersionListQuery query,
-        CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(FrontendMapVersionsResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<FrontendMapVersionsResponse>> GetVersions(string floorCode, CancellationToken cancellationToken)
     {
-        var result = await mapService.GetVersionsAsync(floorCode, query, cancellationToken);
-        return result.Error is MapVersionListError.FloorNotFound
-            ? NotFound(new ProblemDetails { Title = "Floor not found", Detail = $"Floor '{floorCode}' was not found." })
-            : result.Error is MapVersionListError.InvalidQuery ? Problem(type: "MAP_VERSIONS_INVALID_QUERY", statusCode: 400) : Ok(result.Response);
+        var result = await mapService.GetVersionsAsync(floorCode, cancellationToken);
+        return result.IsSuccess
+            ? Ok(new FrontendMapVersionsResponse(result.Response!.Select(version => version.ToFrontendMapVersion()).ToList()))
+            : FrontendProblems.From(result).ToResult();
     }
 
+    /// <summary>A JSON file (field "file") becomes a draft; MAP_INVALID lists what is wrong in it.</summary>
     [HttpPost("{floorCode}/map-versions")]
-    [Authorize(Policy = AuthPolicies.AdminOnly)]
     [Consumes("multipart/form-data")]
-    [ProducesResponseType(typeof(MapImportResponse), StatusCodes.Status201Created)]
-    public async Task<ActionResult<MapImportResponse>> ImportDraft(
-        string floorCode,
-        [FromForm] MapPackageUploadForm upload,
+    [ProducesResponseType(typeof(FrontendMapImportResponse), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<FrontendMapImportResponse>> ImportDraft(string floorCode, [FromForm] MapPackageUploadForm upload,
         CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized();
-        }
-
+        if (!TryGetUserId(out var userId)) return Unauthorized();
         var file = upload.File;
-        if (file is null || file.Length == 0)
-        {
-            return BadRequest(new ProblemDetails { Title = "Map package is required", Detail = "Provide a non-empty JSON file in the 'file' field." });
-        }
-
-        if (file.Length > MaxMapPackageSize)
-        {
-            return BadRequest(new ProblemDetails { Title = "Map package is too large", Detail = "The map package must not exceed 2 MB." });
-        }
-
+        if (file is null || file.Length == 0) return FrontendProblems.ImportNoFile.ToResult();
+        if (file.Length > MaxMapPackageSize) return new FrontendProblem(413, "PAYLOAD_TOO_LARGE", "File bản đồ lớn hơn 2 MB").ToResult();
         if (!Path.GetExtension(file.FileName).Equals(".json", StringComparison.OrdinalIgnoreCase))
-        {
-            return BadRequest(new ProblemDetails { Title = "Invalid map package", Detail = "The map package must be a JSON file." });
-        }
+            return FrontendProblems.MapInvalid(["File bản đồ phải là file .json"]).ToResult();
 
         MapImportRequest? request;
         try
         {
             await using var stream = file.OpenReadStream();
-            request = await JsonSerializer.DeserializeAsync<MapImportRequest>(stream, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            }, cancellationToken);
+            request = await JsonSerializer.DeserializeAsync<MapImportRequest>(stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true },
+                cancellationToken);
         }
         catch (JsonException)
         {
-            return BadRequest(new ProblemDetails { Title = "Invalid map package", Detail = "The uploaded file is not valid JSON." });
+            return FrontendProblems.MapInvalid(["Không đọc được nội dung JSON"]).ToResult();
         }
-
-        if (request is null)
-        {
-            return BadRequest(new ProblemDetails { Title = "Invalid map package", Detail = "The uploaded file must contain a map package." });
-        }
+        if (request is null) return FrontendProblems.MapInvalid(["File không có bản đồ"]).ToResult();
 
         var result = await mapService.ImportDraftAsync(userId, floorCode, request, cancellationToken);
-        if (result.Error is MapImportError.FloorNotFound)
-        {
-            return NotFound(new ProblemDetails { Title = "Floor not found", Detail = $"Floor '{floorCode}' was not found." });
-        }
-
-        if (result.Errors.Count > 0)
-        {
-            var problem = new ProblemDetails
-            {
-                Status = StatusCodes.Status400BadRequest,
-                Title = "Invalid map package",
-                Detail = "Fix the reported map package errors and upload it again."
-            };
-            problem.Extensions["errors"] = result.Errors;
-            return BadRequest(problem);
-        }
-
-        return CreatedAtAction(nameof(GetVersions), new { floorCode }, result.Response);
+        if (!result.IsSuccess) return FrontendProblems.From(result).ToResult();
+        var imported = result.Response!;
+        await changes.ChangedAsync(floorCode);
+        return StatusCode(StatusCodes.Status201Created, new FrontendMapImportResponse(imported.MapVersion.ToFrontendMapVersion(),
+            imported.Warnings, imported.AffectedLocationCodes));
     }
 
-    [HttpPost("{floorCode}/map-versions/{versionId:guid}/publish")]
-    [Authorize(Policy = AuthPolicies.AdminOnly)]
-    [ProducesResponseType(typeof(MapVersionResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<MapVersionResponse>> Publish(
-        string floorCode,
-        Guid versionId,
+    /// <summary>Refused when a location loses its node (MAP_NODE_IN_USE) or a node moves away from the Webots world (MAP_WORLD_MISMATCH).</summary>
+    [HttpPost("{floorCode}/map-versions/{versionNo:int}/publish")]
+    [ProducesResponseType(typeof(FrontendMapVersion), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<FrontendMapVersion>> Publish(string floorCode, int versionNo, CancellationToken cancellationToken)
+    {
+        if (!TryGetUserId(out var userId)) return Unauthorized();
+        var result = await mapService.PublishAsync(userId, floorCode, versionNo, cancellationToken);
+        if (!result.IsSuccess) return FrontendProblems.From(result).ToResult();
+        await changes.ChangedAsync(floorCode);
+        return Ok(result.Response!.ToFrontendMapVersion());
+    }
+
+    [HttpPatch("{floorCode}/edges/{edgeCode}")]
+    [ProducesResponseType(typeof(MapEdgeUpdateResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<MapEdgeUpdateResponse>> UpdateEdge(string floorCode, string edgeCode, [FromBody] UpdateMapEdgeRequest request,
         CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized();
-        }
-
-        var result = await mapService.PublishAsync(userId, floorCode, versionId, cancellationToken);
-        if (result.Error is PublishMapError.FloorNotFound or PublishMapError.VersionNotFound)
-        {
-            return NotFound(new ProblemDetails { Title = "Map version not found", Detail = "The requested floor or map version was not found." });
-        }
-
-        if (result.Error is PublishMapError.LocationsUseRemovedNodes)
-        {
-            var problem = new ProblemDetails
-            {
-                Status = StatusCodes.Status409Conflict,
-                Title = "Map version cannot be published",
-                Detail = "Every active location on the floor must have a node in the map version."
-            };
-            problem.Extensions["locationCodes"] = result.Locations;
-            return Conflict(problem);
-        }
-
-        if (result.Error is PublishMapError.VersionNotDraft)
-        {
-            return Conflict(new ProblemDetails { Title = "Map version cannot be published", Detail = "Only a draft map version can be published." });
-        }
-
+        if (!TryGetUserId(out var userId)) return Unauthorized();
+        var result = await mapService.UpdateEdgeAsync(userId, floorCode, edgeCode, request, cancellationToken);
+        if (!result.IsSuccess) return FrontendProblems.From(result).ToResult();
+        await changes.ChangedAsync(floorCode);
         return Ok(result.Response);
     }
 
-    [HttpPatch("{floorCode}/edges/{edgeId:guid}")]
-    [Authorize(Policy = AuthPolicies.AdminOnly)]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public async Task<IActionResult> UpdateEdge(
-        string floorCode,
-        Guid edgeId,
-        [FromBody] UpdateMapEdgeRequest request,
-        CancellationToken cancellationToken)
-    {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized();
-        }
-
-        var result = await mapService.UpdateEdgeAsync(userId, floorCode, edgeId, request, cancellationToken);
-        if (result.Error is UpdateMapEdgeError.FloorNotFound or UpdateMapEdgeError.EdgeNotFound)
-        {
-            return NotFound(new ProblemDetails { Title = "Map edge not found", Detail = "The requested floor or map edge was not found." });
-        }
-
-        if (result.Error is UpdateMapEdgeError.EdgeNotPublished)
-        {
-            return Conflict(new ProblemDetails { Title = "Map edge cannot be updated", Detail = "Only edges in the published map can be updated." });
-        }
-
-        if (result.Error is UpdateMapEdgeError.InvalidRequest)
-        {
-            return BadRequest(new ProblemDetails { Title = "Invalid map edge update", Detail = "A blocking update requires a reason of at most 500 characters." });
-        }
-
-        return NoContent();
-    }
-
+    /// <summary>D4: no new trip goes out on the floor; DRAINING while trips still run, MAINTENANCE after.</summary>
     [HttpPost("{floorCode}/maintenance")]
-    [Authorize(Policy = AuthPolicies.AdminOnly)]
     [ProducesResponseType(typeof(FloorMaintenanceResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult<FloorMaintenanceResponse>> UpdateMaintenance(
-        string floorCode,
-        [FromBody] UpdateFloorMaintenanceRequest request,
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<FloorMaintenanceResponse>> UpdateMaintenance(string floorCode, [FromBody] UpdateFloorMaintenanceRequest request,
         CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
-        {
-            return Unauthorized();
-        }
-
+        if (!TryGetUserId(out var userId)) return Unauthorized();
         var result = await mapService.UpdateMaintenanceAsync(userId, floorCode, request, cancellationToken);
-        if (result.Error is FloorMaintenanceError.FloorNotFound)
-        {
-            return NotFound(new ProblemDetails { Title = "Floor not found", Detail = $"Floor '{floorCode}' was not found." });
-        }
-
+        if (!result.IsSuccess) return FrontendProblems.From(result).ToResult();
+        await changes.ChangedAsync(floorCode);
         return Ok(result.Response);
     }
 
-    private bool TryGetUserId(out Guid userId)
-        => Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out userId);
+    private bool TryGetUserId(out Guid userId) => Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out userId);
 }

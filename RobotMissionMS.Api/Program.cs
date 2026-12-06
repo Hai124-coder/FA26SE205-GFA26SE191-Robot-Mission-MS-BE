@@ -70,6 +70,7 @@ builder.Services.AddSignalR();
 builder.Services.AddSingleton<UserConnections>();
 builder.Services.AddSingleton<IUserConnections>(services => services.GetRequiredService<UserConnections>());
 builder.Services.AddSingleton<IOperationsRealtimePublisher, OperationsRealtimePublisher>();
+builder.Services.AddSingleton<MapChangeNotifier>();
 builder.Services.AddSingleton<IRobotStateRealtimePublisher, OperationsRobotRealtimePublisher>();
 builder.Services.AddScoped<ITripRealtimePublisher, OperationsTripRealtimePublisher>();
 builder.Services.AddScoped<IPlanRealtimePublisher, OperationsPlanRealtimePublisher>();

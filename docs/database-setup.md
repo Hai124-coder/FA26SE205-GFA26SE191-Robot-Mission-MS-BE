@@ -37,12 +37,14 @@ thêm `--single-transaction`.
 | 024_short_codes_import_text_sort_order | Mã NV-/YC-/NH-/DR-, chữ gốc của dòng import, file bệnh viện của lô nháp, thứ tự danh mục | **Đã chạy** 30/11/2026 | CHƯA |
 | 025_trip_codes_plan_robots | Mã chuyến CH-, robot của kế hoạch nháp, số đơn trễ của phương án so sánh, outbox cho chuyến định kỳ | **Đã chạy** 02/12/2026 | CHƯA |
 | 026_outbox_delivery_ack | Outbox `DELIVERED`, `DeliveredAt`, `ResendCount` (COMMAND_DONE, gửi lại), lệnh `SKIP` | CHƯA | CHƯA |
+| 027_map_background_image | `MapVersions.BackgroundImagePath` từ varchar(500) thành text (ảnh nền tầng là data URL ≤ 2 MB, SC-03) | CHƯA | CHƯA |
 | Seeder `--apply` | Dữ liệu nền, tài khoản mẫu | **Đã chạy** 30/11/2026 | Không chạy |
 | Seeder `--demo` | Dữ liệu vận hành mẫu | **Đã chạy** 30/11/2026 | Không chạy |
 
-026 mới chỉ chạy trên database cục bộ (Docker `rmms-pg`, 06/12/2026).
+026 mới chỉ chạy trên database cục bộ (Docker `rmms-pg`, 06/12/2026). 027 mới chỉ chạy trên database cục bộ (06/12/2026, đã duyệt); database nào chưa có 027 thì ảnh nền dài hơn 500 ký tự
+lưu lỗi.
 
-Cập nhật bảng này ngay sau mỗi lần chạy. Code của nhánh này cần 016–021, 023, 024, 025 và 026: **phải chạy script trước khi triển khai code**,
+Cập nhật bảng này ngay sau mỗi lần chạy. Code của nhánh này cần 016–021, 023, 024, 025, 026 và 027: **phải chạy script trước khi triển khai code**,
 nếu không EF sẽ đọc cột chưa có. Chiều ngược lại an toàn: code cũ vẫn chạy được trên schema mới.
 
 Test: `dotnet test RobotMissionMS.Tests` (cần Docker đang chạy). Test tự dựng Postgres 17 tạm từ `000` và `016` trở đi,

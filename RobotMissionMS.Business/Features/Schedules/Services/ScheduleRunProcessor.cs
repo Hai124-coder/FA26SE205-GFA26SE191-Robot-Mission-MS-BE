@@ -101,6 +101,8 @@ public sealed class ScheduleRunProcessor(
         ScheduledRouteDispatchResult.NoEligibleRobot => "NO_ELIGIBLE_ROBOT",
         ScheduledRouteDispatchResult.MapNotPublished => "MAP_NOT_PUBLISHED",
         ScheduledRouteDispatchResult.InvalidSnapshot => "INVALID_ROUTE_SNAPSHOT",
+        ScheduledRouteDispatchResult.FloorMaintenance => "FLOOR_MAINTENANCE",
+        ScheduledRouteDispatchResult.NoRoute => "MAP_NO_ROUTE",
         _ => "DISPATCH_NOT_CREATED"
     };
 }

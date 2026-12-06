@@ -418,8 +418,7 @@ public partial class RobotMissionDbContext : DbContext
 
             entity.Property(e => e.Id).ValueGeneratedNever();
             entity.Property(e => e.BackgroundImagePath)
-                .HasMaxLength(500)
-                .HasComment("floor plan PNG, for display only");
+                .HasComment("floor background shown under the map: a data URL (image up to 2 MB) or a path, for display only");
             entity.Property(e => e.ImportedAt).HasDefaultValueSql("now()");
             entity.Property(e => e.SourceJson)
                 .HasComment("map package as imported (nodes, edges, floor size)")

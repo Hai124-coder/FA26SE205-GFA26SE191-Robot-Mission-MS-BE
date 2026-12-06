@@ -8,6 +8,9 @@ public sealed class MapImportRequest
     [Range(0.01, 100000)] public double WidthM { get; init; }
     [Range(0.01, 100000)] public double HeightM { get; init; }
     [StringLength(500)] public string? BackgroundImagePath { get; init; }
+
+    /// <summary>y of the corridor in metres, for drawing; the published map's value when left out.</summary>
+    public double? CorridorY { get; init; }
     [Required] public IReadOnlyList<MapNodeInput> Nodes { get; init; } = Array.Empty<MapNodeInput>();
     [Required] public IReadOnlyList<MapEdgeInput> Edges { get; init; } = Array.Empty<MapEdgeInput>();
 }

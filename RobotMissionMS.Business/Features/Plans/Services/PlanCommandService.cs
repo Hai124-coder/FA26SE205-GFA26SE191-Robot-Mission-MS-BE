@@ -230,6 +230,8 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         await using var transaction = await BeginAsync(cancellationToken);
         var (plan, context, error) = await OpenDraftAsync(floor, version, cancellationToken);
         if (error is not null) return new(error);
+        // D4: a floor under maintenance sends no new trip; the trips already running finish.
+        if (context!.Zone.OperationMode != ZoneMode.Normal) return new(PlanCommandResult.Failure(PlanCommandError.FloorMaintenance));
         var trips = plan!.Trips.Where(trip => trip.Tasks.Any(task => task.Status == DispatchPlanTaskStatus.Assigned)).OrderBy(trip => trip.Seq).ToList();
         if (trips.Count == 0) return new(PlanCommandResult.Failure(PlanCommandError.NoAssignedTasks));
 
@@ -259,6 +261,15 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         var tripUpdates = new List<TripRealtimeUpdate>();
         var logs = new List<ActivityLog>();
         var orderStops = await RobotOrderStops.LoadAsync(db, cancellationToken);
+        var legs = new Dictionary<Guid, RobotPaths.Leg>();
+        foreach (var planTrip in trips)
+        {
+            var home = context!.Robots.Single(robot => robot.Id == planTrip.RobotId).Home;
+            var stopNodes = planTrip.Stops.OrderBy(stop => stop.Seq).Select(stop => (stop.Seq, locations[stop.LocationId].MapNodeCode)).ToList();
+            var leg = RobotPaths.Build(context.Routes, home ?? stopNodes[0].MapNodeCode, stopNodes, home);
+            if (leg is null) return new(PlanCommandResult.Failure(PlanCommandError.NoRoute));
+            legs[planTrip.Id] = leg;
+        }
         foreach (var planTrip in trips)
         {
             var robot = robots[planTrip.RobotId];
@@ -283,7 +294,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
             db.RobotCommandOutbox.Add(new RobotCommandOutbox
             {
                 Id = commandId, CommandType = "DISPATCH_TRIP", RobotId = robot.Id, TripId = trip.Id, PlanId = plan.Id,
-                Topic = $"rmms/v1/{robot.RobotCode}/order", PayloadJson = BuildDispatchPayload(commandId, trip, robot, stops, tasks, locations, orderStops, now),
+                Topic = $"rmms/v1/{robot.RobotCode}/order", PayloadJson = BuildDispatchPayload(commandId, trip, robot, stops, tasks, locations, orderStops, legs[planTrip.Id], now),
                 Status = RobotCommandOutboxStatus.Pending, AttemptCount = 0, NextAttemptAt = now, CreatedAt = now, UpdatedAt = now
             });
             tripUpdates.Add(new TripRealtimeUpdate(trip.Id, stops[0].Seq, stops.Select(stop => new TripRealtimeStop(stop.Seq, DatabaseNames.Of(stop.Action), "PENDING")).ToList(),
@@ -468,7 +479,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
     private static int Seconds(DateTime at, DateTime now) => (int)Math.Max(0, (at - now).TotalSeconds);
 
     private static string BuildDispatchPayload(Guid commandId, Trip trip, Robot robot, IReadOnlyList<DispatchPlanStop> stops, IReadOnlyList<DispatchPlanTask> tasks, IReadOnlyDictionary<Guid, Location> locations,
-        RobotOrderStops orderStops, DateTime now)
+        RobotOrderStops orderStops, RobotPaths.Leg leg, DateTime now)
     {
         var payload = new
         {
@@ -480,6 +491,8 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
             // contracts/mqtt.md names the delivery stop DELIVER; DROP is only the database name.
             stops = stops.Select(stop => orderStops.Stop(stop.Seq, locations[stop.LocationId].MapNodeCode, stop.Action,
                 (stop.Action == TripStopAction.Pickup ? tasks : tasks.Where(task => task.DeliveryPlanStopId == stop.Id)).Select(task => task.Mission).ToList())).ToList(),
+            path = leg.Path,
+            returnPath = leg.ReturnPath,
             compartments = tasks.Select(task => new
             {
                 slot = task.SlotNo, taskId = task.Mission.MissionCode, item = task.Mission.ItemCodeSnapshot ?? task.Mission.Item?.Code, qty = task.Mission.Quantity,

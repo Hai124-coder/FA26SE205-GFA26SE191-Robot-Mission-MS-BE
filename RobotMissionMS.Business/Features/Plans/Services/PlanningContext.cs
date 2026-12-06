@@ -32,7 +32,7 @@ public sealed class PlanningContext
     /// <summary>TypeCode of each robot type (MED_CART, …), as the AI scheduler names them.</summary>
     public required IReadOnlyDictionary<Guid, string> TypeCodes { get; init; }
 
-    public DispatchPlanner Planner() => new(Settings, Robots, Pending, Routes.Distance);
+    public DispatchPlanner Planner() => new(Settings, Robots, Pending, Routes.Distance, Routes.Reachable);
 
     /// <summary>The same context after the priority of one mission changed, without reading the database again.</summary>
     public PlanningContext WithPriority(Guid missionId, MissionPriority priority) => new()

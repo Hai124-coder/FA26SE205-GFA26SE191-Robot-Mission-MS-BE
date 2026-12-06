@@ -2,7 +2,7 @@
 
 ## 1. Mục đích và phạm vi
 
-> **Chuẩn là `contracts/mqtt.md` v0.9 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
+> **Chuẩn là `contracts/mqtt.md` v1.0 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
 > và phải khớp với chuẩn. Thư mục `webots/` trong repo này chỉ để tham khảo.
 
 Tài liệu này mô tả hợp đồng giữa backend RMMS, broker MQTT và controller Webots. Nó cụ thể hóa phần MQTT trong
@@ -62,6 +62,20 @@ bản ghi này tới `rmms/v1/{robotCode}/order`. `commandId` là Id dòng outbo
       "departSec": 15
     }
   ],
+  "path": [
+    { "nodeId": "F2-CS-PH", "x": 11.0, "y": 33.0 },
+    { "nodeId": "F2-PHARM", "x": 11.0, "y": 25.8, "stopSeq": 1 },
+    { "nodeId": "J:F2-PHARM", "x": 11.0, "y": 22.0 },
+    { "nodeId": "J:F2-ICU", "x": 59.0, "y": 22.0 },
+    { "nodeId": "F2-ICU", "x": 59.0, "y": 25.8, "stopSeq": 2 }
+  ],
+  "returnPath": [
+    { "nodeId": "F2-ICU", "x": 59.0, "y": 25.8 },
+    { "nodeId": "J:F2-ICU", "x": 59.0, "y": 22.0 },
+    { "nodeId": "J:F2-PHARM", "x": 11.0, "y": 22.0 },
+    { "nodeId": "F2-PHARM", "x": 11.0, "y": 25.8 },
+    { "nodeId": "F2-CS-PH", "x": 11.0, "y": 33.0 }
+  ],
   "compartments": [
     {
       "slot": 1,
@@ -83,6 +97,14 @@ theo mock) là trường thêm ở phiên 5c; robot không bắt buộc đọc. 
 của điểm đến. `taskIds` và `taskId` dùng `MissionCode`, theo payload backend
 hiện tại. `mapVersionId` là trường mở rộng hợp lệ để controller kiểm tra rằng
 bản đồ Webots phù hợp với bản đồ đã phát hành.
+
+`path` và `returnPath` (v1.0, phiên 7a; dựng ở `Business/Features/Plans/Services/RobotPaths`): đường ngắn nhất trên bản đồ đã phát
+hành (`MapRoutes`), bỏ các cạnh `IsBlocked`, từ trạm nhà qua các điểm dừng (`stopSeq`) và từ điểm cuối về trạm nhà; toạ độ theo mét,
+làm tròn 2 chữ số. Có ở phát lệnh kế hoạch, chuyến định kỳ, giao lại B1 và lệnh `RETURN` (`addStop` kèm `path`/`returnPath` từ điểm
+dừng cuối). Phát kế hoạch hoặc chuyến định kỳ có điểm không tới được (cạnh đang khoá) bị từ chối `MAP_NO_ROUTE`; B1 và `RETURN` khi đó
+gửi không có `path`, robot tự tìm đường. Tầng đang bảo trì không phát chuyến mới (`FLOOR_MAINTENANCE`, lịch định kỳ lỗi
+`FLOOR_MAINTENANCE`). Bản đồ phát hành mới không được dời điểm đang có quá 0,05 m hay đổi kích thước tầng (`MAP_WORLD_MISMATCH`), nên
+toạ độ trong `path` luôn khớp world Webots.
 
 Số giây ở điểm dừng (v0.8, dựng ở `Business/Features/Robots/Services/RobotOrderStops`, dùng chung cho phát lệnh và giao lại B1):
 `PICKUP` có `timeoutSec` = setting `Pickup.LoadingSeconds`, không có `graceSec` (hết giờ thì robot chờ Operator, A5); `DELIVER` có
@@ -193,7 +215,7 @@ Kết quả chạy thử: `capstone-project/docs/06-hien-trang-tich-hop.md` mụ
 | Outbox `order`, `STOP`, `RESUME`, `CHARGE`, `SKIP` | Có (`CHARGE`, `SKIP`: phiên 6c) |
 | Tạo sự cố từ event, B5, BROKER_DOWN, điểm RETURN, theo robot tự sạc | Có (phiên 6b) |
 | `timeoutSec`, `graceSec`, `departSec` trong `order` | Có (phiên 6b) |
-| `path` trong `order` | Chưa làm, robot tự tìm đường |
+| `path`, `returnPath` trong `order` và `RETURN` | Có (phiên 7a); `SKIP` vẫn để robot tự tìm đường |
 | Chạy chuyến thật từ phát lệnh tới hoàn thành | Có (phiên 5c) |
 | Dùng `COMMAND_DONE` để đánh dấu outbox đã giao, gửi lại khi quá hạn | Có (phiên 6c, script 026) |
 
