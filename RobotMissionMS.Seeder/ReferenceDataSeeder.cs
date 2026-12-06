@@ -26,7 +26,7 @@ public sealed class ReferenceDataSeeder(RobotMissionDbContext db, string? defaul
             var type = await EnsureAsync(new RobotType { Id = Guid.NewGuid(), TypeCode = spec.Code, Name = spec.Name, Slots = spec.Slots,
                 ColorHex = spec.ColorHex, Description = spec.Description, SlotLengthCm = spec.LengthCm, SlotWidthCm = spec.WidthCm,
                 SlotHeightCm = spec.HeightCm, SlotLiters = spec.SlotLiters, MaxLoadPerSlotKg = spec.SlotKg, MaxPayloadKg = spec.Payload,
-                PayloadUnit = spec.PayloadUnit, SpeedMs = spec.Speed, HomeStationType = spec.StationType,
+                PayloadUnit = spec.PayloadUnit, SpeedMs = spec.Speed, HomeStationType = spec.StationType, HomeLabel = spec.HomeLabel,
                 SortOrder = Array.IndexOf(ReferenceCatalog.RobotTypes, spec) + 1 }, x => x.TypeCode, spec.Code);
             type.SlotLengthCm = Fill(type.SlotLengthCm, spec.LengthCm, spec.Code, "SlotLengthCm");
             type.SlotWidthCm = Fill(type.SlotWidthCm, spec.WidthCm, spec.Code, "SlotWidthCm");
@@ -36,6 +36,7 @@ public sealed class ReferenceDataSeeder(RobotMissionDbContext db, string? defaul
             type.MaxPayloadKg = Fill(type.MaxPayloadKg, spec.Payload, spec.Code, "MaxPayloadKg");
             type.SpeedMs = Fill(type.SpeedMs, spec.Speed, spec.Code, "SpeedMs");
             type.HomeStationType = Fill(type.HomeStationType, spec.StationType, spec.Code, "HomeStationType");
+            type.HomeLabel = Fill(type.HomeLabel, spec.HomeLabel, spec.Code, "HomeLabel");
             Compare(type.Name, spec.Name, spec.Code, "Name");
             Compare(type.Description, spec.Description, spec.Code, "Description");
             Compare(type.Slots, spec.Slots, spec.Code, "Slots");

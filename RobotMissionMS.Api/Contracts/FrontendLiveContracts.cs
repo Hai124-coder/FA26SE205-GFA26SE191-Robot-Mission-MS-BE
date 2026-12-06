@@ -21,7 +21,7 @@ public sealed record FrontendMissionType(string Code, string Name, string Mode, 
     bool Enabled, int? ConfirmTimeout, string? Description);
 public sealed record FrontendRobotTypesResponse(IReadOnlyList<FrontendRobotType> Items);
 public sealed record FrontendRobotType(string Code, string Name, string Color, int Slots, decimal? SlotKg,
-    string? SlotSize, decimal? Payload, string PayloadUnit, decimal? Speed, string? Description);
+    string? SlotSize, decimal? Payload, string PayloadUnit, decimal? Speed, string? Description, string HomeLabel, string HomeKind, int RobotCount = 0);
 public sealed record FrontendFloorsResponse(IReadOnlyList<FrontendFloor> Items);
 public sealed record FrontendFloor(string Code, string Name, string ShortName, string? Description, string Mode = "NORMAL",
     bool HasBackground = false, FrontendFloorUsage? Usage = null);
@@ -54,7 +54,7 @@ public sealed record FrontendRobot(string Id, string Type, string TypeName, stri
     string HomeName, int Slots, int Battery, bool LowBattery, double X, double Y, string Status, bool IsConnected,
     string DisplayState, string StateLabel, string StateTone, bool Suspended, string? Station, bool WaitingForPort,
     string? TripId, string Activity, FrontendAwait? Await, object? Incident, object? Route,
-    string? NextNodeId, int? AtStopSeq, DateTime? ReceivedAt);
+    string? NextNodeId, int? AtStopSeq, DateTime? ReceivedAt, string? Note = null);
 public sealed record FrontendAwait(string Department, string DepartmentName, int SecondsLeft, int Timeout, IReadOnlyList<FrontendAwaitCell> Cells);
 public sealed record FrontendAwaitCell(int Slot, string? TaskId, bool Empty);
 public sealed record FrontendRoom(double X, double Y, double W, double H);
@@ -80,9 +80,13 @@ public static class FrontendLiveContractMapper
         types.Select(type => new FrontendMissionType(type.Code, type.Name, type.Mode, type.RobotType, type.IsActive,
             type.WaitTimeoutSeconds == 0 ? null : type.WaitTimeoutSeconds, type.Description)).ToList());
 
-    public static FrontendRobotTypesResponse ToFrontendRobotTypes(this IReadOnlyList<RobotTypeResponse> types) => new(
-        types.Select(type => new FrontendRobotType(type.TypeCode, type.Name, FrontendRobotMapper.Color(type.TypeCode), type.Slots,
-            type.MaxLoadPerSlotKg, SlotSize(type), type.MaxPayloadKg, type.PayloadUnit, type.SpeedMs, type.Description)).ToList());
+    public static FrontendRobotTypesResponse ToFrontendRobotTypes(this IReadOnlyList<RobotTypeResponse> types, IReadOnlyDictionary<string, int>? counts = null) => new(
+        types.Select(type => type.ToFrontendRobotType(counts?.GetValueOrDefault(type.TypeCode) ?? 0)).ToList());
+
+    /// <summary>RTYPE of engine.js; homeKind is the location kind a robot of this type rests at.</summary>
+    public static FrontendRobotType ToFrontendRobotType(this RobotTypeResponse type, int robotCount) => new(type.TypeCode, type.Name,
+        FrontendRobotMapper.Color(type.TypeCode), type.Slots, type.MaxLoadPerSlotKg, SlotSize(type), type.MaxPayloadKg, type.PayloadUnit, type.SpeedMs,
+        type.Description, type.HomeLabel ?? type.Name, type.HomeStationType == "CLEAN" ? "CLEAN_STATION" : "CHARGER", robotCount);
 
     public static FrontendFloorsResponse ToFrontendFloors(this IReadOnlyList<FloorResponse> floors, bool withUsage = false) => new(
         floors.Where(floor => floor.IsActive).Select(floor => floor.ToFrontendFloor(withUsage)).ToList());

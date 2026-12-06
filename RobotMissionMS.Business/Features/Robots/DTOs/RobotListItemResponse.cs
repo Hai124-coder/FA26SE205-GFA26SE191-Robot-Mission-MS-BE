@@ -51,4 +51,5 @@ public sealed class RobotListItemResponse
     public string? IncidentCode        { get; init; }
     public string? IncidentType        { get; init; }
     public string? IncidentPhase       { get; init; }
+    public string? Note                { get; init; }
 }

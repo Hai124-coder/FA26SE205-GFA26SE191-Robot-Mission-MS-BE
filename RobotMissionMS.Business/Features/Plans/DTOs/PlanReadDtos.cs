@@ -215,6 +215,7 @@ public sealed class TripBoardItemResponse
     public required string RobotCode { get; init; }
     public required string Status { get; init; }
     public int Slots { get; init; }
+    public DateTimeOffset? StartedAt { get; init; }
     public bool PickedUp { get; init; }
     public decimal OnboardKg { get; init; }
     public IReadOnlyList<TripBoardStopResponse> Stops { get; init; } = [];

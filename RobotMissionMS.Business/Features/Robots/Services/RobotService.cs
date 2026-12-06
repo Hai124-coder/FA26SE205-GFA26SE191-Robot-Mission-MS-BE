@@ -57,6 +57,7 @@ public sealed class RobotService(IRobotRepository repository) : IRobotService
                 IncidentCode    = r.IncidentCode,
                 IncidentType    = r.IncidentType,
                 IncidentPhase   = r.IncidentPhase is { } phase ? DatabaseNames.Of(phase) : null,
+                Note            = r.Note,
             })
             .ToList();
 

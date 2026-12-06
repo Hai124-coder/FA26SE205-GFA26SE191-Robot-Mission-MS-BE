@@ -21,4 +21,5 @@ public sealed record RobotTypeResponse(
 )
 {
     public string PayloadUnit { get; init; } = "kg";
+    public string? HomeLabel { get; init; }
 }

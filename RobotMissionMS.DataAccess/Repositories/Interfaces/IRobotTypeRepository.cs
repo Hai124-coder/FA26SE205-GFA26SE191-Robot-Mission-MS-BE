@@ -55,4 +55,5 @@ public sealed record RobotTypeRow(
 )
 {
     public string PayloadUnit { get; init; } = "kg";
+    public string? HomeLabel { get; init; }
 }

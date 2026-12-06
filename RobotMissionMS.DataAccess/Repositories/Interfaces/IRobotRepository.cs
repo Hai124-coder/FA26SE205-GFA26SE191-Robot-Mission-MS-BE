@@ -196,7 +196,8 @@ public sealed record RobotListRow(
     bool      AwaitingFirstConnection,
     string?   IncidentCode = null,
     string?   IncidentType = null,
-    IncidentPhase? IncidentPhase = null
+    IncidentPhase? IncidentPhase = null,
+    string?   Note = null
 );
 
 public sealed record RobotDetailRow(

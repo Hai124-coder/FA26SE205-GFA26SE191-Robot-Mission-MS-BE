@@ -35,7 +35,7 @@ public static class FrontendRobotMapper
         var height = catalog.MapHeights.TryGetValue(robot.Floor, out var value) ? value : FrontendMapScale.DefaultHeightM;
         var battery = synced?.Battery ?? robot.Battery;
         var state = DisplayState(robot, synced);
-        var display = connected ? state : "offline";
+        var display = connected || state == "waiting" ? state : "offline";
         var (label, tone) = StatePresentation(display);
         var waiting = connected ? Await(synced, catalog) : null;
         return new FrontendRobot(robot.RobotCode, robot.Type, robot.TypeName, Color(robot.Type), robot.Floor,
@@ -45,7 +45,7 @@ public static class FrontendRobotMapper
             robot.SuspendRequested || state == "suspended", display == "charging" ? robot.HomeCode : null, false,
             robot.ActiveTripCode, Activity(robot, synced, display, waiting, catalog), waiting,
             FrontendIncidentMapper.ToFrontendRobotIncident(robot.IncidentCode, robot.IncidentType, robot.IncidentPhase), null,
-            synced?.NextNodeId, synced?.AtStopSeq, live?.State is null ? robot.LastHeartbeatAt : live.LastSeenAt);
+            synced?.NextNodeId, synced?.AtStopSeq, live?.State is null ? robot.LastHeartbeatAt : live.LastSeenAt, robot.Note);
     }
 
     /// <summary>MAINTENANCE and INACTIVE are decisions of people and only known to the database; the rest is what the robot does now.</summary>

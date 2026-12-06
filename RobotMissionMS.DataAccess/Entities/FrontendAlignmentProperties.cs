@@ -24,6 +24,8 @@ public partial class RobotType
     public string PayloadUnit { get; set; } = "kg";
     public int? SlotLiters { get; set; }
     public int SortOrder { get; set; } = 1000;
+    /// <summary>Where robots of this type rest and charge (migration 028).</summary>
+    public string? HomeLabel { get; set; }
 }
 
 public partial class Item

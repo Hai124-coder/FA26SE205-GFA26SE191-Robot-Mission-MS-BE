@@ -137,7 +137,7 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
     public async Task The_charge_button_sends_charge_to_the_robot()
     {
         var robot = await RobotAsync("SUP-01");
-        Assert.Equal(204, (await oper.PostAsync($"/robots/{robot.Id}/charge")).Status);
+        Assert.Equal(200, (await oper.PostAsync("/robots/SUP-01/charge")).Status);
         Assert.Equal(["CHARGE"], await CommandsAsync("SUP-01"));
         Assert.Equal(RobotState.Charging, (await RobotAsync("SUP-01")).State);
         await FollowAsync(robot.Id, "IDLE", 90);

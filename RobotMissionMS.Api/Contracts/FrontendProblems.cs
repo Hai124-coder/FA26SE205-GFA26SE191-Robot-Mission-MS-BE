@@ -8,6 +8,7 @@ using RobotMissionMS.Business.Features.Maps.Services;
 using RobotMissionMS.Business.Features.Incidents.Services;
 using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.Business.Features.Requests.Services;
+using RobotMissionMS.Business.Features.Robots.Services;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.Users.Services;
 
@@ -287,6 +288,56 @@ public static class FrontendProblems
             { Extensions = new Dictionary<string, object?> { ["references"] = result.Details } },
         _ => throw new ArgumentOutOfRangeException(nameof(result))
     };
+
+    public static readonly FrontendProblem RobotNotFound = new(404, "ROBOTS_NOT_FOUND", "Robot không còn trong đội");
+
+    /// <summary>saveRobot, suspendRobot, resumeRobot, retireRobot, rCharge, rMaint, rBack and saveRtype of engine.js.</summary>
+    public static FrontendProblem From<T>(RobotWriteResult<T> result) where T : class
+    {
+        var a = result.Args;
+        string Arg(int index) => index < a.Count ? a[index] : string.Empty;
+        return result.Error switch
+        {
+            RobotError.InvalidRequest => Validation,
+            RobotError.NotFound => RobotNotFound,
+            RobotError.TypeNotFound => new(404, "ROBOT_TYPES_NOT_FOUND", "Loại robot không còn tồn tại"),
+            RobotError.FloorNotFound => FloorNotFound,
+            RobotError.CodeInvalid => new(400, "VALIDATION", "Mã robot gồm 2 đến 20 ký tự: chữ, số, gạch ngang (VD: MED-04)"),
+            RobotError.CodeTaken => new(409, "ROBOTS_DUPLICATE_CODE", "Mã robot đã tồn tại"),
+            RobotError.CodeRetired => new(409, "ROBOTS_CODE_RETIRED", "Mã này thuộc một robot đã xoá. Dùng mã khác để lịch sử không bị lẫn."),
+            RobotError.HomeInvalid => new(400, "ROBOTS_HOME_INVALID", $"Chọn điểm “{Arg(0)}” của tầng {Arg(1)}"),
+            RobotError.NoteTooLong => new(400, "VALIDATION", $"Ghi chú tối đa {RobotAdminService.NoteMaxLength} ký tự"),
+            RobotError.HasHistory => new(409, "ROBOTS_HAS_HISTORY",
+                "Robot đã có lịch sử vận hành nên không đổi loại và tầng (BR-29). Cần chuyển tầng thì xoá rồi đăng ký lại."),
+            RobotError.InUse => new(409, "ROBOTS_IN_USE", $"Chưa xoá được {Arg(0)}: {string.Join(", ", a.Skip(1))}")
+                { Extensions = new Dictionary<string, object?> { ["references"] = a.Skip(1).ToList() } },
+            RobotError.OpenIncident => new(409, "ROBOTS_OPEN_INCIDENT", $"{Arg(0)} đang có sự cố chưa xử lý. Operator cần xử lý trước khi tạm ngưng."),
+            RobotError.AlreadySuspended => new(409, "ROBOTS_ALREADY_SUSPENDED", $"{Arg(0)} đang tạm ngưng"),
+            RobotError.InMaintenanceSuspend => new(409, "ROBOTS_IN_MAINTENANCE", $"{Arg(0)} đang bảo trì. Operator đưa về hoạt động trước khi tạm ngưng."),
+            RobotError.NotSuspended => new(409, "ROBOTS_NOT_SUSPENDED", $"{Arg(0)} không ở trạng thái tạm ngưng"),
+            RobotError.Suspended => new(409, "ROBOTS_SUSPENDED", $"{Arg(0)} đang tạm ngưng"),
+            RobotError.SuspendedBack => new(409, "ROBOTS_SUSPENDED", $"{Arg(0)} đang tạm ngưng, Administrator kích hoạt lại trước"),
+            RobotError.OnTrip => new(409, "ROBOTS_ON_ACTIVE_TRIP", $"{Arg(0)} đang có chuyến. Xử lý qua sự cố để không mất nhiệm vụ."),
+            RobotError.AlreadyInMaintenance => new(409, "ROBOTS_ALREADY_IN_MAINTENANCE", $"{Arg(0)} đang bảo trì"),
+            RobotError.NotInMaintenance => new(409, "ROBOTS_NOT_IN_MAINTENANCE", $"{Arg(0)} không ở trạng thái bảo trì hoặc báo lỗi"),
+            RobotError.Offline => new(409, "ROBOTS_OFFLINE", $"{Arg(0)} đang mất kết nối"),
+            RobotError.Waiting => new(409, "ROBOTS_WAITING", $"{Arg(0)} chưa gửi trạng thái đầu tiên"),
+            RobotError.TypeNameRequired => new(400, "VALIDATION", "Nhập tên loại robot"),
+            RobotError.TypeHomeRequired => new(400, "VALIDATION", "Nhập tên nơi robot về nghỉ và sạc"),
+            RobotError.TypeNameTaken => new(409, "ROBOT_TYPES_DUPLICATE_NAME", "Đã có loại robot trùng tên"),
+            RobotError.TypeSpeedInvalid => new(400, "VALIDATION", "Tốc độ phải từ 0,1 đến 3 m/s"),
+            RobotError.TypeSlotsInvalid => new(400, "VALIDATION", "Số ngăn phải là số nguyên từ 1 đến 12"),
+            RobotError.TypeSlotsInUse => new(409, "ROBOT_TYPES_SLOTS_IN_USE", $"{Arg(0)} đang chở hàng ở {Arg(1)} ngăn, lớn hơn {Arg(2)} ngăn. Đợi chuyến xong rồi giảm."),
+            RobotError.TypePlanOverSlots => new(409, "ROBOT_TYPES_SLOTS_IN_USE", "Kế hoạch đang chờ phát lệnh có chuyến vượt số ngăn mới. Phát lệnh hoặc lập lại kế hoạch trước."),
+            RobotError.TypePayloadInvalid => new(400, "VALIDATION", "Tải trọng phải từ 1 đến 200"),
+            RobotError.TypeSlotKgInvalid => new(400, "VALIDATION", "Tải mỗi ngăn phải từ 0,5 đến 50 kg"),
+            RobotError.TypePayloadExceeded => new(400, "ROBOT_TYPES_PAYLOAD_EXCEEDED",
+                $"{Arg(0)} ngăn × {Arg(1)} kg = {Arg(2)} kg, vượt tải trọng {Arg(3)} kg. Tăng tải trọng, giảm số ngăn hoặc giảm tải mỗi ngăn."),
+            RobotError.TypeItemOverSlot => new(409, "ROBOT_TYPES_ITEM_OVER_SLOT",
+                $"{Arg(0)}: {Arg(1)} {Arg(2)} × {Arg(3)} = {Arg(4)}, vượt {Arg(5)} kg mỗi ngăn. Giảm sức chứa của mặt hàng trước."),
+            _ => throw new ArgumentOutOfRangeException(nameof(result))
+        };
+    }
 
     public static FrontendProblem From(UpdateChargingStationResult result, int ports) => result.Error switch
     {

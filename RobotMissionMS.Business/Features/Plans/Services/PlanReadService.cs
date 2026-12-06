@@ -233,7 +233,7 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
         return new TripBoardItemResponse
         {
             Id = trip.Id, TripCode = trip.TripCode, Kind = Code(trip.Kind), RobotCode = trip.Robot.RobotCode, Status = Code(trip.Status), Slots = trip.Robot.RobotType.Slots,
-            PickedUp = pickedUp, OnboardKg = trip.Missions.Where(value => value.OnboardSince is not null).Sum(value => value.WeightKgSnapshot ?? 0),
+            StartedAt = Offset(trip.DispatchedAt ?? trip.StartedAt), PickedUp = pickedUp, OnboardKg = trip.Missions.Where(value => value.OnboardSince is not null).Sum(value => value.WeightKgSnapshot ?? 0),
             Stops = stops.Select(stop => new TripBoardStopResponse
             {
                 Sequence = stop.Seq, Action = Code(stop.Action), LocationName = stop.Location.Name, Done = stop.Status is TripStopStatus.Done or TripStopStatus.Skipped,

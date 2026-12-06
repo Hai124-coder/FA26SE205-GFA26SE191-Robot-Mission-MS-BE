@@ -9,6 +9,7 @@ internal static class FrontendAlignmentModelBuilderExtensions
     public static void ConfigureFrontendAlignment(this ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<RobotType>().Property(x => x.PayloadUnit).HasMaxLength(5).HasDefaultValueSql("'kg'::character varying");
+        modelBuilder.Entity<RobotType>().Property(x => x.HomeLabel).HasMaxLength(40);
         modelBuilder.Entity<Item>().Property(x => x.CapacityLimitNote).HasMaxLength(100);
         modelBuilder.Entity<MissionType>(entity =>
         {

@@ -63,13 +63,14 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
         robot.Battery = state.Battery;
         if (item.IsConnected && state.Status == "IDLE" && robot.DecommissionedAt is null)
         {
-            if (robot.SuspendRequestedAt is not null)
-                await db.SetRobotStateAfterWorkAsync(robot, ct);
-            else if (robot.AwaitingFirstConnection && robot.State == RobotState.Inactive && !await db.HasRobotWorkAsync(robot.Id, ct))
+            // A new robot suspended before its first state stays suspended once it connects.
+            if (robot.AwaitingFirstConnection && robot.State == RobotState.Inactive && !await db.HasRobotWorkAsync(robot.Id, ct))
             {
                 robot.AwaitingFirstConnection = false;
-                robot.State = RobotState.Available;
+                robot.State = robot.SuspendRequestedAt is null ? RobotState.Available : RobotState.Inactive;
             }
+            else if (robot.SuspendRequestedAt is not null)
+                await db.SetRobotStateAfterWorkAsync(robot, ct);
         }
         // The robot charges at its station (after a trip, or sent with CHARGE) and reports CHARGING, then IDLE.
         var charging = services.GetRequiredService<IChargingSessionService>();

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Options;
 using MQTTnet;
 using MQTTnet.Protocol;
+using RobotMissionMS.Business.Features.Robots.DTOs;
 
 namespace RobotMissionMS.Api.Mqtt;
 
@@ -80,21 +81,25 @@ public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, Rob
         if (result == RobotStateAcceptance.Stale) return;
         foreach (var item in derived) events.Enqueue(item);
         await live.PublishAsync(view!);
-        if (store.TakeInit(code) is { } robot) _ = Task.Run(() => SendInitAsync(code, robot.Battery, robot.State));
+        if (store.TakeInit(code) is { } robot) _ = Task.Run(() => SendInitAsync(code, robot.Battery, robot.State, Mode(robot)));
     }
 
-    // Initial-state rule (contracts/mqtt.md): battery and charging come from the database, position comes from the robot.
-    private async Task SendInitAsync(string code, int battery, string state)
+    // Initial-state rule (contracts/mqtt.md): battery, charging and mode come from the database, position comes from the robot.
+    private async Task SendInitAsync(string code, int battery, string state, string mode)
     {
         try
         {
             var payload = JsonSerializer.Serialize(new { commandId = Guid.NewGuid(), command = "INIT", issuedAt = DateTime.UtcNow,
-                battery, status = state == "CHARGING" ? "CHARGING" : "IDLE" });
+                battery, status = state == "CHARGING" ? "CHARGING" : "IDLE", mode });
             await commands.PublishAsync($"rmms/v1/{code}/command", payload, CancellationToken.None);
-            logger.LogInformation("Sent INIT to {RobotCode}: battery {Battery}, database state {State}.", code, battery, state);
+            logger.LogInformation("Sent INIT to {RobotCode}: battery {Battery}, database state {State}, mode {Mode}.", code, battery, state, mode);
         }
         catch (Exception exception) { logger.LogWarning(exception, "INIT for {RobotCode} could not be sent; it is repeated.", code); }
     }
+
+    // SUSPEND, ACTIVATE and MAINTENANCE are decided in the database; a robot that restarts learns them here.
+    private static string Mode(RobotListItemResponse robot) =>
+        robot.State == "MAINTENANCE" ? "MAINTENANCE" : robot.SuspendRequested || (robot.State == "INACTIVE" && !robot.AwaitingFirstConnection) ? "SUSPENDED" : "ACTIVE";
 
     private void HandleEvent(string code, string payload)
     {

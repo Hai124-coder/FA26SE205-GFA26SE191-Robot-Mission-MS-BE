@@ -190,9 +190,9 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
             (await db.Robots.SingleAsync(robot => robot.Id == robotId)).State,
             (await db.ChargingSessions.OrderByDescending(session => session.QueuedAt).FirstAsync(session => session.RobotId == robotId)).Status));
 
-        Assert.Equal(204, (await oper.PostAsync($"/robots/{robotId}/charge")).Status);
+        Assert.Equal(200, (await oper.PostAsync("/robots/MED-01/charge")).Status);
         Assert.Equal((RobotState.Charging, ChargingSessionStatus.Queued), await StateAsync());
-        (await oper.PostAsync($"/robots/{robotId}/charge")).IsProblem(409, "ROBOT_CHARGING_SESSION_IN_PROGRESS", "Robot đang có lượt sạc");
+        (await oper.PostAsync("/robots/MED-01/charge")).IsProblem(409, "ROBOT_CHARGING_SESSION_IN_PROGRESS", "Robot đang có lượt sạc");
         Assert.False(await Report("CHARGING", 40));
         Assert.Equal((RobotState.Charging, ChargingSessionStatus.Charging), await StateAsync());
         Assert.True(await Report("IDLE", 95));
@@ -200,7 +200,7 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(95, (await DbAsync(db => db.Robots.SingleAsync(robot => robot.Id == robotId))).Battery);
 
         // Sent with CHARGE: IDLE or RETURNING before the station does not end the session (contracts/mqtt.md v0.9).
-        Assert.Equal(204, (await oper.PostAsync($"/robots/{robotId}/charge")).Status);
+        Assert.Equal(200, (await oper.PostAsync("/robots/MED-01/charge")).Status);
         Assert.Equal("CHARGE", await DbAsync(db => db.RobotCommandOutbox.Where(command => command.RobotId == robotId).OrderByDescending(command => command.CreatedAt).Select(command => command.CommandType).FirstAsync()));
         Assert.False(await Report("IDLE", 96));
         Assert.False(await Report("RETURNING", 96));
@@ -209,7 +209,7 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
         Assert.True(await Report("IDLE", 96));
         Assert.Equal((RobotState.Available, ChargingSessionStatus.Completed), await StateAsync());
 
-        Assert.Equal(204, (await oper.PostAsync($"/robots/{robotId}/charge")).Status);
+        Assert.Equal(200, (await oper.PostAsync("/robots/MED-01/charge")).Status);
         Assert.True(await Report("MOVING", 96));
         Assert.Equal((RobotState.Available, ChargingSessionStatus.Interrupted), await StateAsync());
         Assert.False(await Report("IDLE", 96));

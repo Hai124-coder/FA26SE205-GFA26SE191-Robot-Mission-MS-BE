@@ -24,7 +24,7 @@ public sealed class RobotTypeService(IRobotTypeRepository repository) : IRobotTy
                 r.MaxLoadPerSlotKg,
                 r.MaxPayloadKg,
                 r.SpeedMs,
-                r.HomeStationType) { PayloadUnit = r.PayloadUnit })
+                r.HomeStationType) { PayloadUnit = r.PayloadUnit, HomeLabel = r.HomeLabel })
             .ToList();
     }
 

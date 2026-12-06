@@ -26,7 +26,7 @@ public sealed class RobotTypeRepository(RobotMissionDbContext db) : IRobotTypeRe
                 rt.MaxLoadPerSlotKg,
                 rt.MaxPayloadKg,
                 rt.SpeedMs,
-                rt.HomeStationType) { PayloadUnit = rt.PayloadUnit })
+                rt.HomeStationType) { PayloadUnit = rt.PayloadUnit, HomeLabel = rt.HomeLabel })
             .ToListAsync(cancellationToken);
     }
 
@@ -47,7 +47,7 @@ public sealed class RobotTypeRepository(RobotMissionDbContext db) : IRobotTypeRe
                 rt.MaxLoadPerSlotKg,
                 rt.MaxPayloadKg,
                 rt.SpeedMs,
-                rt.HomeStationType) { PayloadUnit = rt.PayloadUnit })
+                rt.HomeStationType) { PayloadUnit = rt.PayloadUnit, HomeLabel = rt.HomeLabel })
             .SingleOrDefaultAsync(cancellationToken);
 
     public async Task<bool> CanSetSlotsAsync(Guid id, int slots, CancellationToken cancellationToken = default)

@@ -22,6 +22,7 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
             from robot in db.Robots.AsNoTracking()
             join zone     in db.Zones.AsNoTracking()      on robot.ZoneId      equals zone.Id
             join robType  in db.RobotTypes.AsNoTracking() on robot.RobotTypeId equals robType.Id
+            where robot.DecommissionedAt == null
             select new
             {
                 robot.Id,
@@ -42,6 +43,7 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
                 robType.Slots,
                 SuspendRequested = robot.SuspendRequestedAt != null,
                 robot.AwaitingFirstConnection,
+                robot.Note,
                 ActiveTripCode = db.Trips.AsNoTracking()
                     .Where(t => t.RobotId == robot.Id && activeTripStatuses.Contains(t.Status))
                     .Select(t => (string?)t.TripCode)
@@ -91,7 +93,8 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
             r.AwaitingFirstConnection,
             r.Incident?.AlertCode,
             r.Incident?.AlertType,
-            r.Incident?.Phase
+            r.Incident?.Phase,
+            r.Note
         )).ToList();
     }
 

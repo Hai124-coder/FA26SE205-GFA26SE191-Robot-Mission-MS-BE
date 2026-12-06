@@ -138,8 +138,8 @@ public static class FrontendOperationsContracts
 
     private static object? Due(PlanDueResponse? due) => due is null ? null : new { late = due.Late, minutes = due.Minutes };
     // tItem() of engine.js.
-    private static string ItemText(string? name, int? quantity, string? unit) => name is null ? string.Empty : $"{name} × {quantity} {unit}".Trim();
-    private static string StopKind(string action) => action switch { "PICKUP" => "pickup", "DROP" => "drop", "RETURN" => "return", _ => "visit" };
+    internal static string ItemText(string? name, int? quantity, string? unit) => name is null ? string.Empty : $"{name} × {quantity} {unit}".Trim();
+    internal static string StopKind(string action) => action switch { "PICKUP" => "pickup", "DROP" => "drop", "RETURN" => "return", _ => "visit" };
     private static string StopLabel(string kind, string tripKind) => kind switch
     {
         "pickup" => "Lấy hàng", "drop" => "Giao", "return" => "Mang hàng về", _ => tripKind is "WASTE" or "CLEAN" ? KindName(tripKind) : "Đi qua"

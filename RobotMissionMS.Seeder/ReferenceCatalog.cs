@@ -10,14 +10,14 @@ internal static class ReferenceCatalog
     internal const string Marker = "RMMS reference seed v2; values from frontend engine.js.";
 
     internal sealed record RobotTypeSpec(string Code, string Name, int Slots, string ColorHex, string Description, int? LengthCm,
-        int? WidthCm, int? HeightCm, int? SlotLiters, decimal? SlotKg, decimal Payload, string PayloadUnit, decimal Speed, string StationType);
+        int? WidthCm, int? HeightCm, int? SlotLiters, decimal? SlotKg, decimal Payload, string PayloadUnit, decimal Speed, string StationType, string HomeLabel);
 
     internal static readonly RobotTypeSpec[] RobotTypes =
     [
-        new("MED_CART", "Xe thuốc", 4, "#2563EB", "Giao thuốc và chở mẫu xét nghiệm", 40, 30, 20, 24, 5m, 20m, "kg", 1.0m, "STANDARD"),
-        new("SUPPLY_CART", "Xe vật tư", 3, "#16A34A", "Giao vật tư y tế", 60, 40, 30, 72, 10m, 30m, "kg", 0.7m, "STANDARD"),
-        new("WASTE_CART", "Xe gom rác", 0, "#D97706", "Gom rác theo lịch, không gom đồ vải bẩn", null, null, null, null, null, 40m, "kg", 0.7m, "STANDARD"),
-        new("CLEAN_BOT", "Robot lau hành lang", 0, "#9333EA", "Lau hành lang theo lịch", null, null, null, null, null, 12m, "L", 0.5m, "CLEAN")
+        new("MED_CART", "Xe thuốc", 4, "#2563EB", "Giao thuốc và chở mẫu xét nghiệm", 40, 30, 20, 24, 5m, 20m, "kg", 1.0m, "STANDARD", "Phòng thuốc"),
+        new("SUPPLY_CART", "Xe vật tư", 3, "#16A34A", "Giao vật tư y tế", 60, 40, 30, 72, 10m, 30m, "kg", 0.7m, "STANDARD", "Kho vật tư"),
+        new("WASTE_CART", "Xe gom rác", 0, "#D97706", "Gom rác theo lịch, không gom đồ vải bẩn", null, null, null, null, null, 40m, "kg", 0.7m, "STANDARD", "Trạm rác"),
+        new("CLEAN_BOT", "Robot lau hành lang", 0, "#9333EA", "Lau hành lang theo lịch", null, null, null, null, null, 12m, "L", 0.5m, "CLEAN", "Trạm CLEAN cuối hành lang")
     ];
 
     internal sealed record MissionTypeSpec(string Code, string Name, string Robot, LocationKind? Pickup, int WaitSeconds, string Description);

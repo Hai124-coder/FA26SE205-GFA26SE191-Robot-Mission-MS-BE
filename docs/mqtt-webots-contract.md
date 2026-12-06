@@ -2,7 +2,7 @@
 
 ## 1. Mục đích và phạm vi
 
-> **Chuẩn là `contracts/mqtt.md` v1.0 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
+> **Chuẩn là `contracts/mqtt.md` v1.1 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
 > và phải khớp với chuẩn. Thư mục `webots/` trong repo này chỉ để tham khảo.
 
 Tài liệu này mô tả hợp đồng giữa backend RMMS, broker MQTT và controller Webots. Nó cụ thể hóa phần MQTT trong
@@ -135,7 +135,8 @@ Payload hiện hỗ trợ:
 }
 ```
 
-`command` trên topic này là `STOP`, `RESUME`, `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT`, `RETURN`, `CHARGE`, `SKIP` (qua outbox, có thêm `robotId`) hoặc
+`command` trên topic này là `STOP`, `RESUME`, `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT`, `RETURN`, `CHARGE`, `SKIP`, `SUSPEND`, `ACTIVATE`,
+`MAINTENANCE` (qua outbox, có thêm `robotId`) hoặc
 `INIT` (backend gửi thẳng, không qua outbox). `BUTTON` do y tá giả trong Webots gửi, backend không gửi. Robot xử lý `CANCEL`, `CONFIRM`, `EXTEND`, `FAULT` giống hệt trên topic `order`; backend gửi
 trên `command` để có `commandId` chống lặp (v0.7).
 
@@ -145,7 +146,12 @@ trên `command` để có `commandId` chống lặp (v0.7).
 - `CONFIRM`: thôi chờ cảm biến ở điểm dừng, đi tiếp (`STOP_DONE` với `by: OPERATOR`).
 - `EXTEND` + `seconds`: sau khi hết giờ chờ, chờ thêm.
 - `FAULT` + `fault` (`OFFLINE` kèm `seconds`, `BATTERY` kèm `value`): chỉ dùng khi demo, do `/dev/scenarios` gửi.
-- `INIT`: trạng thái đầu, xem mục 6.
+- `INIT`: trạng thái đầu, xem mục 6. Có `mode` (v1.1): `ACTIVE`, `SUSPENDED`, `MAINTENANCE` theo database.
+- `SUSPEND` (v1.1): `POST /robots/{code}/suspend`. Robot làm nốt chuyến đang có rồi về trạm, không nhận `order` mới.
+- `MAINTENANCE` (v1.1): `POST /robots/{code}/maintenance` (chỉ khi robot không có chuyến). Robot bỏ lệnh, thôi sạc, đứng yên `IDLE`.
+- `ACTIVATE` (v1.1): `POST /robots/{code}/resume` và `back-to-service`. Robot nhận `order` lại; đang `ERROR` thì về `IDLE`, xoá lỗi.
+  Cả ba chỉ ghi khi robot đang kết nối (`RobotAdminService.Command`); robot mất kết nối nhận lại qua `mode` của `INIT`. Script 028 nới
+  CHECK `RobotCommandOutbox_CommandType_check` cho `SUSPEND`, `ACTIVATE`.
 - `CHARGE` (v0.9): bỏ lệnh đang dở, xoá lỗi, về trạm nhà (`RETURNING`), tới trạm luôn chuyển `CHARGING` dù pin đã cao. Nút Sạc
   (`POST /robots/{id}/charge`) và sự cố "giao tay xong, robot về sạc" / "Gửi robot về trạm sạc" ghi lệnh này cùng transaction với
   phiên sạc QUEUED, sau `CANCEL`. Robot giữ `CHARGING` trong DB suốt đường về; phiên QUEUED có lệnh CHARGE bỏ qua `IDLE`,
@@ -163,10 +169,8 @@ gửi theo thứ tự (`NextAttemptAt` tăng dần), ví dụ `STOP` trước `C
 - `commandId` phải là UUID. Controller chỉ xử lý một lần trong cửa sổ các ID
   gần nhất.
 
-Endpoint `POST /api/v1/robots/{id}/commands` là endpoint kiểm thử/điều khiển
-khẩn cấp hiện có trong code. Các endpoint nghiệp vụ `suspend`, `resume`,
-`maintenance` trong API updated cần được nối với command contract
-này hoặc được đặc tả riêng trước khi dùng cho Webots. `charge` gửi `CHARGE` (phiên 6c).
+Endpoint `POST /api/v1/robots/{code}/commands` là endpoint kiểm thử/điều khiển khẩn cấp (`STOP`, `RESUME`). `suspend`, `resume`,
+`maintenance`, `back-to-service` gửi `SUSPEND`, `ACTIVATE`, `MAINTENANCE` (phiên 7b); `charge` gửi `CHARGE` (phiên 6c).
 
 Giao chắc chắn (v0.9, `contracts/mqtt.md` 2e): robot trả `COMMAND_DONE {command, commandId}` cho **mọi** lệnh có `commandId`
 (order là `ORDER`), kể cả khi nhận trùng. `RobotEventWorker` đặt dòng outbox `DELIVERED` (`DeliveredAt`) theo `commandId` và đúng

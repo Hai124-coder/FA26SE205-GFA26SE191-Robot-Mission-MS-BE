@@ -14,6 +14,7 @@ public static class RobotServiceCollectionExtensions
         services.AddScoped<IRobotRepository, RobotRepository>();
         services.AddScoped<IRobotService, RobotService>();
         services.AddScoped<IRobotControlCommandService, RobotControlCommandService>();
+        services.AddScoped<IRobotAdminService, RobotAdminService>();
 
         return services;
     }
