@@ -18,6 +18,12 @@ public sealed class RobotConnectionMonitor(IServiceScopeFactory scopes, RobotLiv
     private static readonly TimeSpan SettingRefresh = TimeSpan.FromMinutes(1);
     private TimeSpan timeout = TimeSpan.FromSeconds(Math.Clamp(options.Value.HeartbeatTimeoutSeconds, 1, 300));
     private DateTime settingReadAt = DateTime.MinValue;
+    private volatile bool reload;
+
+    /// <summary>Called after the Admin saved the configuration: the next tick reads the heartbeat timeout again.</summary>
+    public void ReloadSettings() => reload = true;
+
+    public TimeSpan Timeout => timeout;
 
     public async Task TickAsync(CancellationToken ct)
     {
@@ -60,7 +66,8 @@ public sealed class RobotConnectionMonitor(IServiceScopeFactory scopes, RobotLiv
 
     private async Task RefreshTimeoutAsync(CancellationToken ct)
     {
-        if (store.Now - settingReadAt < SettingRefresh) return;
+        if (!reload && store.Now - settingReadAt < SettingRefresh) return;
+        reload = false;
         settingReadAt = store.Now;
         try
         {

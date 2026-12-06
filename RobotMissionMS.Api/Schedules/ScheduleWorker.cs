@@ -43,7 +43,7 @@ public sealed class ScheduleWorker(IServiceScopeFactory scopes, TimeProvider clo
         var schedules = await db.MissionSchedules
             .Include(x => x.MissionType)
             .Include(x => x.MissionScheduleStops).ThenInclude(x => x.Location)
-            .Where(x => x.IsActive && x.DeletedAt == null && x.DaysOfWeek.Contains(weekday) && x.RunTime <= time)
+            .Where(x => x.IsActive && x.MissionType.IsActive && x.DeletedAt == null && x.DaysOfWeek.Contains(weekday) && x.RunTime <= time)
             .ToListAsync(ct);
 
         foreach (var schedule in schedules)

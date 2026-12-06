@@ -8,4 +8,5 @@ public interface IActivityLogService
     /// <summary>Latest lines of the operation feed. Without a floor: every floor.</summary>
     Task<IReadOnlyList<OperationEventResponse>> GetEventsAsync(string? floor, DateTime? since, CancellationToken cancellationToken = default);
     Task<ActivityLogExport> ExportAsync(ActivityLogQuery query, CancellationToken cancellationToken = default);
+    Task<ActivityLogFacets> GetFacetsAsync(CancellationToken cancellationToken = default);
 }

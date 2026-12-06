@@ -1,58 +1,45 @@
-using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Api.Authorization;
-using RobotMissionMS.Business.Common.DTOs;
+using RobotMissionMS.Api.Contracts;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.ActivityLogs.DTOs;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
 
 namespace RobotMissionMS.Api.Controllers;
 
+/// <summary>SC-07 Nhật ký: newest first, filtered on the server by who, action label and free text.</summary>
 [ApiController]
 [Route("api/v1/logs")]
 [Authorize(Policy = AuthPolicies.SupervisorOrAdmin)]
-public sealed class LogsController(IActivityLogService logs) : ControllerBase
+public sealed class LogsController(IActivityLogService logs, TimeProvider clock) : ControllerBase
 {
     [HttpGet]
-    [ProducesResponseType(typeof(PagedResponse<ActivityLogEntryResponse>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<PagedResponse<ActivityLogEntryResponse>>> List([FromQuery] ActivityLogQuery query, CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(FrontendLogsResponse), StatusCodes.Status200OK)]
+    public async Task<IActionResult> List([FromQuery] FrontendLogQuery query, CancellationToken cancellationToken)
     {
-        var result = await logs.GetAsync(query, cancellationToken);
-        return result.IsSuccess ? Ok(result.Response) : Failure(result.Error!.Value);
+        var result = await logs.GetAsync(query.ToQuery(), cancellationToken);
+        if (!result.IsSuccess) return Failure(result.Error!.Value).ToResult();
+        var page = result.Response!;
+        return Ok(page.Items.ToFrontendLogs(page.Page, page.PageSize, page.Total, await logs.GetFacetsAsync(cancellationToken)));
     }
 
+    /// <summary>The same lines as the screen, without the 300 limit, as a CSV that Excel opens.</summary>
     [HttpGet("export")]
     [Produces("text/csv")]
-    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> Export([FromQuery] ActivityLogQuery query, CancellationToken cancellationToken)
+    public async Task<IActionResult> Export([FromQuery] FrontendLogQuery query, CancellationToken cancellationToken)
     {
-        var result = await logs.ExportAsync(query, cancellationToken);
-        return result.IsSuccess
-            ? File(Csv(result.Items!), "text/csv; charset=utf-8", "activity-logs.csv")
-            : Failure(result.Error!.Value);
+        var result = await logs.ExportAsync(query.ToQuery(), cancellationToken);
+        if (!result.IsSuccess) return Failure(result.Error!.Value).ToResult();
+        var name = $"RMMS_nhat-ky_{VietnamTime.Local(clock.GetUtcNow().UtcDateTime):yyyyMMdd'-'HHmm}.csv";
+        return File(FrontendLogContractMapper.ToCsv(result.Items!.Select(item => item.ToFrontendLog())), "text/csv; charset=utf-8", name);
     }
 
-    private ActionResult Failure(ActivityLogQueryError error) => error switch
+    private static FrontendProblem Failure(ActivityLogQueryError error) => error switch
     {
-        ActivityLogQueryError.InvalidQuery => Problem(type: "ACTIVITY_LOG_INVALID_QUERY", statusCode: StatusCodes.Status400BadRequest),
-        ActivityLogQueryError.RangeTooLarge => Problem(type: "ACTIVITY_LOG_RANGE_TOO_LARGE", statusCode: StatusCodes.Status400BadRequest),
-        ActivityLogQueryError.ExportLimitExceeded => Problem(type: "LOG_EXPORT_LIMIT_EXCEEDED", statusCode: StatusCodes.Status409Conflict),
-        _ => throw new InvalidOperationException("Activity log service returned an invalid result.")
+        ActivityLogQueryError.InvalidQuery => new(400, "ACTIVITY_LOG_INVALID_QUERY", "Bộ lọc nhật ký không hợp lệ"),
+        ActivityLogQueryError.RangeTooLarge => new(400, "ACTIVITY_LOG_RANGE_TOO_LARGE", "Chỉ xem được nhật ký trong tối đa 93 ngày mỗi lần"),
+        ActivityLogQueryError.ExportLimitExceeded => new(409, "LOG_EXPORT_LIMIT_EXCEEDED", "Quá 50.000 dòng. Hãy lọc bớt rồi xuất lại."),
+        _ => throw new ArgumentOutOfRangeException(nameof(error))
     };
-
-    private static byte[] Csv(IEnumerable<ActivityLogEntryResponse> items)
-    {
-        var builder = new StringBuilder("id,timestamp,actor_id,username,full_name,action,target_object,message\n");
-        foreach (var item in items)
-            builder.Append(item.Id).Append(',').Append(item.Timestamp.ToString("O")).Append(',')
-                .Append(Text(item.Actor?.Id.ToString())).Append(',').Append(Text(item.Actor?.Username)).Append(',')
-                .Append(Text(item.Actor?.FullName)).Append(',').Append(Text(item.Action)).Append(',')
-                .Append(Text(item.TargetObject)).Append(',').Append(Text(item.Message)).Append('\n');
-        return new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes(builder.ToString());
-    }
-
-    private static string Text(string? value) => value is null ? string.Empty : $"\"{value.Replace("\"", "\"\"")}\"";
 }

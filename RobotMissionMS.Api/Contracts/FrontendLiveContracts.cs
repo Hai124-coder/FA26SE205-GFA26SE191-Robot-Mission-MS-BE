@@ -1,4 +1,5 @@
 using RobotMissionMS.Business.Common;
+using RobotMissionMS.Business.Features.Catalog.Services;
 using RobotMissionMS.Business.Features.Configuration.DTOs;
 using RobotMissionMS.Business.Features.ChargingStations.DTOs;
 using RobotMissionMS.Business.Features.Floors.DTOs;
@@ -13,15 +14,20 @@ namespace RobotMissionMS.Api.Contracts;
 
 // API-boundary projections consumed by the existing React live-map screens.
 // Business DTOs keep database-oriented names and IDs; these preserve the mock contract.
-public sealed record FrontendItemsResponse(IReadOnlyList<FrontendItem> Items, int MaxPerRow);
+public sealed record FrontendItemsResponse(IReadOnlyList<FrontendItem> Items, int MaxPerRow, string TemplateVersion);
 public sealed record FrontendItem(string Code, string Name, string MissionType, string Unit, string? Pack,
     decimal? Kg, int CapPerSlot, string? LimitedBy, decimal? FullSlotKg, int? SlotLoadPct);
 public sealed record FrontendMissionTypesResponse(IReadOnlyList<FrontendMissionType> Items);
 public sealed record FrontendMissionType(string Code, string Name, string Mode, string RobotType,
-    bool Enabled, int? ConfirmTimeout, string? Description);
+    bool Enabled, int? ConfirmTimeout, string? Description, string? PickupKind, IReadOnlyDictionary<string, string> Pickups,
+    IReadOnlyDictionary<string, FrontendLocationRef?> PickupOf, int Today);
+
+/// <summary>pickupOf() of engine.js on one floor.</summary>
+public sealed record FrontendLocationRef(string Code, string Name);
 public sealed record FrontendRobotTypesResponse(IReadOnlyList<FrontendRobotType> Items);
 public sealed record FrontendRobotType(string Code, string Name, string Color, int Slots, decimal? SlotKg,
-    string? SlotSize, decimal? Payload, string PayloadUnit, decimal? Speed, string? Description, string HomeLabel, string HomeKind, int RobotCount = 0);
+    string? SlotSize, decimal? Payload, string PayloadUnit, decimal? Speed, string? Description, string HomeLabel, string HomeKind, int RobotCount = 0,
+    decimal? SlotLiters = null);
 public sealed record FrontendFloorsResponse(IReadOnlyList<FrontendFloor> Items);
 public sealed record FrontendFloor(string Code, string Name, string ShortName, string? Description, string Mode = "NORMAL",
     bool HasBackground = false, FrontendFloorUsage? Usage = null);
@@ -68,17 +74,26 @@ public static class FrontendLiveContractMapper
         ["NORMAL"] = "Thường", ["HIGH"] = "Cao", ["URGENT"] = "Khẩn"
     };
 
-    public static FrontendItemsResponse ToFrontendItems(this IReadOnlyList<ItemResponse> items) => new(
-        items.Where(item => item.IsActive).Select(item => new FrontendItem(item.Code, item.Name, item.MissionType,
-            item.Unit, item.Packaging, item.KgPerUnit, item.MaxQtyPerSlot, item.CapacityLimitNote ?? LimitReason(item.CapacityLimitReason),
-            item.KgPerUnit is { } kg ? Math.Round(kg * item.MaxQtyPerSlot, 2) : null,
-            item.MaxLoadPerSlotKg is > 0 && item.KgPerUnit is { } load
-                ? (int)Math.Round(load * item.MaxQtyPerSlot / item.MaxLoadPerSlotKg.Value * 100m, MidpointRounding.AwayFromZero) : null)).ToList(),
-        RequestRowRules.MaxQuantityPerRow);
+    public static FrontendItemsResponse ToFrontendItems(this IReadOnlyList<ItemResponse> items, string templateVersion) => new(
+        items.Where(item => item.IsActive).Select(ToFrontendItem).ToList(), RequestRowRules.MaxQuantityPerRow, templateVersion);
 
-    public static FrontendMissionTypesResponse ToFrontendMissionTypes(this IReadOnlyList<MissionTypeResponse> types) => new(
-        types.Select(type => new FrontendMissionType(type.Code, type.Name, type.Mode, type.RobotType, type.IsActive,
-            type.WaitTimeoutSeconds == 0 ? null : type.WaitTimeoutSeconds, type.Description)).ToList());
+    public static FrontendItem ToFrontendItem(this ItemResponse item) => new(item.Code, item.Name, item.MissionType,
+        item.Unit, item.Packaging, item.KgPerUnit, item.MaxQtyPerSlot, item.CapacityLimitNote ?? LimitReason(item.CapacityLimitReason),
+        item.KgPerUnit is { } kg ? Math.Round(kg * item.MaxQtyPerSlot, 2) : null,
+        item.MaxLoadPerSlotKg is > 0 && item.KgPerUnit is { } load
+            ? (int)Math.Round(load * item.MaxQtyPerSlot / item.MaxLoadPerSlotKg.Value * 100m, MidpointRounding.AwayFromZero) : null);
+
+    public static FrontendMissionTypesResponse ToFrontendMissionTypes(this IReadOnlyList<MissionTypeResponse> types,
+        IReadOnlyDictionary<string, MissionTypeUsage> usage) => new(types.Select(type => type.ToFrontendMissionType(usage.GetValueOrDefault(type.Code))).ToList());
+
+    /// <summary>MTYPE of engine.js: pickups are the floors with a chosen pickup, pickupOf where the type picks up now, today its tasks created today.</summary>
+    public static FrontendMissionType ToFrontendMissionType(this MissionTypeResponse type, MissionTypeUsage? usage) => new(type.Code, type.Name, type.Mode,
+        type.RobotType, type.IsActive, type.Mode == "BATCH" && type.WaitTimeoutSeconds > 0 ? type.WaitTimeoutSeconds : null, type.Description,
+        type.Mode == "BATCH" ? type.PickupKind : null,
+        type.PickupLocations.ToDictionary(pickup => pickup.Floor, pickup => pickup.LocationCode),
+        (usage?.PickupOf ?? new Dictionary<string, LocationRef?>()).ToDictionary(pair => pair.Key,
+            pair => pair.Value is { } at ? new FrontendLocationRef(at.Code, at.Name) : null),
+        usage?.Today ?? 0);
 
     public static FrontendRobotTypesResponse ToFrontendRobotTypes(this IReadOnlyList<RobotTypeResponse> types, IReadOnlyDictionary<string, int>? counts = null) => new(
         types.Select(type => type.ToFrontendRobotType(counts?.GetValueOrDefault(type.TypeCode) ?? 0)).ToList());
@@ -86,7 +101,8 @@ public static class FrontendLiveContractMapper
     /// <summary>RTYPE of engine.js; homeKind is the location kind a robot of this type rests at.</summary>
     public static FrontendRobotType ToFrontendRobotType(this RobotTypeResponse type, int robotCount) => new(type.TypeCode, type.Name,
         FrontendRobotMapper.Color(type.TypeCode), type.Slots, type.MaxLoadPerSlotKg, SlotSize(type), type.MaxPayloadKg, type.PayloadUnit, type.SpeedMs,
-        type.Description, type.HomeLabel ?? type.Name, type.HomeStationType == "CLEAN" ? "CLEAN_STATION" : "CHARGER", robotCount);
+        type.Description, type.HomeLabel ?? type.Name, type.HomeStationType == "CLEAN" ? "CLEAN_STATION" : "CHARGER", robotCount,
+        type.SlotLengthCm is { } length && type.SlotWidthCm is { } width && type.SlotHeightCm is { } height ? Math.Round(length * width * height / 1000m, 1) : null);
 
     public static FrontendFloorsResponse ToFrontendFloors(this IReadOnlyList<FloorResponse> floors, bool withUsage = false) => new(
         floors.Where(floor => floor.IsActive).Select(floor => floor.ToFrontendFloor(withUsage)).ToList());

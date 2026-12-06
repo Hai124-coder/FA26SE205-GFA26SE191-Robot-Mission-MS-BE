@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using RobotMissionMS.Business.Features.Auth.Services;
+using RobotMissionMS.Business.Features.Catalog.Services;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
 using RobotMissionMS.Business.Features.ChargingStations.Services;
 using RobotMissionMS.Business.Features.Floors.Services;
@@ -335,6 +336,45 @@ public static class FrontendProblems
                 $"{Arg(0)} ngăn × {Arg(1)} kg = {Arg(2)} kg, vượt tải trọng {Arg(3)} kg. Tăng tải trọng, giảm số ngăn hoặc giảm tải mỗi ngăn."),
             RobotError.TypeItemOverSlot => new(409, "ROBOT_TYPES_ITEM_OVER_SLOT",
                 $"{Arg(0)}: {Arg(1)} {Arg(2)} × {Arg(3)} = {Arg(4)}, vượt {Arg(5)} kg mỗi ngăn. Giảm sức chứa của mặt hàng trước."),
+            _ => throw new ArgumentOutOfRangeException(nameof(result))
+        };
+    }
+
+    /// <summary>saveItem, saveMtype, mtypeToggle and saveCfg of engine.js, same words as the mock.</summary>
+    public static FrontendProblem From<T>(CatalogWriteResult<T> result) where T : class
+    {
+        var a = result.Args;
+        string Arg(int index) => index < a.Count ? a[index] : string.Empty;
+        return result.Error switch
+        {
+            CatalogError.InvalidRequest => Validation,
+            CatalogError.ItemNotFound => new(404, "ITEMS_NOT_FOUND", "Mặt hàng không còn tồn tại"),
+            CatalogError.ItemCodeInvalid => new(400, "VALIDATION", "Mã mặt hàng gồm 2 đến 20 ký tự: chữ, số, gạch dưới hoặc gạch ngang (VD: TH-PARA)"),
+            CatalogError.ItemCodeTaken => new(409, "ITEMS_DUPLICATE_CODE", "Mã mặt hàng đã tồn tại"),
+            CatalogError.ItemTypeInvalid => new(400, "VALIDATION", "Chọn loại nhiệm vụ nhập theo lô"),
+            CatalogError.ItemNameRequired => new(400, "VALIDATION", "Nhập tên mặt hàng"),
+            CatalogError.ItemUnitRequired => new(400, "VALIDATION", "Nhập đơn vị tính"),
+            CatalogError.ItemNameTaken => new(409, "ITEMS_DUPLICATE_NAME", "Đã có mặt hàng trùng tên"),
+            CatalogError.ItemKgInvalid => new(400, "VALIDATION", "Khối lượng một đơn vị phải lớn hơn 0 và không quá 30 kg"),
+            CatalogError.ItemCapInvalid => new(400, "ITEMS_CAPACITY_INVALID", "Số lượng tối đa mỗi ngăn là số nguyên từ 1 đến 500"),
+            CatalogError.ItemOverSlot => new(400, "ITEMS_OVER_SLOT",
+                $"{Arg(0)} {Arg(1)} × {Arg(2)} = {Arg(3)}, vượt {Arg(4)} kg mỗi ngăn của {Arg(5)}. Giảm tối đa mỗi ngăn xuống {Arg(6)}."),
+            CatalogError.TypeNotFound => new(404, "MISSION_TYPES_NOT_FOUND", "Loại nhiệm vụ không còn tồn tại"),
+            CatalogError.TypeNameRequired => new(400, "VALIDATION", "Nhập tên loại nhiệm vụ"),
+            CatalogError.TypeNameTaken => new(409, "MISSION_TYPES_DUPLICATE_NAME", "Đã có loại nhiệm vụ trùng tên"),
+            CatalogError.TypeRobotRequired => new(400, "VALIDATION", "Chọn loại robot thực hiện"),
+            CatalogError.TypeRobotInUse => new(409, "MISSION_TYPES_ACTIVE_WORK_EXISTS", $"Đang có {Arg(0)} nhiệm vụ chưa xong, chưa đổi được loại robot thực hiện"),
+            CatalogError.TypePickupFloor => new(400, "MISSION_TYPES_PICKUP_LOCATION_NOT_FOUND", "Điểm lấy phải nằm trên đúng tầng"),
+            CatalogError.TypeTimeoutInvalid => new(400, "VALIDATION", "Thời gian chờ khoa lấy hàng phải từ 30 đến 1800 giây"),
+            CatalogError.TypeRobotNoSlots => new(400, "MISSION_TYPES_ROBOT_NO_SLOTS", $"{Arg(0)} không có ngăn chứa hàng"),
+            CatalogError.TypeItemOverSlot => new(409, "MISSION_TYPES_ITEM_OVER_SLOT", $"{Arg(0)} cần {Arg(1)} mỗi ngăn, vượt {Arg(2)} kg mỗi ngăn của {Arg(3)}"),
+            CatalogError.TypeActiveWork => new(409, "MISSION_TYPES_ACTIVE_WORK_EXISTS", $"Chưa tắt được “{Arg(0)}”: còn {Arg(1)} nhiệm vụ chưa xong"),
+            CatalogError.ConfigRange => new(400, "CONFIG_INVALID_REQUEST", $"{Arg(0)} phải là số nguyên từ {Arg(1)} đến {Arg(2)}"),
+            CatalogError.ConfigLevelsRange => new(400, "CONFIG_INVALID_REQUEST", "Điểm mức ưu tiên phải là số nguyên từ 0 đến 200"),
+            CatalogError.ConfigLevelsOrder => new(400, "CONFIG_INVALID_REQUEST", "Điểm phải tăng dần: Thường < Cao < Khẩn"),
+            CatalogError.ConfigWeightsRange => new(400, "CONFIG_INVALID_REQUEST", "Trọng số AI phải là số nguyên từ 1 đến 50"),
+            CatalogError.ConfigWeightsOrder => new(400, "CONFIG_INVALID_REQUEST", "Trọng số AI phải không giảm: Thường ≤ Cao ≤ Khẩn"),
+            CatalogError.ConfigBetaRange => new(400, "CONFIG_INVALID_REQUEST", "β phải từ 0 đến 1"),
             _ => throw new ArgumentOutOfRangeException(nameof(result))
         };
     }

@@ -1,3 +1,4 @@
+using RobotMissionMS.Business.Features.Catalog.Services;
 using RobotMissionMS.Business.Features.Configuration.Services;
 using RobotMissionMS.DataAccess.Repositories.Implementations;
 using RobotMissionMS.DataAccess.Repositories.Interfaces;
@@ -10,6 +11,7 @@ public static class ConfigurationServiceCollectionExtensions
     {
         services.AddScoped<IConfigurationRepository, ConfigurationRepository>();
         services.AddScoped<IConfigurationService, ConfigurationService>();
+        services.AddScoped<ICatalogAdminService, CatalogAdminService>();
         return services;
     }
 }

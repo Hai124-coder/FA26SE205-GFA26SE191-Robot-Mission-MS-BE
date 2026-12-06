@@ -7,6 +7,7 @@ using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Development;
 using RobotMissionMS.Api.Imports;
+using RobotMissionMS.Api.Mqtt;
 using RobotMissionMS.Business.Features.Requests.Services;
 
 namespace RobotMissionMS.Api.Controllers;
@@ -19,13 +20,20 @@ public sealed class DevelopmentController(
     IWebHostEnvironment environment,
     DevelopmentFixtureState state,
     DevelopmentScenarios scenarios,
-    IImportService imports) : ControllerBase
+    IImportService imports,
+    MqttMessageLog mqtt) : ControllerBase
 {
     [HttpGet("state")]
     public IActionResult GetState() => DevelopmentOnly() ?? Ok(state.Get());
 
     [HttpPatch("state")]
     public IActionResult SetState([FromBody] DevelopmentStatePatch patch) => DevelopmentOnly() ?? Ok(state.Update(patch));
+
+    /// <summary>Màn Tin nhắn MQTT: the 80 newest messages taken from the broker; the periodic robot state only with includeState.</summary>
+    [HttpGet("mqtt-messages")]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
+    public IActionResult MqttMessages([FromQuery] bool includeState = false) =>
+        DevelopmentOnly() ?? Ok(new FrontendMqttMessagesResponse(mqtt.Recent(FrontendMqttMessagesResponse.Limit, includeState).Select(entry => entry.ToFrontend()).ToList()));
 
     /// <summary>Khung "Giả lập tình huống": scenarios by group, robots in the needed state, hint and the table of the document.</summary>
     [HttpGet("scenarios")]

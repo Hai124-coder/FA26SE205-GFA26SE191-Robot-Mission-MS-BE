@@ -17,6 +17,7 @@ public static class MqttServiceCollectionExtensions
         services.AddSingleton<RobotConnectionMonitor>();
         services.AddScoped<FrontendRobotLookup>();
         services.AddSingleton<RobotEventQueue>();
+        services.AddSingleton<MqttMessageLog>();
         services.AddHostedService<RobotCommandOutboxWorker>();
         services.AddHostedService<RobotCatalogWorker>();
         services.AddHostedService<RobotMqttSubscriberWorker>();
@@ -24,6 +25,7 @@ public static class MqttServiceCollectionExtensions
         services.AddHostedService<RobotStatePersistenceWorker>();
         services.AddHostedService<RobotEventWorker>();
         services.AddHostedService<TelemetryCleanupWorker>();
+        services.AddHostedService<MqttMessageTapWorker>();
         return services;
     }
 }
