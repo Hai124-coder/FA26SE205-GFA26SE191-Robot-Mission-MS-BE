@@ -27,7 +27,7 @@ public sealed class PlansController(IPlanReadService plans, IPlanCommandService 
         var created = await commands.CreateDraftAsync(userId, floor, cancellationToken);
         if (!created.IsSuccess) return FrontendProblems.From(created).ToResult();
         var result = await plans.GetPlanAsync(created.PlanId!.Value, floor, cancellationToken);
-        return CreatedAtAction(nameof(Get), new { id = created.PlanId }, await ToFrontendAsync(result.Response!, cancellationToken));
+        return CreatedAtAction(nameof(Get), new { code = result.Response!.PlanCode }, await ToFrontendAsync(result.Response!, cancellationToken));
     }
 
     [HttpPatch("current/tasks/{taskId}")]
@@ -116,12 +116,14 @@ public sealed class PlansController(IPlanReadService plans, IPlanCommandService 
         return result.IsSuccess ? Ok(result.Response!.ToFrontendPlanHistory()) : FrontendProblems.From(result.Error!.Value).ToResult();
     }
 
-    [HttpGet("{id:guid}")]
-    public async Task<ActionResult<object>> Get(Guid id, CancellationToken cancellationToken)
+    /// <summary>SC-22: one plan by its code (L-…) with the missions it sent.</summary>
+    [HttpGet("{code}")]
+    public async Task<ActionResult<object>> Get(string code, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor()) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
-        var result = await plans.GetPlanAsync(id, OperatorFloor(), cancellationToken);
-        return result.IsSuccess ? Ok(await ToFrontendAsync(result.Response!, cancellationToken)) : FrontendProblems.From(result.Error!.Value).ToResult();
+        var result = await plans.GetBatchAsync(code, OperatorFloor(), cancellationToken);
+        if (result.Error == PlanReadError.NotFound) return FrontendProblems.BatchNotFound.ToResult();
+        return result.IsSuccess ? Ok(result.Response!.ToFrontend()) : FrontendProblems.From(result.Error!.Value).ToResult();
     }
 
     private string? OperatorFloor() => User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;

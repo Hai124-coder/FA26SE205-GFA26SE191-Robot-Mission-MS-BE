@@ -96,7 +96,6 @@ builder.Services.AddRequestServices();
 builder.Services.AddTaskServices();
 builder.Services.AddPlanServices(builder.Configuration);
 builder.Services.AddIncidentServices();
-builder.Services.AddDashboardServices();
 builder.Services.AddReportServices();
 builder.Services.AddActivityLogServices();
 builder.Services.AddScheduleServices(builder.Configuration);

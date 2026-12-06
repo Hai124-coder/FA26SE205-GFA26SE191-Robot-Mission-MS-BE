@@ -51,6 +51,22 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
         return PlanReadResult<PlanDetailResponse>.Success(await ToDetailAsync(plan, cancellationToken));
     }
 
+    /// <summary>SC-22: a released plan by its code with the missions it sent, in the order they were created.</summary>
+    public async Task<PlanReadResult<PlanBatchDetail>> GetBatchAsync(string code, string? operatorFloor, CancellationToken cancellationToken = default)
+    {
+        var plan = await db.DispatchPlans.AsNoTracking().Include(value => value.Zone).Include(value => value.Trips).Include(value => value.Tasks).Include(value => value.ReleasedByUser)
+            .SingleOrDefaultAsync(value => value.PlanCode == code.Trim(), cancellationToken);
+        if (plan is null) return PlanReadResult<PlanBatchDetail>.Failure(PlanReadError.NotFound);
+        if (operatorFloor is not null && plan.Zone.Code != operatorFloor) return PlanReadResult<PlanBatchDetail>.Failure(PlanReadError.FloorForbidden);
+        var results = plan.Status == DispatchPlanStatus.Released ? await ResultsAsync([plan.Id], cancellationToken) : [];
+        var tasks = await db.DispatchPlanTasks.AsNoTracking().Where(task => task.PlanId == plan.Id && task.Status == DispatchPlanTaskStatus.Assigned)
+            .OrderBy(task => task.Mission.CreatedAt).ThenBy(task => task.Mission.MissionCode)
+            .Select(task => new PlanBatchTask(task.Mission.MissionCode, task.Mission.ToLocation == null ? null : task.Mission.ToLocation.Name, task.Mission.Priority,
+                task.Mission.Trip == null ? null : task.Mission.Trip.Robot.RobotCode, task.Mission.Status, task.Mission.OnboardSince != null, task.Mission.FailNote))
+            .ToListAsync(cancellationToken);
+        return PlanReadResult<PlanBatchDetail>.Success(new PlanBatchDetail(Summary(plan, results.GetValueOrDefault(plan.Id)), tasks));
+    }
+
     public async Task<PlanReadResult<PagedResponse<TripListItemResponse>>> GetTripsAsync(TripListQuery query, string? operatorFloor, CancellationToken cancellationToken = default)
     {
         if (!Valid(query) || !TryTripStatuses(query.Status, out var statuses) || !TryEnums<TripKind>(query.Kind, out var kinds)) return PlanReadResult<PagedResponse<TripListItemResponse>>.Failure(PlanReadError.InvalidQuery);

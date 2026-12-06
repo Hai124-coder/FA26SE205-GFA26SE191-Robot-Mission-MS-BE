@@ -148,7 +148,7 @@ public static class FrontendLogContractMapper
         return Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(builder.ToString())).ToArray();
     }
 
-    private static string Cell(string value)
+    internal static string Cell(string value)
     {
         var text = value.Length > 0 && "=+-@".Contains(value[0]) ? "'" + value : value;
         return $"\"{text.Replace("\"", "\"\"")}\"";

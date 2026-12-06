@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
+using RobotMissionMS.Business.Features.Reports.Services;
 using RobotMissionMS.Business.Features.Robots.DTOs;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -365,30 +366,21 @@ public sealed partial class RobotAdminService(RobotMissionDbContext db) : IRobot
         };
     }
 
+    // robotStats of engine.js, the same numbers as SC-23.
     private async Task<RobotTodayResponse> TodayAsync(Guid robotId, DateTime now, CancellationToken cancellationToken)
     {
         var start = VietnamTime.StartOfDay(now);
-        var missions = await db.Missions.AsNoTracking().Where(mission => mission.Trip != null && mission.Trip.RobotId == robotId
-                && ((mission.CompletedAt != null && mission.CompletedAt >= start) || (mission.Status == MissionStatus.DeliveryFailed && mission.Trip.CreatedAt >= start)))
-            .Select(mission => new { mission.Status, mission.CompletedAt, mission.DeadlineAt }).ToListAsync(cancellationToken);
-        var done = missions.Where(mission => mission.Status is MissionStatus.Completed or MissionStatus.CompletedByHuman && mission.CompletedAt >= start).ToList();
-        var failed = missions.Count(mission => mission.Status == MissionStatus.DeliveryFailed);
-        var withDeadline = done.Where(mission => mission.DeadlineAt is not null).ToList();
-        var late = withDeadline.Count(mission => mission.CompletedAt >= mission.DeadlineAt!.Value.AddSeconds(60));
+        var missions = await OperationsMetrics.MissionsAsync(db, OperationsMetrics.OfDay(start, robotId), cancellationToken);
+        var done = missions.Count(mission => mission.Done);
+        var failed = missions.Count(mission => mission.Failed);
+        var withDeadline = missions.Where(mission => mission.Done && mission.DeadlineAt is not null).ToList();
+        var late = withDeadline.Count(mission => mission.IsLate(now));
         double? onTime = withDeadline.Count == 0 ? null : 1 - (double)late / withDeadline.Count;
-        var incidents = await db.Alerts.AsNoTracking().Where(alert => alert.RobotId == robotId && alert.CreatedAt >= start)
+        var availability = (await OperationsMetrics.AvailabilityAsync(db, [robotId], now, cancellationToken)).GetValueOrDefault(robotId)?.Ratio;
+        var incidents = await db.Alerts.AsNoTracking().Where(alert => alert.RobotId == robotId && (alert.CreatedAt >= start || alert.Status != AlertStatus.Resolved))
             .Select(alert => alert.Status).ToListAsync(cancellationToken);
-        return new RobotTodayResponse(Score(done.Count, failed, onTime), done.Count, failed, onTime, withDeadline.Count, late, incidents.Count,
+        return new RobotTodayResponse(OperationsMetrics.Score(done, failed, onTime, availability), done, failed, onTime, withDeadline.Count, late, incidents.Count,
             incidents.Count(status => status != AlertStatus.Resolved));
-    }
-
-    // mkScore() of engine.js without availability.
-    private static int? Score(int done, int failed, double? onTime)
-    {
-        if (done + failed == 0) return null;
-        var parts = new List<(double Value, double Weight)> { ((double)done / (done + failed), 0.4) };
-        if (onTime is { } value) parts.Add((value, 0.25));
-        return (int)Math.Round(parts.Sum(part => part.Value * part.Weight) / parts.Sum(part => part.Weight) * 100, MidpointRounding.AwayFromZero);
     }
 
     private async Task<RobotWriteResult<RobotRef>> LockedAsync(string code, Func<Robot, Task<RobotWriteResult<RobotRef>>> change, CancellationToken cancellationToken)

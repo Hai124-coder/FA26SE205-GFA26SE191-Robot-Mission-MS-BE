@@ -10,6 +10,8 @@ namespace RobotMissionMS.Tests;
 [Collection("api")]
 public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
 {
+    private static int lastFloorNo = 99;
+    private readonly List<string> floors = [];
     private ApiClient admin = null!;
 
     public async Task InitializeAsync()
@@ -18,14 +20,26 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
         admin = await api.AdminAsync();
     }
 
-    public Task DisposeAsync() => Task.CompletedTask;
+    /// <summary>A test that fails half way leaves no active test floor behind (CatalogTests expects only F2 and F3).</summary>
+    public async Task DisposeAsync()
+    {
+        foreach (var code in floors) await admin.DeleteAsync($"/floors/{code}");
+    }
+
+    /// <summary>Unique in a test run: the deleted floors keep their codes.</summary>
+    private string NewFloorCode()
+    {
+        var code = "T" + Interlocked.Increment(ref lastFloorNo);
+        floors.Add(code);
+        return code;
+    }
 
     private static List<string> Codes(JsonNode? list) => list!.AsArray().Select(item => item!["code"]!.ToString()).ToList();
     private static List<string> References(ApiReply reply) => reply.Body!["references"]!.AsArray().Select(item => item!.ToString()).ToList();
 
     private async Task<string> CopyOfF2Async()
     {
-        var code = "T" + Random.Shared.Next(100, 999);
+        var code = NewFloorCode();
         var created = await admin.PostAsync("/floors", new { code, name = $"Tầng thử {code}", copyFrom = "F2" });
         Assert.Equal(201, created.Status);
         return code;
@@ -90,7 +104,7 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
             .IsProblem(400, "VALIDATION", "Mã tầng gồm 1 đến 8 ký tự: chữ, số, gạch dưới hoặc gạch ngang (VD: F4)");
         (await admin.PostAsync("/floors", new { code = "f2", name = "Tầng 9" })).IsProblem(409, "FLOOR_DUPLICATE_CODE", "Mã tầng đã tồn tại");
 
-        var code = "T" + Random.Shared.Next(100, 999);
+        var code = NewFloorCode();
         var created = await admin.PostAsync("/floors", new { code = code.ToLowerInvariant(), name = $"Tầng thử {code}", copyFrom = "F2" });
         Assert.Equal(201, created.Status);
         Assert.Equal((code, "NORMAL"), (created.Body!["floor"]!["code"]!.ToString(), created.Body["floor"]!["mode"]!.ToString()));
@@ -165,7 +179,7 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
         Assert.Contains(added.Body!["warnings"]!.AsArray(), warning => warning!.ToString().Contains($"{floor}-NEW"));
         var version = (int)added.Body!["version"]!["version"]!;
         var published = await admin.PostAsync($"/floors/{floor}/map-versions/{version}/publish");
-        Assert.Equal((200, "PUBLISHED"), (published.Status, published.Body!["status"]!.ToString()));
+        Assert.Equal((200, "PUBLISHED"), (published.Status, (published.Status == 200 ? published.Body!["status"] : published.Body!["type"])!.ToString()));
         (await admin.PostAsync($"/floors/{floor}/map-versions/{version}/publish")).IsProblem(409, "MAP_VERSION_NOT_DRAFT", "Chỉ phát hành được bản nháp");
         var map = (await admin.GetAsync($"/floors/{floor}/map")).Body!;
         Assert.Equal(version, (int)map["version"]!);
@@ -180,6 +194,24 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
             .IsProblem(400, "MAP_NODE_NOT_FOUND", "Chưa có điểm dừng trên bản đồ ở chỗ này; tải bản đồ có điểm này trước");
 
         Assert.Equal(204, (await admin.DeleteAsync($"/floors/{floor}")).Status);
+    }
+
+    [Fact]
+    public async Task Publishing_one_version_after_another_always_succeeds()
+    {
+        var floor = await CopyOfF2Async();
+        for (var i = 1; i <= 6; i++)
+        {
+            var version = await DraftAsync(floor, await MapFileAsync(floor, (nodes, edges) =>
+            {
+                nodes.Add(new JsonObject { ["code"] = $"{floor}-N{i}", ["nodeType"] = "STOP", ["x"] = 40 + i * 2, ["y"] = 30 });
+                edges.Add(new JsonObject { ["from"] = $"{floor}-N{i}", ["to"] = $"J:{floor}-ICU", ["distanceMeters"] = 8 });
+            }));
+            var published = await admin.PostAsync($"/floors/{floor}/map-versions/{version}/publish");
+            Assert.Equal((i, 200, "PUBLISHED"), (i, published.Status, (published.Status == 200 ? published.Body!["status"] : published.Body!["type"])!.ToString()));
+        }
+        var history = (await admin.GetAsync($"/floors/{floor}/map-versions")).Body!["items"]!.AsArray();
+        Assert.Equal(["PUBLISHED", "ARCHIVED", "ARCHIVED", "ARCHIVED", "ARCHIVED", "ARCHIVED", "ARCHIVED"], history.Select(item => item!["status"]!.ToString()));
     }
 
     [Fact]

@@ -58,6 +58,7 @@ public static class FrontendProblems
     public static readonly FrontendProblem OperatorFloorNotConfigured = new(409, "OPERATOR_FLOOR_NOT_CONFIGURED", "Tài khoản Operator chưa được gán tầng hoặc tầng đã ngừng dùng");
     public static readonly FrontendProblem NotFound = new(404, "NOT_FOUND", "Không tìm thấy");
     public static readonly FrontendProblem RequestNotFound = new(404, "NOT_FOUND", "Không có yêu cầu này");
+    public static readonly FrontendProblem BatchNotFound = new(404, "NOT_FOUND", "Không có lô điều phối này");
     public static readonly FrontendProblem TaskNotFound = new(404, "NOT_FOUND", "Nhiệm vụ không còn");
     public static readonly FrontendProblem HospitalFileNotFound = new(404, "NOT_FOUND", "File này không còn trong hộp thư");
     public static readonly FrontendProblem ImportNoFile = new(400, "IMPORT_NO_FILE", "Chưa chọn file");

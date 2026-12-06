@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using RobotMissionMS.DataAccess.Enums;
 
 namespace RobotMissionMS.Business.Features.Plans.DTOs;
 
@@ -256,3 +257,7 @@ public sealed class TripBoardFinishedResponse
     public DateTimeOffset? CompletedAt { get; init; }
     public int StopCount { get; init; }
 }
+
+public sealed record PlanBatchDetail(PlanSummaryResponse Plan, IReadOnlyList<PlanBatchTask> Tasks);
+public sealed record PlanBatchTask(string MissionCode, string? DestinationName, MissionPriority Priority, string? RobotCode, MissionStatus Status, bool Onboard,
+    string? FailNote);

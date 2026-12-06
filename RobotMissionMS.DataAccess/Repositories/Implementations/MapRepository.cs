@@ -84,6 +84,8 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
         var published = await db.MapVersions.Where(version => version.ZoneId == floorId && version.Status == MapVersionStatus.Published)
             .ToListAsync(cancellationToken);
         foreach (var oldVersion in published) oldVersion.Status = MapVersionStatus.Archived;
+        // UX_MapVersions_OnePublished is checked per row and EF orders the two UPDATEs by Id: archive in its own save first.
+        await db.SaveChangesAsync(cancellationToken);
         map.Status = MapVersionStatus.Published; map.PublishedByUserId = userId;
         map.PublishedAt = DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc);
         AddAuditLog(userId, occurredAtUtc, "MAP_VERSION_PUBLISHED", $"Floor:{floor.Code};MapVersion:{map.VersionNo}", floorId);

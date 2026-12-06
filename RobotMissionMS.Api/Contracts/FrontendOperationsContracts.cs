@@ -55,7 +55,8 @@ public static class FrontendOperationsContracts
     /// <summary>batchDto of the mock: one released plan.</summary>
     public static object ToFrontendBatch(this PlanSummaryResponse plan) => new
     {
-        id = plan.PlanCode, time = Clock(plan.ReleasedAt ?? plan.CreatedAt), by = plan.ReleasedBy ?? string.Empty, source = plan.Source,
+        id = plan.PlanCode, date = VietnamTime.Local((plan.ReleasedAt ?? plan.CreatedAt).UtcDateTime).ToString("dd'/'MM"), time = Clock(plan.ReleasedAt ?? plan.CreatedAt),
+        by = plan.ReleasedBy ?? string.Empty, source = plan.Source,
         adjust = plan.ManualEditCount, trips = plan.TripCount, tasks = plan.AssignedTaskCount,
         distance = Math.Round(plan.EstimatedDistanceM ?? 0), baseDistance = Math.Round(plan.BaselineDistanceM ?? 0), result = plan.Result ?? string.Empty
     };
