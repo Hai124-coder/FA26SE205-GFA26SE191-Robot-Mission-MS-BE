@@ -6,286 +6,230 @@
   "nodes": [
     {
       "id": "F2-PHARM",
-      "x": 11,
-      "y": 25.8,
+      "x": 14,
+      "y": 32,
       "type": "stop"
     },
     {
       "id": "F2-WARD-A",
-      "x": 27,
-      "y": 25.8,
+      "x": 36,
+      "y": 32,
       "type": "stop"
     },
     {
       "id": "F2-WARD-B",
-      "x": 43,
-      "y": 25.8,
+      "x": 57,
+      "y": 32,
       "type": "stop"
     },
     {
       "id": "F2-PEDS",
-      "x": 59,
-      "y": 25.8,
-      "type": "stop"
-    },
-    {
-      "id": "F2-ICU",
-      "x": 75,
-      "y": 25.8,
-      "type": "stop"
-    },
-    {
-      "id": "F2-CARD",
-      "x": 91,
-      "y": 25.8,
+      "x": 78,
+      "y": 32,
       "type": "stop"
     },
     {
       "id": "F2-STORE",
-      "x": 11,
-      "y": 18.2,
+      "x": 96,
+      "y": 32,
+      "type": "stop"
+    },
+    {
+      "id": "F2-ICU",
+      "x": 14,
+      "y": 13,
+      "type": "stop"
+    },
+    {
+      "id": "F2-CARD",
+      "x": 36,
+      "y": 13,
       "type": "stop"
     },
     {
       "id": "F2-BLOOD",
-      "x": 27,
-      "y": 18.2,
+      "x": 56,
+      "y": 16,
       "type": "stop"
     },
     {
       "id": "F2-LAB",
-      "x": 43,
-      "y": 18.2,
+      "x": 74,
+      "y": 16,
       "type": "stop"
     },
     {
       "id": "F2-SURG",
-      "x": 59,
-      "y": 18.2,
+      "x": 56,
+      "y": 4.5,
       "type": "stop"
     },
     {
       "id": "F2-RESP",
-      "x": 75,
-      "y": 18.2,
+      "x": 74,
+      "y": 4.5,
       "type": "stop"
     },
     {
       "id": "F2-WASTE",
-      "x": 91,
-      "y": 18.2,
+      "x": 94.5,
+      "y": 10.5,
       "type": "stop"
     },
     {
       "id": "F2-CS-PH",
-      "x": 11,
-      "y": 33,
+      "x": 7,
+      "y": 41,
       "type": "charger"
     },
     {
       "id": "F2-CS-ST",
-      "x": 11,
-      "y": 11,
+      "x": 96,
+      "y": 41,
       "type": "charger"
     },
     {
       "id": "F2-CS-WS",
-      "x": 91,
-      "y": 11,
+      "x": 94.5,
+      "y": 2,
       "type": "charger"
     },
     {
       "id": "F2-CLEAN",
       "x": 96.8,
-      "y": 22,
+      "y": 13,
       "type": "charger"
     },
     {
       "id": "F2-WP-1",
-      "x": 29.8,
-      "y": 25.8,
+      "x": 36,
+      "y": 25,
       "type": "stop"
     },
     {
       "id": "F2-WP-2",
-      "x": 45.8,
-      "y": 25.8,
+      "x": 57,
+      "y": 25,
       "type": "stop"
     },
     {
       "id": "F2-WP-3",
-      "x": 61.8,
-      "y": 25.8,
+      "x": 78,
+      "y": 25,
       "type": "stop"
     },
     {
       "id": "F2-WP-4",
-      "x": 77.8,
-      "y": 25.8,
+      "x": 23,
+      "y": 13,
       "type": "stop"
     },
     {
       "id": "F2-WP-5",
-      "x": 61.8,
-      "y": 18.2,
+      "x": 56,
+      "y": 11,
       "type": "stop"
     },
     {
       "id": "F2-COR-1",
-      "x": 6,
-      "y": 22,
-      "type": "stop"
+      "x": 14,
+      "y": 24,
+      "type": "waypoint"
     },
     {
       "id": "F2-COR-2",
-      "x": 34,
-      "y": 22,
-      "type": "stop"
+      "x": 37,
+      "y": 24,
+      "type": "waypoint"
     },
     {
       "id": "F2-COR-3",
-      "x": 66,
-      "y": 22,
-      "type": "stop"
+      "x": 74,
+      "y": 24,
+      "type": "waypoint"
     },
     {
       "id": "F2-COR-4",
-      "x": 93,
-      "y": 22,
-      "type": "stop"
-    },
-    {
-      "id": "J:F2-PHARM",
-      "x": 11,
-      "y": 22,
+      "x": 83,
+      "y": 24,
       "type": "waypoint"
     },
     {
-      "id": "J:F2-WARD-A",
-      "x": 27,
-      "y": 22,
+      "id": "F2-COR-5",
+      "x": 83,
+      "y": 13,
       "type": "waypoint"
     },
     {
-      "id": "J:F2-WARD-B",
-      "x": 43,
-      "y": 22,
-      "type": "waypoint"
-    },
-    {
-      "id": "J:F2-PEDS",
-      "x": 59,
-      "y": 22,
-      "type": "waypoint"
-    },
-    {
-      "id": "J:F2-ICU",
-      "x": 75,
-      "y": 22,
-      "type": "waypoint"
-    },
-    {
-      "id": "J:F2-CARD",
-      "x": 91,
-      "y": 22,
-      "type": "waypoint"
-    },
-    {
-      "id": "J:F2-STORE",
-      "x": 11,
-      "y": 22,
-      "type": "waypoint"
-    },
-    {
-      "id": "J:F2-BLOOD",
-      "x": 27,
-      "y": 22,
-      "type": "waypoint"
-    },
-    {
-      "id": "J:F2-LAB",
-      "x": 43,
-      "y": 22,
-      "type": "waypoint"
-    },
-    {
-      "id": "J:F2-SURG",
-      "x": 59,
-      "y": 22,
-      "type": "waypoint"
-    },
-    {
-      "id": "J:F2-RESP",
-      "x": 75,
-      "y": 22,
-      "type": "waypoint"
-    },
-    {
-      "id": "J:F2-WASTE",
-      "x": 91,
-      "y": 22,
+      "id": "F2-COR-6",
+      "x": 83,
+      "y": 5,
       "type": "waypoint"
     }
   ],
   "edges": [
     {
       "from": "F2-PHARM",
-      "to": "J:F2-PHARM"
+      "to": "F2-COR-1"
     },
     {
       "from": "F2-WARD-A",
-      "to": "J:F2-WARD-A"
+      "to": "F2-COR-2"
     },
     {
       "from": "F2-WARD-B",
-      "to": "J:F2-WARD-B"
+      "to": "F2-COR-3"
     },
     {
       "from": "F2-PEDS",
-      "to": "J:F2-PEDS"
-    },
-    {
-      "from": "F2-ICU",
-      "to": "J:F2-ICU"
-    },
-    {
-      "from": "F2-CARD",
-      "to": "J:F2-CARD"
+      "to": "F2-COR-3"
     },
     {
       "from": "F2-STORE",
-      "to": "J:F2-STORE"
+      "to": "F2-COR-4"
+    },
+    {
+      "from": "F2-ICU",
+      "to": "F2-COR-1"
+    },
+    {
+      "from": "F2-CARD",
+      "to": "F2-COR-2"
     },
     {
       "from": "F2-BLOOD",
-      "to": "J:F2-BLOOD"
+      "to": "F2-COR-3"
     },
     {
       "from": "F2-LAB",
-      "to": "J:F2-LAB"
+      "to": "F2-COR-3"
     },
     {
       "from": "F2-SURG",
-      "to": "J:F2-SURG"
+      "to": "F2-COR-6"
     },
     {
       "from": "F2-RESP",
-      "to": "J:F2-RESP"
+      "to": "F2-COR-6"
     },
     {
       "from": "F2-WASTE",
-      "to": "J:F2-WASTE"
+      "to": "F2-COR-5"
     },
     {
       "from": "F2-CS-PH",
-      "to": "F2-PHARM"
+      "to": "F2-COR-1"
     },
     {
       "from": "F2-CS-ST",
-      "to": "F2-STORE"
+      "to": "F2-COR-4"
     },
     {
       "from": "F2-CS-WS",
+      "to": "F2-WASTE"
+    },
+    {
+      "from": "F2-CLEAN",
       "to": "F2-WASTE"
     },
     {
@@ -302,173 +246,129 @@
     },
     {
       "from": "F2-WP-4",
-      "to": "F2-ICU"
+      "to": "F2-COR-1"
     },
     {
       "from": "F2-WP-5",
-      "to": "F2-SURG"
+      "to": "F2-BLOOD"
     },
     {
       "from": "F2-COR-1",
-      "to": "J:F2-PHARM"
-    },
-    {
-      "from": "J:F2-PHARM",
-      "to": "J:F2-STORE"
-    },
-    {
-      "from": "J:F2-STORE",
-      "to": "J:F2-WARD-A"
-    },
-    {
-      "from": "J:F2-WARD-A",
-      "to": "J:F2-BLOOD"
-    },
-    {
-      "from": "J:F2-BLOOD",
       "to": "F2-COR-2"
     },
     {
       "from": "F2-COR-2",
-      "to": "J:F2-WARD-B"
-    },
-    {
-      "from": "J:F2-WARD-B",
-      "to": "J:F2-LAB"
-    },
-    {
-      "from": "J:F2-LAB",
-      "to": "J:F2-PEDS"
-    },
-    {
-      "from": "J:F2-PEDS",
-      "to": "J:F2-SURG"
-    },
-    {
-      "from": "J:F2-SURG",
       "to": "F2-COR-3"
     },
     {
       "from": "F2-COR-3",
-      "to": "J:F2-ICU"
-    },
-    {
-      "from": "J:F2-ICU",
-      "to": "J:F2-RESP"
-    },
-    {
-      "from": "J:F2-RESP",
-      "to": "J:F2-CARD"
-    },
-    {
-      "from": "J:F2-CARD",
-      "to": "J:F2-WASTE"
-    },
-    {
-      "from": "J:F2-WASTE",
       "to": "F2-COR-4"
     },
     {
       "from": "F2-COR-4",
-      "to": "F2-CLEAN"
+      "to": "F2-COR-5"
+    },
+    {
+      "from": "F2-COR-5",
+      "to": "F2-COR-6"
     }
   ],
   "rooms": [
     {
       "id": "F2-PHARM",
       "name": "Ph\u00F2ng thu\u1ED1c",
-      "x": 4,
+      "x": 5,
       "y": 25,
-      "width": 14,
-      "height": 16
+      "width": 18,
+      "height": 14
     },
     {
       "id": "F2-WARD-A",
       "name": "Khoa N\u1ED9i A",
-      "x": 20,
+      "x": 28,
       "y": 25,
-      "width": 14,
-      "height": 16
+      "width": 16,
+      "height": 14
     },
     {
       "id": "F2-WARD-B",
       "name": "Khoa N\u1ED9i B",
-      "x": 36,
+      "x": 49,
       "y": 25,
-      "width": 14,
-      "height": 16
+      "width": 16,
+      "height": 14
     },
     {
       "id": "F2-PEDS",
       "name": "Khoa Nhi",
-      "x": 52,
+      "x": 70,
       "y": 25,
-      "width": 14,
-      "height": 16
+      "width": 16,
+      "height": 14
+    },
+    {
+      "id": "F2-STORE",
+      "name": "Kho v\u1EADt t\u01B0",
+      "x": 90,
+      "y": 25,
+      "width": 12,
+      "height": 14
     },
     {
       "id": "F2-ICU",
       "name": "H\u1ED3i s\u1EE9c t\u00EDch c\u1EF1c",
-      "x": 68,
-      "y": 25,
-      "width": 14,
+      "x": 5,
+      "y": 5,
+      "width": 18,
       "height": 16
     },
     {
       "id": "F2-CARD",
       "name": "Khoa Tim m\u1EA1ch",
-      "x": 84,
-      "y": 25,
-      "width": 14,
-      "height": 16
-    },
-    {
-      "id": "F2-STORE",
-      "name": "Kho v\u1EADt t\u01B0",
-      "x": 4,
-      "y": 3,
-      "width": 14,
+      "x": 28,
+      "y": 5,
+      "width": 16,
       "height": 16
     },
     {
       "id": "F2-BLOOD",
       "name": "Ph\u00F2ng l\u1EA5y m\u00E1u",
-      "x": 20,
-      "y": 3,
+      "x": 49,
+      "y": 11,
       "width": 14,
-      "height": 16
+      "height": 10
     },
     {
       "id": "F2-LAB",
       "name": "Ph\u00F2ng x\u00E9t nghi\u1EC7m",
-      "x": 36,
-      "y": 3,
-      "width": 14,
-      "height": 16
+      "x": 66,
+      "y": 11,
+      "width": 16,
+      "height": 10
     },
     {
       "id": "F2-SURG",
       "name": "Khoa Ngo\u1EA1i t\u1ED5ng h\u1EE3p",
-      "x": 52,
-      "y": 3,
+      "x": 49,
+      "y": 0,
       "width": 14,
-      "height": 16
+      "height": 9
     },
     {
       "id": "F2-RESP",
       "name": "Khoa H\u00F4 h\u1EA5p",
-      "x": 68,
-      "y": 3,
-      "width": 14,
-      "height": 16
+      "x": 66,
+      "y": 0,
+      "width": 16,
+      "height": 9
     },
     {
       "id": "F2-WASTE",
       "name": "Tr\u1EA1m r\u00E1c",
-      "x": 84,
-      "y": 3,
-      "width": 14,
-      "height": 16
+      "x": 87,
+      "y": 0,
+      "width": 15,
+      "height": 21
     }
   ]
 }

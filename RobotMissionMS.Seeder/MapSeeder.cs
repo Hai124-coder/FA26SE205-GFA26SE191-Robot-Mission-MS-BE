@@ -17,27 +17,44 @@ internal static class MapSeeder
 
     internal static (IReadOnlyList<Node> Nodes, IReadOnlyList<(string From, string To)> Edges) BuildGraph(string floor)
     {
-        const int corridor = 220;
         var locations = ReferenceCatalog.Locations(floor);
         var rooms = locations.Where(x => x.RoomPxX is not null).ToArray();
-        var nodes = locations.Select(x => new Node(x.Code, x.PxX, x.PxY, x.IsStation ? NodeType.Charger : NodeType.Stop)).ToList();
+        var corridorPoints = locations.Where(x => x.Kind == LocationKind.Corridor).ToList();
+        var nodes = locations.Where(x => x.Kind != LocationKind.Corridor).Select(x => new Node(x.Code, x.PxX, x.PxY, x.IsStation ? NodeType.Charger : NodeType.Stop)).ToList();
         var edges = new List<(string, string)>();
-        var chain = new List<string>();
-        foreach (var location in locations)
+        
+        foreach (var cp in corridorPoints)
         {
-            if (Math.Abs(location.PxY - corridor) <= 1) { chain.Add(location.Code); continue; }
-            var host = location.RoomPxX is not null ? null : rooms
-                .Where(r => Math.Abs(r.PxX - location.PxX) < 75 && (r.PxY < corridor) == (location.PxY < corridor))
-                .OrderBy(r => Math.Abs(r.PxX - location.PxX)).FirstOrDefault();
-            if (host is not null) { edges.Add((location.Code, host.Code)); continue; }
-            var junction = "J:" + location.Code;
-            nodes.Add(new Node(junction, location.PxX, corridor, NodeType.Waypoint));
-            edges.Add((location.Code, junction));
-            chain.Add(junction);
+            nodes.Add(new Node(cp.Code, cp.PxX, cp.PxY, NodeType.Waypoint));
         }
+        
         var byCode = nodes.ToDictionary(x => x.Code);
-        chain = chain.OrderBy(code => byCode[code].PxX).ToList(); // stable, like Array.sort
+        var chain = corridorPoints.OrderBy(cp => cp.Code).Select(cp => cp.Code).ToList();
+        
+        foreach (var location in locations.Where(x => x.Kind != LocationKind.Corridor))
+        {
+            var host = location.RoomPxX is not null ? null : rooms
+                .Where(r => Math.Abs(r.PxX - location.PxX) < 90 && Math.Abs(r.PxY - location.PxY) < 90)
+                .OrderBy(r => Math.Abs(r.PxX - location.PxX) + Math.Abs(r.PxY - location.PxY))
+                .FirstOrDefault();
+            if (host is not null)
+            {
+                edges.Add((location.Code, host.Code));
+            }
+            else
+            {
+                var nearest = corridorPoints
+                    .OrderBy(cp => Math.Abs(cp.PxX - location.PxX) + Math.Abs(cp.PxY - location.PxY))
+                    .FirstOrDefault();
+                if (nearest is not null)
+                {
+                    edges.Add((location.Code, nearest.Code));
+                }
+            }
+        }
+        
         edges.AddRange(chain.Zip(chain.Skip(1)));
+        
         return (nodes, edges);
     }
 
