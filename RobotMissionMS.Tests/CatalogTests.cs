@@ -20,8 +20,8 @@ public sealed class CatalogTests(ApiFixture api)
         (await oper.GetAsync("/floors/F2/map")).IsProblem(404, "NOT_FOUND", "Tầng này không còn tồn tại");
         (await oper.GetAsync("/floors/F9/map")).IsProblem(404, "NOT_FOUND", "Tầng này không còn tồn tại");
         var map = await oper.GetAsync("/floors/F3/map");
-        Assert.Equal(25, map.Body!["locations"]!.AsArray().Count);
-        Assert.Equal(220, (double)map.Body["corridorY"]!);
+        Assert.Equal(28, map.Body!["locations"]!.AsArray().Count);
+        Assert.Equal(210, (double)map.Body["corridorY"]!);
 
         var sup = await api.LoginAsync("Supervisor1");
         Assert.Equal(["F2", "F3"], Values(await sup.GetAsync("/floors"), "code"));
@@ -33,11 +33,11 @@ public sealed class CatalogTests(ApiFixture api)
     {
         var sup = await api.LoginAsync("Supervisor1");
         var all = await sup.GetAsync("/locations");
-        Assert.Equal(50, all.Body!["items"]!.AsArray().Count);
+        Assert.Equal(55, all.Body!["items"]!.AsArray().Count);
         Assert.Equal(["blockers", "charging", "code", "floor", "floorName", "kind", "kindName", "name", "ports", "room", "usedBy", "x", "y"], Keys(all.Body["items"]![0]!));
         var ward = Find(all, "F2-WARD-A");
-        Assert.Equal("""{"x":200,"y":30,"w":140,"h":160}""", ward["room"]!.ToJsonString());
-        Assert.Equal((270d, 182d), ((double)ward["x"]!, (double)ward["y"]!));
+        Assert.Equal("""{"x":280,"y":50,"w":160,"h":140}""", ward["room"]!.ToJsonString());
+        Assert.Equal((360d, 120d), ((double)ward["x"]!, (double)ward["y"]!));
         Assert.Equal("Khoa / phòng nhận", ward["kindName"]!.ToString());
         Assert.Equal("Tầng 2 — Khối Nội", ward["floorName"]!.ToString());
         Assert.Equal(2, (int)Find(all, "F2-CS-PH")["ports"]!);
