@@ -19,31 +19,24 @@ internal static class MapSeeder
     {
         var locations = ReferenceCatalog.Locations(floor);
         var rooms = locations.Where(x => x.RoomPxX is not null).ToArray();
-        var corridorPoints = locations.Where(x => x.Kind == LocationKind.Corridor).ToList();
-        var nodes = locations.Where(x => x.Kind != LocationKind.Corridor).Select(x => new Node(x.Code, x.PxX, x.PxY, x.IsStation ? NodeType.Charger : NodeType.Stop)).ToList();
+        var corridorPoints = locations.Where(x => x.Kind == LocationKind.Corridor).OrderBy(x => x.Code).ToList();
+        var allNodes = locations.Select(x => new Node(x.Code, x.PxX, x.PxY, x.Kind == LocationKind.Corridor ? NodeType.Waypoint : (x.IsStation ? NodeType.Charger : NodeType.Stop))).ToList();
         var edges = new List<(string, string)>();
         
-        foreach (var cp in corridorPoints)
-        {
-            nodes.Add(new Node(cp.Code, cp.PxX, cp.PxY, NodeType.Waypoint));
-        }
+        var byCode = allNodes.ToDictionary(x => x.Code);
         
-        var byCode = nodes.ToDictionary(x => x.Code);
-        var chain = corridorPoints.OrderBy(cp => cp.Code).Select(cp => cp.Code).ToList();
-        
-        foreach (var location in locations.Where(x => x.Kind != LocationKind.Corridor))
+        foreach (var location in locations)
         {
-            var host = location.RoomPxX is not null ? null : rooms
-                .Where(r => Math.Abs(r.PxX - location.PxX) < 90 && Math.Abs(r.PxY - location.PxY) < 90)
-                .OrderBy(r => Math.Abs(r.PxX - location.PxX) + Math.Abs(r.PxY - location.PxY))
-                .FirstOrDefault();
-            if (host is not null)
-            {
-                edges.Add((location.Code, host.Code));
-            }
-            else
+            if (location.Kind == LocationKind.Corridor) continue;
+            
+            if (location.RoomPxX is not null)
             {
                 var nearest = corridorPoints
+                    .Where(cp => {
+                        var dx = Math.Abs(cp.PxX - location.PxX);
+                        var dy = Math.Abs(cp.PxY - location.PxY);
+                        return dx <= 250 && dy <= 150;
+                    })
                     .OrderBy(cp => Math.Abs(cp.PxX - location.PxX) + Math.Abs(cp.PxY - location.PxY))
                     .FirstOrDefault();
                 if (nearest is not null)
@@ -51,11 +44,40 @@ internal static class MapSeeder
                     edges.Add((location.Code, nearest.Code));
                 }
             }
+            else
+            {
+                var host = rooms
+                    .Where(r => Math.Abs(r.PxX - location.PxX) < 100 && Math.Abs(r.PxY - location.PxY) < 100)
+                    .OrderBy(r => Math.Abs(r.PxX - location.PxX) + Math.Abs(r.PxY - location.PxY))
+                    .FirstOrDefault();
+                if (host is not null)
+                {
+                    edges.Add((location.Code, host.Code));
+                }
+                else
+                {
+                    var nearest = corridorPoints
+                        .Where(cp => {
+                            var dx = Math.Abs(cp.PxX - location.PxX);
+                            var dy = Math.Abs(cp.PxY - location.PxY);
+                            return dx <= 250 && dy <= 150;
+                        })
+                        .OrderBy(cp => Math.Abs(cp.PxX - location.PxX) + Math.Abs(cp.PxY - location.PxY))
+                        .FirstOrDefault();
+                    if (nearest is not null)
+                    {
+                        edges.Add((location.Code, nearest.Code));
+                    }
+                }
+            }
         }
         
-        edges.AddRange(chain.Zip(chain.Skip(1)));
+        for (int i = 0; i < corridorPoints.Count - 1; i++)
+        {
+            edges.Add((corridorPoints[i].Code, corridorPoints[i + 1].Code));
+        }
         
-        return (nodes, edges);
+        return (allNodes, edges);
     }
 
     /// <summary>Returns true when a new version was published.</summary>
