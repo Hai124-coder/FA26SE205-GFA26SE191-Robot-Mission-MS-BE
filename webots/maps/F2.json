@@ -2,7 +2,7 @@
   "floor": "F2",
   "widthM": 102,
   "heightM": 44,
-  "corridorY": 22,
+  "corridorY": 23,
   "nodes": [
     {
       "id": "F2-PHARM",
@@ -36,7 +36,7 @@
     },
     {
       "id": "F2-ICU",
-      "x": 14,
+      "x": 13.5,
       "y": 13,
       "type": "stop"
     },
@@ -73,148 +73,250 @@
     {
       "id": "F2-WASTE",
       "x": 94.5,
-      "y": 10.5,
-      "type": "stop"
-    },
-    {
-      "id": "F2-CS-PH",
-      "x": 7,
-      "y": 41,
-      "type": "charger"
-    },
-    {
-      "id": "F2-CS-ST",
-      "x": 96,
-      "y": 41,
-      "type": "charger"
-    },
-    {
-      "id": "F2-CS-WS",
-      "x": 94.5,
-      "y": 2,
-      "type": "charger"
-    },
-    {
-      "id": "F2-CLEAN",
-      "x": 96.8,
-      "y": 13,
-      "type": "charger"
-    },
-    {
-      "id": "F2-WP-1",
-      "x": 36,
-      "y": 25,
-      "type": "stop"
-    },
-    {
-      "id": "F2-WP-2",
-      "x": 57,
-      "y": 25,
-      "type": "stop"
-    },
-    {
-      "id": "F2-WP-3",
-      "x": 78,
-      "y": 25,
-      "type": "stop"
-    },
-    {
-      "id": "F2-WP-4",
-      "x": 23,
-      "y": 13,
-      "type": "stop"
-    },
-    {
-      "id": "F2-WP-5",
-      "x": 56,
       "y": 11,
       "type": "stop"
     },
     {
+      "id": "F2-CS-PH",
+      "x": 8,
+      "y": 36,
+      "type": "charger"
+    },
+    {
+      "id": "F2-CS-ST",
+      "x": 99,
+      "y": 36,
+      "type": "charger"
+    },
+    {
+      "id": "F2-CS-WS",
+      "x": 99,
+      "y": 4,
+      "type": "charger"
+    },
+    {
+      "id": "F2-CLEAN",
+      "x": 98.5,
+      "y": 21.8,
+      "type": "charger"
+    },
+    {
+      "id": "F2-WP-1",
+      "x": 40,
+      "y": 24.2,
+      "type": "stop"
+    },
+    {
+      "id": "F2-WP-2",
+      "x": 61,
+      "y": 24.2,
+      "type": "stop"
+    },
+    {
+      "id": "F2-WP-3",
+      "x": 82,
+      "y": 24.2,
+      "type": "stop"
+    },
+    {
+      "id": "F2-WP-4",
+      "x": 20,
+      "y": 21.8,
+      "type": "stop"
+    },
+    {
+      "id": "F2-WP-5",
+      "x": 58,
+      "y": 9.5,
+      "type": "stop"
+    },
+    {
       "id": "F2-COR-1",
-      "x": 14,
-      "y": 24,
+      "x": 3,
+      "y": 23,
       "type": "waypoint"
     },
     {
       "id": "F2-COR-2",
-      "x": 37,
-      "y": 24,
+      "x": 46.5,
+      "y": 23,
       "type": "waypoint"
     },
     {
       "id": "F2-COR-3",
-      "x": 74,
-      "y": 24,
+      "x": 84.5,
+      "y": 23,
       "type": "waypoint"
     },
     {
       "id": "F2-COR-4",
-      "x": 83,
-      "y": 24,
+      "x": 100,
+      "y": 23,
       "type": "waypoint"
     },
     {
       "id": "F2-COR-5",
-      "x": 83,
-      "y": 13,
+      "x": 46.5,
+      "y": 10,
       "type": "waypoint"
     },
     {
       "id": "F2-COR-6",
-      "x": 71,
-      "y": 6,
+      "x": 84.5,
+      "y": 10,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-PHARM",
+      "x": 14,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-WARD-A",
+      "x": 36,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-WARD-B",
+      "x": 57,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-PEDS",
+      "x": 78,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-STORE",
+      "x": 96,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-ICU",
+      "x": 13.5,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-BLOOD",
+      "x": 56,
+      "y": 10,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-LAB",
+      "x": 74,
+      "y": 10,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-SURG",
+      "x": 52.5,
+      "y": 10,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-RESP",
+      "x": 70.5,
+      "y": 10,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-WASTE",
+      "x": 84.5,
+      "y": 11,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-CLEAN",
+      "x": 98.5,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-WP-1",
+      "x": 40,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-WP-2",
+      "x": 61,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-WP-3",
+      "x": 82,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-WP-4",
+      "x": 20,
+      "y": 23,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F2-WP-5",
+      "x": 58,
+      "y": 10,
       "type": "waypoint"
     }
   ],
   "edges": [
     {
       "from": "F2-PHARM",
-      "to": "F2-COR-1"
+      "to": "J:F2-PHARM"
     },
     {
       "from": "F2-WARD-A",
-      "to": "F2-COR-2"
+      "to": "J:F2-WARD-A"
     },
     {
       "from": "F2-WARD-B",
-      "to": "F2-COR-3"
+      "to": "J:F2-WARD-B"
     },
     {
       "from": "F2-PEDS",
-      "to": "F2-COR-3"
+      "to": "J:F2-PEDS"
     },
     {
       "from": "F2-STORE",
-      "to": "F2-COR-4"
+      "to": "J:F2-STORE"
     },
     {
       "from": "F2-ICU",
-      "to": "F2-COR-1"
+      "to": "J:F2-ICU"
     },
     {
       "from": "F2-CARD",
-      "to": "F2-COR-2"
+      "to": "J:F2-WARD-A"
     },
     {
       "from": "F2-BLOOD",
-      "to": "F2-COR-6"
+      "to": "J:F2-BLOOD"
     },
     {
       "from": "F2-LAB",
-      "to": "F2-COR-3"
+      "to": "J:F2-LAB"
     },
     {
       "from": "F2-SURG",
-      "to": "F2-COR-6"
+      "to": "J:F2-SURG"
     },
     {
       "from": "F2-RESP",
-      "to": "F2-COR-6"
+      "to": "J:F2-RESP"
     },
     {
       "from": "F2-WASTE",
-      "to": "F2-COR-5"
+      "to": "J:F2-WASTE"
     },
     {
       "from": "F2-CS-PH",
@@ -230,47 +332,119 @@
     },
     {
       "from": "F2-CLEAN",
-      "to": "F2-WASTE"
+      "to": "J:F2-CLEAN"
     },
     {
       "from": "F2-WP-1",
-      "to": "F2-WARD-A"
+      "to": "J:F2-WP-1"
     },
     {
       "from": "F2-WP-2",
-      "to": "F2-WARD-B"
+      "to": "J:F2-WP-2"
     },
     {
       "from": "F2-WP-3",
-      "to": "F2-PEDS"
+      "to": "J:F2-WP-3"
     },
     {
       "from": "F2-WP-4",
-      "to": "F2-ICU"
+      "to": "J:F2-WP-4"
     },
     {
       "from": "F2-WP-5",
-      "to": "F2-BLOOD"
+      "to": "J:F2-WP-5"
     },
     {
       "from": "F2-COR-1",
+      "to": "J:F2-ICU"
+    },
+    {
+      "from": "J:F2-ICU",
+      "to": "J:F2-PHARM"
+    },
+    {
+      "from": "J:F2-PHARM",
+      "to": "J:F2-WP-4"
+    },
+    {
+      "from": "J:F2-WP-4",
+      "to": "J:F2-WARD-A"
+    },
+    {
+      "from": "J:F2-WARD-A",
+      "to": "J:F2-WP-1"
+    },
+    {
+      "from": "J:F2-WP-1",
       "to": "F2-COR-2"
     },
     {
       "from": "F2-COR-2",
+      "to": "J:F2-WARD-B"
+    },
+    {
+      "from": "J:F2-WARD-B",
+      "to": "J:F2-WP-2"
+    },
+    {
+      "from": "J:F2-WP-2",
+      "to": "J:F2-PEDS"
+    },
+    {
+      "from": "J:F2-PEDS",
+      "to": "J:F2-WP-3"
+    },
+    {
+      "from": "J:F2-WP-3",
       "to": "F2-COR-3"
     },
     {
       "from": "F2-COR-3",
+      "to": "J:F2-STORE"
+    },
+    {
+      "from": "J:F2-STORE",
+      "to": "J:F2-CLEAN"
+    },
+    {
+      "from": "J:F2-CLEAN",
       "to": "F2-COR-4"
     },
     {
-      "from": "F2-COR-4",
+      "from": "F2-COR-2",
       "to": "F2-COR-5"
     },
     {
       "from": "F2-COR-5",
+      "to": "J:F2-SURG"
+    },
+    {
+      "from": "J:F2-SURG",
+      "to": "J:F2-BLOOD"
+    },
+    {
+      "from": "J:F2-BLOOD",
+      "to": "J:F2-WP-5"
+    },
+    {
+      "from": "J:F2-WP-5",
+      "to": "J:F2-RESP"
+    },
+    {
+      "from": "J:F2-RESP",
+      "to": "J:F2-LAB"
+    },
+    {
+      "from": "J:F2-LAB",
       "to": "F2-COR-6"
+    },
+    {
+      "from": "F2-COR-6",
+      "to": "J:F2-WASTE"
+    },
+    {
+      "from": "J:F2-WASTE",
+      "to": "F2-COR-3"
     }
   ],
   "rooms": [
@@ -319,7 +493,7 @@
       "name": "H\u1ED3i s\u1EE9c t\u00EDch c\u1EF1c",
       "x": 5,
       "y": 5,
-      "width": 18,
+      "width": 17,
       "height": 16
     },
     {
@@ -366,9 +540,9 @@
       "id": "F2-WASTE",
       "name": "Tr\u1EA1m r\u00E1c",
       "x": 87,
-      "y": 0,
+      "y": 1,
       "width": 15,
-      "height": 21
+      "height": 20
     }
   ]
 }

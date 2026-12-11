@@ -120,7 +120,8 @@ public sealed class ReferenceDataSeeder(RobotMissionDbContext db, string? defaul
 
     private async Task SeedFloorAsync(Zone zone, IReadOnlyDictionary<string, RobotType> robotTypes)
     {
-        Count(nameof(MapVersion), await MapSeeder.EnsurePublishedAsync(db, zone));
+        var mapReplaced = await MapSeeder.EnsurePublishedAsync(db, zone);
+        Count(nameof(MapVersion), mapReplaced);
         var map = await db.MapVersions.SingleAsync(x => x.ZoneId == zone.Id && x.Status == MapVersionStatus.Published);
         var nodeCodes = await db.MapNodes.Where(x => x.MapVersionId == map.Id).Select(x => x.Code).ToListAsync();
 
@@ -133,6 +134,12 @@ public sealed class ReferenceDataSeeder(RobotMissionDbContext db, string? defaul
                 SortOrder = Array.IndexOf(ReferenceCatalog.Locations(zone.Code), spec) + 1 }, x => x.Code, spec.Code);
             Require(location.ZoneId == zone.Id && location.Kind == spec.Kind && location.MapNodeCode == spec.Code,
                 $"Location {spec.Code} has incompatible floor/kind/node. Run migration 022 first.");
+            if (mapReplaced && ReferenceCatalog.OlderMarkers.Contains(location.Description))
+            {
+                // The seeded map moved: rooms made by an earlier seed follow it. Rows edited by people keep their values.
+                (location.RectX, location.RectY, location.RectW, location.RectH) = (spec.RectX, spec.RectY, spec.RectW, spec.RectH);
+                location.Description = ReferenceCatalog.Marker;
+            }
             location.RectX = Fill(location.RectX, spec.RectX, spec.Code, "RectX");
             location.RectY = Fill(location.RectY, spec.RectY, spec.Code, "RectY");
             location.RectW = Fill(location.RectW, spec.RectW, spec.Code, "RectW");
