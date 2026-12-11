@@ -36,6 +36,33 @@ public sealed class AuthTests(ApiFixture api)
     }
 
     [Fact]
+    public async Task Five_wrong_passwords_lock_the_username_for_a_while()
+    {
+        var name = await api.AddOperatorAsync();
+        for (var i = 0; i < 5; i++)
+            (await api.Client().PostAsync("/auth/login", new { username = name, password = "sai-" + i })).IsProblem(401, "INVALID_CREDENTIALS");
+        // locked now: even the right password is refused, and the answer says to wait
+        var locked = await api.Client().PostAsync("/auth/login", new { username = name, password = ApiFixture.Password });
+        locked.IsProblem(429, "LOGIN_LOCKED");
+        Assert.Contains("15 phút", locked.Text("detail"));
+        // another user is not affected
+        var other = await api.AddOperatorAsync();
+        await api.LoginAsync(other);
+    }
+
+    [Fact]
+    public async Task A_correct_login_clears_the_wrong_password_count()
+    {
+        var name = await api.AddOperatorAsync();
+        for (var i = 0; i < 4; i++)
+            (await api.Client().PostAsync("/auth/login", new { username = name, password = "sai" })).IsProblem(401, "INVALID_CREDENTIALS");
+        await api.LoginAsync(name);
+        for (var i = 0; i < 4; i++)
+            (await api.Client().PostAsync("/auth/login", new { username = name, password = "sai" })).IsProblem(401, "INVALID_CREDENTIALS");
+        await api.LoginAsync(name);
+    }
+
+    [Fact]
     public async Task Locked_account_cannot_login_but_wrong_password_stays_secret()
     {
         var name = await api.AddOperatorAsync(active: false);
