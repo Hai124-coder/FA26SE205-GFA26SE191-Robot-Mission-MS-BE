@@ -17,28 +17,67 @@ internal static class MapSeeder
 
     internal static (IReadOnlyList<Node> Nodes, IReadOnlyList<(string From, string To)> Edges) BuildGraph(string floor)
     {
-        const int corridor = 220;
         var locations = ReferenceCatalog.Locations(floor);
         var rooms = locations.Where(x => x.RoomPxX is not null).ToArray();
-        var nodes = locations.Select(x => new Node(x.Code, x.PxX, x.PxY, x.IsStation ? NodeType.Charger : NodeType.Stop)).ToList();
+        var corridorPoints = locations.Where(x => x.Kind == LocationKind.Corridor).OrderBy(x => x.Code).ToList();
+        var allNodes = locations.Select(x => new Node(x.Code, x.PxX, x.PxY, x.Kind == LocationKind.Corridor ? NodeType.Waypoint : (x.IsStation ? NodeType.Charger : NodeType.Stop))).ToList();
         var edges = new List<(string, string)>();
-        var chain = new List<string>();
+        
+        var byCode = allNodes.ToDictionary(x => x.Code);
+        
         foreach (var location in locations)
         {
-            if (Math.Abs(location.PxY - corridor) <= 1) { chain.Add(location.Code); continue; }
-            var host = location.RoomPxX is not null ? null : rooms
-                .Where(r => Math.Abs(r.PxX - location.PxX) < 75 && (r.PxY < corridor) == (location.PxY < corridor))
-                .OrderBy(r => Math.Abs(r.PxX - location.PxX)).FirstOrDefault();
-            if (host is not null) { edges.Add((location.Code, host.Code)); continue; }
-            var junction = "J:" + location.Code;
-            nodes.Add(new Node(junction, location.PxX, corridor, NodeType.Waypoint));
-            edges.Add((location.Code, junction));
-            chain.Add(junction);
+            if (location.Kind == LocationKind.Corridor) continue;
+            
+            if (location.RoomPxX is not null)
+            {
+                var nearest = corridorPoints
+                    .Where(cp => {
+                        var dx = Math.Abs(cp.PxX - location.PxX);
+                        var dy = Math.Abs(cp.PxY - location.PxY);
+                        return dx <= 250 && dy <= 150;
+                    })
+                    .OrderBy(cp => Math.Abs(cp.PxX - location.PxX) + Math.Abs(cp.PxY - location.PxY))
+                    .FirstOrDefault();
+                if (nearest is not null)
+                {
+                    edges.Add((location.Code, nearest.Code));
+                }
+            }
+            else
+            {
+                var host = rooms
+                    .Where(r => Math.Abs(r.PxX - location.PxX) < 100 && Math.Abs(r.PxY - location.PxY) < 100)
+                    .OrderBy(r => Math.Abs(r.PxX - location.PxX) + Math.Abs(r.PxY - location.PxY))
+                    .FirstOrDefault();
+                if (host is not null)
+                {
+                    edges.Add((location.Code, host.Code));
+                }
+                else
+                {
+                    var nearest = corridorPoints
+                        .Where(cp => {
+                            var dx = Math.Abs(cp.PxX - location.PxX);
+                            var dy = Math.Abs(cp.PxY - location.PxY);
+                            return dx <= 250 && dy <= 150;
+                        })
+                        .OrderBy(cp => Math.Abs(cp.PxX - location.PxX) + Math.Abs(cp.PxY - location.PxY))
+                        .FirstOrDefault();
+                    if (nearest is not null)
+                    {
+                        edges.Add((location.Code, nearest.Code));
+                    }
+                }
+            }
         }
-        var byCode = nodes.ToDictionary(x => x.Code);
-        chain = chain.OrderBy(code => byCode[code].PxX).ToList(); // stable, like Array.sort
-        edges.AddRange(chain.Zip(chain.Skip(1)));
-        return (nodes, edges);
+        
+        for (int i = 0; i < corridorPoints.Count - 1; i++)
+        {
+            edges.Add((corridorPoints[i].Code, corridorPoints[i + 1].Code));
+        }
+        
+        return (allNodes, edges);
     }
 
     /// <summary>Returns true when a new version was published.</summary>
@@ -84,5 +123,44 @@ internal static class MapSeeder
     {
         using var source = JsonDocument.Parse(map.SourceJson);
         return source.RootElement.ValueKind == JsonValueKind.Object && source.RootElement.TryGetProperty("seed", out var value) ? value.GetString() : null;
+    }
+
+    internal static async Task ExportMapJsonAsync(string floor, string outputPath)
+    {
+        var (specs, links) = BuildGraph(floor);
+        var locations = ReferenceCatalog.Locations(floor);
+        var nodes = specs.Select(x => new
+        {
+            id = x.Code,
+            x = x.X,
+            y = x.Y,
+            type = x.Type.ToString().ToLowerInvariant()
+        }).ToList();
+        var edges = links.Select(x => new
+        {
+            from = x.From,
+            to = x.To
+        }).ToList();
+        var rooms = locations.Where(x => x.RoomPxX is not null).Select(x => new
+        {
+            id = x.Code,
+            name = x.Name,
+            x = x.RectX,
+            y = x.RectY,
+            width = x.RectW,
+            height = x.RectH
+        }).ToList();
+        var output = new
+        {
+            floor,
+            widthM = ReferenceCatalog.MapWidthM,
+            heightM = ReferenceCatalog.MapHeightM,
+            corridorY = ReferenceCatalog.CorridorYM,
+            nodes,
+            edges,
+            rooms
+        };
+        var json = JsonSerializer.Serialize(output, new JsonSerializerOptions { WriteIndented = true });
+        await File.WriteAllTextAsync(outputPath, json);
     }
 }
