@@ -143,10 +143,10 @@ def generate(map_data, output_path):
   basicTimeStep 16
 }}''')
 
-    # top-down view, slightly tilted so it looks 3-D
+    # straight top-down view, centered on map
     out.append(f'''Viewpoint {{
-  orientation 1 0 0 -1.2
-  position 0 110 35
+  orientation 1 0 0 -1.5708
+  position 0 130 0
 }}''')
 
     out.append('TexturedBackground { texture "empty_office" }')
@@ -239,13 +239,13 @@ def generate(map_data, output_path):
 
         if ntype == 'charger':
             col = '0.20 0.45 0.90'
-            r   = 0.35
+            r   = 0.6
         elif ntype == 'waypoint':
             col = '0.55 0.55 0.60'
-            r   = 0.12
+            r   = 0.3
         else:
             col = '0.88 0.28 0.28'
-            r   = 0.22
+            r   = 0.45
 
         out.append(solid_cylinder(nid, wx, 0.06, wz, 0.10, r, col))
 
@@ -262,17 +262,22 @@ def generate(map_data, output_path):
         length   = max(math.hypot(dx, dz), 0.01)
         angle    = math.atan2(dx, dz)
 
+        # loop edges (top room ↔ bottom room) = yellow; corridor/branch = dark gray
+        f_room = not (fc.startswith('J:') or any(x in fc for x in ['COR','WP','CS','CLEAN']))
+        t_room = not (tc.startswith('J:') or any(x in tc for x in ['COR','WP','CS','CLEAN']))
+        edge_col = '0.95 0.80 0.10' if (f_room and t_room) else '0.35 0.35 0.42'
+
         out.append(f'''Solid {{
-  translation {mx:.4f} 0.013 {mz:.4f}
+  translation {mx:.4f} 0.015 {mz:.4f}
   rotation 0 1 0 {angle:.5f}
   children [
     Shape {{
       appearance PBRAppearance {{
-        baseColor 0.38 0.38 0.44
+        baseColor {edge_col}
         roughness 0.9
         metalness 0
       }}
-      geometry Box {{ size 0.07 0.006 {length:.4f} }}
+      geometry Box {{ size 0.2 0.015 {length:.4f} }}
     }}
   ]
   name "e_{fc}_{tc}"

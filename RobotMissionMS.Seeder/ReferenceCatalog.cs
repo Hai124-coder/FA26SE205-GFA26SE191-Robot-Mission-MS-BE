@@ -33,7 +33,6 @@ internal static class ReferenceCatalog
 
     internal sealed record ItemSpec(string Code, string Mission, string Name, string Unit, string Packaging, decimal Kg, int Capacity, string LimitNote)
     {
-        // Short reason used by the backend; the full sentence is CapacityLimitNote.
         internal string LimitReason => LimitNote == "Thể tích ngăn" ? "VOLUME" : LimitNote.StartsWith("Khối lượng") ? "WEIGHT" : "POLICY";
     }
 
@@ -63,62 +62,88 @@ internal static class ReferenceCatalog
         ("F3", "Tầng 3 — Khối Ngoại", "Ngoại, Sản, Tai Mũi Họng, Chấn thương chỉnh hình")
     ];
 
-    // 10 px of the frontend drawing = 1 m; y is flipped so that it grows to the north like the simulator.
     internal const double MapWidthM = 102, MapHeightM = 44, CorridorYM = 22;
 
-    internal sealed record LocationSpec(string Code, string Name, LocationKind Kind, int PxX, int PxY, int? RoomPxX, int? RoomPxY, int Ports)
+    internal sealed record LocationSpec(string Code, string Name, LocationKind Kind, int PxX, int PxY, int? RoomPxX, int? RoomPxY, int Ports, int? RoomPxW = null, int? RoomPxH = null)
     {
         internal double X => PxX / 10.0;
         internal double Y => (440 - PxY) / 10.0;
         internal double? RectX => RoomPxX / 10.0;
-        internal double? RectY => RoomPxY is null ? null : (440 - RoomPxY.Value - 160) / 10.0;
-        internal double? RectW => RoomPxX is null ? null : 14;
-        internal double? RectH => RoomPxX is null ? null : 16;
+        internal double? RectY => RoomPxY is null ? null : (440 - RoomPxY.Value - (RoomPxH ?? 160)) / 10.0;
+        internal double? RectW => RoomPxW / 10.0;
+        internal double? RectH => RoomPxH / 10.0;
         internal bool IsStation => Kind is LocationKind.Charger or LocationKind.CleanStation;
     }
 
-    private static LocationSpec Room(string code, string name, LocationKind kind, char row, int slot)
-    {
-        var x = 40 + slot * 160;
-        return new(code, name, kind, x + 70, row == 'T' ? 182 : 258, x, row == 'T' ? 30 : 250, 0);
-    }
+    private static LocationSpec Room(string code, string name, LocationKind kind, int x, int y, int w, int h)
+        => new(code, name, kind, x + w / 2, y + h / 2, x, y, 0, w, h);
 
-    private static LocationSpec Point(string code, string name, LocationKind kind, int x, int y, int ports = 0) => new(code, name, kind, x, y, null, null, ports);
+    private static LocationSpec Point(string code, string name, LocationKind kind, int x, int y, int ports = 0) 
+        => new(code, name, kind, x, y, null, null, ports);
 
     internal static LocationSpec[] Locations(string floor) => floor == "F2" ? F2 : F3;
 
     private static readonly LocationSpec[] F2 =
     [
-        Room("F2-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 'T', 0), Room("F2-WARD-A", "Khoa Nội A", LocationKind.Dept, 'T', 1),
-        Room("F2-WARD-B", "Khoa Nội B", LocationKind.Dept, 'T', 2), Room("F2-PEDS", "Khoa Nhi", LocationKind.Dept, 'T', 3),
-        Room("F2-ICU", "Hồi sức tích cực", LocationKind.Dept, 'T', 4), Room("F2-CARD", "Khoa Tim mạch", LocationKind.Dept, 'T', 5),
-        Room("F2-STORE", "Kho vật tư", LocationKind.Storage, 'B', 0), Room("F2-BLOOD", "Phòng lấy máu", LocationKind.Specimen, 'B', 1),
-        Room("F2-LAB", "Phòng xét nghiệm", LocationKind.Dept, 'B', 2), Room("F2-SURG", "Khoa Ngoại tổng hợp", LocationKind.Dept, 'B', 3),
-        Room("F2-RESP", "Khoa Hô hấp", LocationKind.Dept, 'B', 4), Room("F2-WASTE", "Trạm rác", LocationKind.WasteStation, 'B', 5),
-        Point("F2-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 110, 110, 2), Point("F2-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 110, 330, 1),
-        Point("F2-CS-WS", "Sạc · Trạm rác", LocationKind.Charger, 910, 330, 1), Point("F2-CLEAN", "Trạm CLEAN cuối hành lang", LocationKind.CleanStation, 968, 220, 1),
-        Point("F2-WP-1", "Rác · Nội A", LocationKind.WastePoint, 298, 182), Point("F2-WP-2", "Rác · Nội B", LocationKind.WastePoint, 458, 182),
-        Point("F2-WP-3", "Rác · Nhi", LocationKind.WastePoint, 618, 182), Point("F2-WP-4", "Rác · Hồi sức", LocationKind.WastePoint, 778, 182),
-        Point("F2-WP-5", "Rác · Ngoại", LocationKind.WastePoint, 618, 258),
-        Point("F2-COR-1", "Hành lang đoạn 1", LocationKind.Corridor, 60, 220), Point("F2-COR-2", "Hành lang đoạn 2", LocationKind.Corridor, 340, 220),
-        Point("F2-COR-3", "Hành lang đoạn 3", LocationKind.Corridor, 660, 220), Point("F2-COR-4", "Hành lang đoạn 4", LocationKind.Corridor, 930, 220)
+        Room("F2-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 50, 50, 180, 140),
+        Room("F2-WARD-A", "Khoa Nội A", LocationKind.Dept, 280, 50, 160, 140),
+        Room("F2-WARD-B", "Khoa Nội B", LocationKind.Dept, 490, 50, 160, 140),
+        Room("F2-PEDS", "Khoa Nhi", LocationKind.Dept, 700, 50, 160, 140),
+        Room("F2-STORE", "Kho vật tư", LocationKind.Storage, 900, 50, 120, 140),
+        Room("F2-ICU", "Hồi sức tích cực", LocationKind.Dept, 50, 230, 180, 160),
+        Room("F2-CARD", "Khoa Tim mạch", LocationKind.Dept, 280, 230, 160, 160),
+        Room("F2-BLOOD", "Phòng lấy máu", LocationKind.Specimen, 490, 230, 140, 100),
+        Room("F2-LAB", "Phòng xét nghiệm", LocationKind.Dept, 660, 230, 160, 100),
+        Room("F2-SURG", "Khoa Ngoại tổng hợp", LocationKind.Dept, 490, 350, 140, 90),
+        Room("F2-RESP", "Khoa Hô hấp", LocationKind.Dept, 660, 350, 160, 90),
+        Room("F2-WASTE", "Trạm rác", LocationKind.WasteStation, 870, 230, 150, 210),
+        Point("F2-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 70, 30, 2),
+        Point("F2-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 960, 30, 1),
+        Point("F2-CS-WS", "Sạc · Trạm rác", LocationKind.Charger, 945, 420, 1),
+        Point("F2-CLEAN", "Trạm CLEAN cuối hành lang", LocationKind.CleanStation, 968, 310, 1),
+        Point("F2-WP-1", "Rác · Nội A", LocationKind.WastePoint, 360, 190),
+        Point("F2-WP-2", "Rác · Nội B", LocationKind.WastePoint, 570, 190),
+        Point("F2-WP-3", "Rác · Nhi", LocationKind.WastePoint, 780, 190),
+        Point("F2-WP-4", "Rác · Hồi sức", LocationKind.WastePoint, 230, 310),
+        Point("F2-WP-5", "Rác · Ngoại", LocationKind.WastePoint, 560, 330),
+        Point("F2-COR-1", "Hành lang đoạn 1", LocationKind.Corridor, 140, 200),
+        Point("F2-COR-2", "Hành lang đoạn 2", LocationKind.Corridor, 370, 200),
+        Point("F2-COR-3", "Hành lang đoạn 3", LocationKind.Corridor, 740, 200),
+        Point("F2-COR-4", "Hành lang đoạn 4", LocationKind.Corridor, 830, 200),
+        Point("F2-COR-5", "Hành lang đoạn 5", LocationKind.Corridor, 830, 310),
+        Point("F2-COR-6", "Hành lang đoạn 6", LocationKind.Corridor, 830, 390)
     ];
 
     private static readonly LocationSpec[] F3 =
     [
-        Room("F3-SURG-A", "Khoa Ngoại A", LocationKind.Dept, 'T', 0), Room("F3-SURG-B", "Khoa Ngoại B", LocationKind.Dept, 'T', 1),
-        Room("F3-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 'T', 2), Room("F3-OBS", "Khoa Sản", LocationKind.Dept, 'T', 3),
-        Room("F3-ENT", "Tai Mũi Họng", LocationKind.Dept, 'T', 4), Room("F3-ORTHO", "Chấn thương chỉnh hình", LocationKind.Dept, 'T', 5),
-        Room("F3-OR", "Phòng mổ", LocationKind.Dept, 'B', 0), Room("F3-RECOV", "Phòng hồi tỉnh", LocationKind.Dept, 'B', 1),
-        Room("F3-STORE", "Kho vật tư", LocationKind.Storage, 'B', 2), Room("F3-ENDO", "Phòng nội soi", LocationKind.Dept, 'B', 3),
-        Room("F3-XRAY", "Chẩn đoán hình ảnh", LocationKind.Dept, 'B', 4), Room("F3-WASTE", "Trạm rác", LocationKind.WasteStation, 'B', 5),
-        Point("F3-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 430, 110, 2), Point("F3-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 430, 330, 1),
-        Point("F3-CS-WS", "Sạc · Trạm rác", LocationKind.Charger, 910, 330, 1), Point("F3-CLEAN", "Trạm CLEAN đầu hành lang", LocationKind.CleanStation, 32, 220, 1),
-        Point("F3-WP-1", "Rác · Ngoại A", LocationKind.WastePoint, 138, 182), Point("F3-WP-2", "Rác · Ngoại B", LocationKind.WastePoint, 298, 182),
-        Point("F3-WP-3", "Rác · Sản", LocationKind.WastePoint, 618, 182), Point("F3-WP-4", "Rác · CTCH", LocationKind.WastePoint, 938, 182),
-        Point("F3-WP-5", "Rác · Phòng mổ", LocationKind.WastePoint, 138, 258),
-        Point("F3-COR-1", "Hành lang đoạn 1", LocationKind.Corridor, 70, 220), Point("F3-COR-2", "Hành lang đoạn 2", LocationKind.Corridor, 380, 220),
-        Point("F3-COR-3", "Hành lang đoạn 3", LocationKind.Corridor, 690, 220), Point("F3-COR-4", "Hành lang đoạn 4", LocationKind.Corridor, 950, 220)
+        Room("F3-SURG-A", "Khoa Ngoại A", LocationKind.Dept, 50, 50, 170, 140),
+        Room("F3-SURG-B", "Khoa Ngoại B", LocationKind.Dept, 270, 50, 170, 140),
+        Room("F3-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 490, 50, 180, 140),
+        Room("F3-OBS", "Khoa Sản", LocationKind.Dept, 720, 50, 160, 140),
+        Room("F3-ENT", "Tai Mũi Họng", LocationKind.Dept, 920, 50, 100, 140),
+        Room("F3-OR", "Phòng mổ", LocationKind.Dept, 50, 230, 170, 160),
+        Room("F3-RECOV", "Phòng hồi tỉnh", LocationKind.Dept, 270, 230, 170, 160),
+        Room("F3-STORE", "Kho vật tư", LocationKind.Storage, 490, 230, 180, 100),
+        Room("F3-ENDO", "Phòng nội soi", LocationKind.Dept, 270, 410, 170, 80),
+        Room("F3-XRAY", "Chẩn đoán hình ảnh", LocationKind.Dept, 490, 350, 160, 90),
+        Room("F3-ORTHO", "Chấn thương chỉnh hình", LocationKind.Dept, 700, 350, 160, 90),
+        Room("F3-WASTE", "Trạm rác", LocationKind.WasteStation, 910, 230, 110, 210),
+        Point("F3-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 580, 30, 2),
+        Point("F3-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 580, 210, 1),
+        Point("F3-CS-WS", "Sạc · Trạm rác", LocationKind.Charger, 965, 420, 1),
+        Point("F3-CLEAN", "Trạm CLEAN đầu hành lang", LocationKind.CleanStation, 32, 200, 1),
+        Point("F3-WP-1", "Rác · Ngoại A", LocationKind.WastePoint, 135, 190),
+        Point("F3-WP-2", "Rác · Ngoại B", LocationKind.WastePoint, 355, 190),
+        Point("F3-WP-3", "Rác · Sản", LocationKind.WastePoint, 800, 190),
+        Point("F3-WP-4", "Rác · ENT", LocationKind.WastePoint, 970, 190),
+        Point("F3-WP-5", "Rác · Phòng mổ", LocationKind.WastePoint, 135, 350),
+        Point("F3-COR-1", "Hành lang đoạn 1", LocationKind.Corridor, 135, 200),
+        Point("F3-COR-2", "Hành lang đoạn 2", LocationKind.Corridor, 355, 200),
+        Point("F3-COR-3", "Hành lang đoạn 3", LocationKind.Corridor, 580, 200),
+        Point("F3-COR-4", "Hành lang đoạn 4", LocationKind.Corridor, 790, 200),
+        Point("F3-COR-5", "Hành lang đoạn 5", LocationKind.Corridor, 860, 200),
+        Point("F3-COR-6", "Hành lang đoạn 6", LocationKind.Corridor, 860, 330),
+        Point("F3-COR-7", "Hành lang đoạn 7", LocationKind.Corridor, 580, 330)
     ];
 
     internal static readonly (string Mission, string Floor, string Location)[] Pickups =
@@ -137,7 +162,6 @@ internal static class ReferenceCatalog
         ("CLEAN-02", "CLEAN_BOT", "F3", "F3-CLEAN", 49)
     ];
 
-    // Passwords are never stored here: they come from Seeder:DefaultPassword.
     internal static readonly (string Username, string FullName, string Role, string? Floor, bool Active, bool Fixed)[] Accounts =
     [
         ("Admin12345", "Nguyễn Quốc Bảo", "ADMIN", null, true, true),
