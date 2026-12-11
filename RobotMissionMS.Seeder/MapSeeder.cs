@@ -85,4 +85,43 @@ internal static class MapSeeder
         using var source = JsonDocument.Parse(map.SourceJson);
         return source.RootElement.ValueKind == JsonValueKind.Object && source.RootElement.TryGetProperty("seed", out var value) ? value.GetString() : null;
     }
+
+    internal static async Task ExportMapJsonAsync(string floor, string outputPath)
+    {
+        var (specs, links) = BuildGraph(floor);
+        var locations = ReferenceCatalog.Locations(floor);
+        var nodes = specs.Select(x => new
+        {
+            id = x.Code,
+            x = x.X,
+            y = x.Y,
+            type = x.Type.ToString().ToLowerInvariant()
+        }).ToList();
+        var edges = links.Select(x => new
+        {
+            from = x.From,
+            to = x.To
+        }).ToList();
+        var rooms = locations.Where(x => x.RoomPxX is not null).Select(x => new
+        {
+            id = x.Code,
+            name = x.Name,
+            x = x.RectX,
+            y = x.RectY,
+            width = x.RectW,
+            height = x.RectH
+        }).ToList();
+        var output = new
+        {
+            floor,
+            widthM = ReferenceCatalog.MapWidthM,
+            heightM = ReferenceCatalog.MapHeightM,
+            corridorY = ReferenceCatalog.CorridorYM,
+            nodes,
+            edges,
+            rooms
+        };
+        var json = JsonSerializer.Serialize(output, new JsonSerializerOptions { WriteIndented = true });
+        await File.WriteAllTextAsync(outputPath, json);
+    }
 }

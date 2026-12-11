@@ -4,9 +4,9 @@ using Npgsql;
 using RobotMissionMS.DataAccess.Persistence;
 using RobotMissionMS.Seeder;
 
-if (args.Length != 1 || args[0] is not ("--preview" or "--apply" or "--demo" or "--create-admin"))
+if (args.Length != 1 || args[0] is not ("--preview" or "--apply" or "--demo" or "--create-admin" or "--export-maps"))
 {
-    Console.WriteLine("Usage: dotnet run --project RobotMissionMS.Seeder -- --preview|--apply|--demo|--create-admin");
+    Console.WriteLine("Usage: dotnet run --project RobotMissionMS.Seeder -- --preview|--apply|--demo|--create-admin|--export-maps");
     Console.WriteLine("Requires DOTNET_ENVIRONMENT=Development. Preview validates inserts then rolls back. --demo needs --apply first.");
     return args.Length == 1 && args[0] == "--help" ? 0 : 1;
 }
@@ -39,6 +39,15 @@ try
     if (args[0] == "--create-admin")
     {
         await AdminBootstrapper.RunAsync(db);
+        return 0;
+    }
+    if (args[0] == "--export-maps")
+    {
+        var outputDir = Path.Combine(Directory.GetCurrentDirectory(), "webots", "maps");
+        Directory.CreateDirectory(outputDir);
+        await MapSeeder.ExportMapJsonAsync("F2", Path.Combine(outputDir, "F2.json"));
+        await MapSeeder.ExportMapJsonAsync("F3", Path.Combine(outputDir, "F3.json"));
+        Console.WriteLine($"Exported F2.json and F3.json to {outputDir}");
         return 0;
     }
     await using var transaction = await db.Database.BeginTransactionAsync();
