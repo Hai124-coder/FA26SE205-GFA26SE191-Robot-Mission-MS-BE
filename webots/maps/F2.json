@@ -60,14 +60,14 @@
     },
     {
       "id": "F2-SURG",
-      "x": 56,
-      "y": 4.5,
+      "x": 52.5,
+      "y": 5,
       "type": "stop"
     },
     {
       "id": "F2-RESP",
-      "x": 74,
-      "y": 4.5,
+      "x": 70.5,
+      "y": 5,
       "type": "stop"
     },
     {
@@ -162,8 +162,8 @@
     },
     {
       "id": "F2-COR-6",
-      "x": 83,
-      "y": 5,
+      "x": 71,
+      "y": 6,
       "type": "waypoint"
     }
   ],
@@ -175,10 +175,6 @@
     {
       "from": "F2-WARD-A",
       "to": "F2-COR-2"
-    },
-    {
-      "from": "F2-WARD-B",
-      "to": "F2-COR-3"
     },
     {
       "from": "F2-PEDS",
@@ -197,16 +193,8 @@
       "to": "F2-COR-2"
     },
     {
-      "from": "F2-BLOOD",
-      "to": "F2-COR-3"
-    },
-    {
       "from": "F2-LAB",
       "to": "F2-COR-3"
-    },
-    {
-      "from": "F2-SURG",
-      "to": "F2-COR-6"
     },
     {
       "from": "F2-RESP",
@@ -215,14 +203,6 @@
     {
       "from": "F2-WASTE",
       "to": "F2-COR-5"
-    },
-    {
-      "from": "F2-CS-PH",
-      "to": "F2-COR-1"
-    },
-    {
-      "from": "F2-CS-ST",
-      "to": "F2-COR-4"
     },
     {
       "from": "F2-CS-WS",
@@ -349,18 +329,18 @@
     {
       "id": "F2-SURG",
       "name": "Khoa Ngo\u1EA1i t\u1ED5ng h\u1EE3p",
-      "x": 49,
-      "y": 0,
-      "width": 14,
-      "height": 9
+      "x": 45,
+      "y": 1,
+      "width": 15,
+      "height": 8
     },
     {
       "id": "F2-RESP",
       "name": "Khoa H\u00F4 h\u1EA5p",
-      "x": 66,
-      "y": 0,
-      "width": 16,
-      "height": 9
+      "x": 63,
+      "y": 1,
+      "width": 15,
+      "height": 8
     },
     {
       "id": "F2-WASTE",

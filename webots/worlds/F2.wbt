@@ -972,7 +972,7 @@ Solid {
   name "sign_F2-LAB"
 }
 Solid {
-  translation 5.0000 0.0150 -17.5000
+  translation 1.5000 0.0150 -17.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -980,13 +980,13 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 13.8500 0.0100 8.8500 }
+      geometry Box { size 14.8500 0.0100 7.8500 }
     }
   ]
   name "rf_F2-SURG"
 }
 Solid {
-  translation -2.0000 1.2500 -17.5000
+  translation -6.0000 1.2500 -17.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -994,14 +994,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 0.1500 2.5000 9.0000 }
+      geometry Box { size 0.1500 2.5000 8.0000 }
     }
   ]
   name "wL_F2-SURG"
-  boundingObject Box { size 0.15 2.5 9 }
+  boundingObject Box { size 0.15 2.5 8 }
 }
 Solid {
-  translation 12.0000 1.2500 -17.5000
+  translation 9.0000 1.2500 -17.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1009,14 +1009,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 0.1500 2.5000 9.0000 }
+      geometry Box { size 0.1500 2.5000 8.0000 }
     }
   ]
   name "wR_F2-SURG"
-  boundingObject Box { size 0.15 2.5 9 }
+  boundingObject Box { size 0.15 2.5 8 }
 }
 Solid {
-  translation 5.0000 1.2500 -22.0000
+  translation 1.5000 1.2500 -21.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1024,14 +1024,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 14.0000 2.5000 0.1500 }
+      geometry Box { size 15.0000 2.5000 0.1500 }
     }
   ]
   name "wBack_F2-SURG"
-  boundingObject Box { size 14 2.5 0.15 }
+  boundingObject Box { size 15 2.5 0.15 }
 }
 Solid {
-  translation 1.0000 1.2500 -13.0000
+  translation -2.7500 1.2500 -13.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1039,14 +1039,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 6.0000 2.5000 0.1500 }
+      geometry Box { size 6.5000 2.5000 0.1500 }
     }
   ]
   name "wFL_F2-SURG"
-  boundingObject Box { size 6.0 2.5 0.15 }
+  boundingObject Box { size 6.5 2.5 0.15 }
 }
 Solid {
-  translation 9.0000 1.2500 -13.0000
+  translation 5.7500 1.2500 -13.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1054,14 +1054,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 6.0000 2.5000 0.1500 }
+      geometry Box { size 6.5000 2.5000 0.1500 }
     }
   ]
   name "wFR_F2-SURG"
-  boundingObject Box { size 6.0 2.5 0.15 }
+  boundingObject Box { size 6.5 2.5 0.15 }
 }
 Solid {
-  translation 5.0000 2.5800 -13.0000
+  translation 1.5000 2.5800 -13.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1075,7 +1075,7 @@ Solid {
   name "sign_F2-SURG"
 }
 Solid {
-  translation 23.0000 0.0150 -17.5000
+  translation 19.5000 0.0150 -17.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1083,13 +1083,13 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 15.8500 0.0100 8.8500 }
+      geometry Box { size 14.8500 0.0100 7.8500 }
     }
   ]
   name "rf_F2-RESP"
 }
 Solid {
-  translation 15.0000 1.2500 -17.5000
+  translation 12.0000 1.2500 -17.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1097,14 +1097,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 0.1500 2.5000 9.0000 }
+      geometry Box { size 0.1500 2.5000 8.0000 }
     }
   ]
   name "wL_F2-RESP"
-  boundingObject Box { size 0.15 2.5 9 }
+  boundingObject Box { size 0.15 2.5 8 }
 }
 Solid {
-  translation 31.0000 1.2500 -17.5000
+  translation 27.0000 1.2500 -17.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1112,14 +1112,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 0.1500 2.5000 9.0000 }
+      geometry Box { size 0.1500 2.5000 8.0000 }
     }
   ]
   name "wR_F2-RESP"
-  boundingObject Box { size 0.15 2.5 9 }
+  boundingObject Box { size 0.15 2.5 8 }
 }
 Solid {
-  translation 23.0000 1.2500 -22.0000
+  translation 19.5000 1.2500 -21.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1127,14 +1127,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 16.0000 2.5000 0.1500 }
+      geometry Box { size 15.0000 2.5000 0.1500 }
     }
   ]
   name "wBack_F2-RESP"
-  boundingObject Box { size 16 2.5 0.15 }
+  boundingObject Box { size 15 2.5 0.15 }
 }
 Solid {
-  translation 18.5000 1.2500 -13.0000
+  translation 15.2500 1.2500 -13.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1142,14 +1142,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 7.0000 2.5000 0.1500 }
+      geometry Box { size 6.5000 2.5000 0.1500 }
     }
   ]
   name "wFL_F2-RESP"
-  boundingObject Box { size 7.0 2.5 0.15 }
+  boundingObject Box { size 6.5 2.5 0.15 }
 }
 Solid {
-  translation 27.5000 1.2500 -13.0000
+  translation 23.7500 1.2500 -13.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1157,14 +1157,14 @@ Solid {
         roughness 0.6
         metalness 0
       }
-      geometry Box { size 7.0000 2.5000 0.1500 }
+      geometry Box { size 6.5000 2.5000 0.1500 }
     }
   ]
   name "wFR_F2-RESP"
-  boundingObject Box { size 7.0 2.5 0.15 }
+  boundingObject Box { size 6.5 2.5 0.15 }
 }
 Solid {
-  translation 23.0000 2.5800 -13.0000
+  translation 19.5000 2.5800 -13.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1416,7 +1416,7 @@ Solid {
   boundingObject Cylinder { height 0.1 radius 0.45 }
 }
 Solid {
-  translation 5.0000 0.0600 -17.5000
+  translation 1.5000 0.0600 -17.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1431,7 +1431,7 @@ Solid {
   boundingObject Cylinder { height 0.1 radius 0.45 }
 }
 Solid {
-  translation 23.0000 0.0600 -17.5000
+  translation 19.5000 0.0600 -17.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1671,7 +1671,7 @@ Solid {
   boundingObject Cylinder { height 0.1 radius 0.3 }
 }
 Solid {
-  translation 32.0000 0.0600 -17.0000
+  translation 20.0000 0.0600 -16.0000
   children [
     Shape {
       appearance PBRAppearance {
@@ -1714,21 +1714,6 @@ Solid {
     }
   ]
   name "e_F2-WARD-A_F2-COR-2"
-}
-Solid {
-  translation 14.5000 0.015 6.0000
-  rotation 0 1 0 2.01064
-  children [
-    Shape {
-      appearance PBRAppearance {
-        baseColor 0.35 0.35 0.42
-        roughness 0.9
-        metalness 0
-      }
-      geometry Box { size 0.2 0.015 18.7883 }
-    }
-  ]
-  name "e_F2-WARD-B_F2-COR-3"
 }
 Solid {
   translation 25.0000 0.015 6.0000
@@ -1791,21 +1776,6 @@ Solid {
   name "e_F2-CARD_F2-COR-2"
 }
 Solid {
-  translation 14.0000 0.015 -2.0000
-  rotation 0 1 0 1.15257
-  children [
-    Shape {
-      appearance PBRAppearance {
-        baseColor 0.35 0.35 0.42
-        roughness 0.9
-        metalness 0
-      }
-      geometry Box { size 0.2 0.015 19.6977 }
-    }
-  ]
-  name "e_F2-BLOOD_F2-COR-3"
-}
-Solid {
   translation 23.0000 0.015 -2.0000
   rotation 0 1 0 0.00000
   children [
@@ -1821,8 +1791,8 @@ Solid {
   name "e_F2-LAB_F2-COR-3"
 }
 Solid {
-  translation 18.5000 0.015 -17.2500
-  rotation 0 1 0 1.55228
+  translation 19.7500 0.015 -16.5000
+  rotation 0 1 0 0.46365
   children [
     Shape {
       appearance PBRAppearance {
@@ -1830,22 +1800,7 @@ Solid {
         roughness 0.9
         metalness 0
       }
-      geometry Box { size 0.2 0.015 27.0046 }
-    }
-  ]
-  name "e_F2-SURG_F2-COR-6"
-}
-Solid {
-  translation 27.5000 0.015 -17.2500
-  rotation 0 1 0 1.51530
-  children [
-    Shape {
-      appearance PBRAppearance {
-        baseColor 0.35 0.35 0.42
-        roughness 0.9
-        metalness 0
-      }
-      geometry Box { size 0.2 0.015 9.0139 }
+      geometry Box { size 0.2 0.015 1.1180 }
     }
   ]
   name "e_F2-RESP_F2-COR-6"
@@ -1864,36 +1819,6 @@ Solid {
     }
   ]
   name "e_F2-WASTE_F2-COR-5"
-}
-Solid {
-  translation -40.5000 0.015 10.5000
-  rotation 0 1 0 2.75099
-  children [
-    Shape {
-      appearance PBRAppearance {
-        baseColor 0.35 0.35 0.42
-        roughness 0.9
-        metalness 0
-      }
-      geometry Box { size 0.2 0.015 18.3848 }
-    }
-  ]
-  name "e_F2-CS-PH_F2-COR-1"
-}
-Solid {
-  translation 38.5000 0.015 10.5000
-  rotation 0 1 0 -2.48875
-  children [
-    Shape {
-      appearance PBRAppearance {
-        baseColor 0.35 0.35 0.42
-        roughness 0.9
-        metalness 0
-      }
-      geometry Box { size 0.2 0.015 21.4009 }
-    }
-  ]
-  name "e_F2-CS-ST_F2-COR-4"
 }
 Solid {
   translation 43.5000 0.015 -15.7500
@@ -2061,8 +1986,8 @@ Solid {
   name "e_F2-COR-4_F2-COR-5"
 }
 Solid {
-  translation 32.0000 0.015 -13.0000
-  rotation 0 1 0 3.14159
+  translation 26.0000 0.015 -12.5000
+  rotation 0 1 0 -2.09887
   children [
     Shape {
       appearance PBRAppearance {
@@ -2070,7 +1995,7 @@ Solid {
         roughness 0.9
         metalness 0
       }
-      geometry Box { size 0.2 0.015 8.0000 }
+      geometry Box { size 0.2 0.015 13.8924 }
     }
   ]
   name "e_F2-COR-5_F2-COR-6"

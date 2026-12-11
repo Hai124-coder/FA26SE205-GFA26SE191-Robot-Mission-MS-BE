@@ -94,8 +94,8 @@ internal static class ReferenceCatalog
         Room("F2-CARD", "Khoa Tim mạch", LocationKind.Dept, 280, 230, 160, 160),
         Room("F2-BLOOD", "Phòng lấy máu", LocationKind.Specimen, 490, 230, 140, 100),
         Room("F2-LAB", "Phòng xét nghiệm", LocationKind.Dept, 660, 230, 160, 100),
-        Room("F2-SURG", "Khoa Ngoại tổng hợp", LocationKind.Dept, 490, 350, 140, 90),
-        Room("F2-RESP", "Khoa Hô hấp", LocationKind.Dept, 660, 350, 160, 90),
+        Room("F2-SURG", "Khoa Ngoại tổng hợp", LocationKind.Dept, 450, 350, 150, 80),
+        Room("F2-RESP", "Khoa Hô hấp", LocationKind.Dept, 630, 350, 150, 80),
         Room("F2-WASTE", "Trạm rác", LocationKind.WasteStation, 870, 230, 150, 210),
         Point("F2-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 70, 30, 2),
         Point("F2-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 960, 30, 1),
@@ -111,7 +111,7 @@ internal static class ReferenceCatalog
         Point("F2-COR-3", "Hành lang đoạn 3", LocationKind.Corridor, 740, 200),
         Point("F2-COR-4", "Hành lang đoạn 4", LocationKind.Corridor, 830, 200),
         Point("F2-COR-5", "Hành lang đoạn 5", LocationKind.Corridor, 830, 310),
-        Point("F2-COR-6", "Hành lang đoạn 6", LocationKind.Corridor, 830, 390)
+        Point("F2-COR-6", "Hành lang đoạn 6", LocationKind.Corridor, 710, 380)
     ];
 
     private static readonly LocationSpec[] F3 =
@@ -124,9 +124,9 @@ internal static class ReferenceCatalog
         Room("F3-OR", "Phòng mổ", LocationKind.Dept, 50, 230, 170, 160),
         Room("F3-RECOV", "Phòng hồi tỉnh", LocationKind.Dept, 270, 230, 170, 160),
         Room("F3-STORE", "Kho vật tư", LocationKind.Storage, 490, 230, 180, 100),
-        Room("F3-ENDO", "Phòng nội soi", LocationKind.Dept, 270, 410, 170, 80),
-        Room("F3-XRAY", "Chẩn đoán hình ảnh", LocationKind.Dept, 490, 350, 160, 90),
-        Room("F3-ORTHO", "Chấn thương chỉnh hình", LocationKind.Dept, 700, 350, 160, 90),
+        Room("F3-ENDO", "Phòng nội soi", LocationKind.Dept, 450, 350, 150, 80),
+        Room("F3-XRAY", "Chẩn đoán hình ảnh", LocationKind.Dept, 630, 350, 140, 80),
+        Room("F3-ORTHO", "Chấn thương chỉnh hình", LocationKind.Dept, 800, 350, 140, 80),
         Room("F3-WASTE", "Trạm rác", LocationKind.WasteStation, 910, 230, 110, 210),
         Point("F3-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 580, 30, 2),
         Point("F3-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 580, 210, 1),
@@ -136,14 +136,14 @@ internal static class ReferenceCatalog
         Point("F3-WP-2", "Rác · Ngoại B", LocationKind.WastePoint, 355, 190),
         Point("F3-WP-3", "Rác · Sản", LocationKind.WastePoint, 800, 190),
         Point("F3-WP-4", "Rác · ENT", LocationKind.WastePoint, 970, 190),
-        Point("F3-WP-5", "Rác · Phòng mổ", LocationKind.WastePoint, 135, 350),
+        Point("F3-WP-5", "Rác · Phòng mổ", LocationKind.WastePoint, 135, 310),
         Point("F3-COR-1", "Hành lang đoạn 1", LocationKind.Corridor, 135, 200),
         Point("F3-COR-2", "Hành lang đoạn 2", LocationKind.Corridor, 355, 200),
         Point("F3-COR-3", "Hành lang đoạn 3", LocationKind.Corridor, 580, 200),
         Point("F3-COR-4", "Hành lang đoạn 4", LocationKind.Corridor, 790, 200),
         Point("F3-COR-5", "Hành lang đoạn 5", LocationKind.Corridor, 860, 200),
         Point("F3-COR-6", "Hành lang đoạn 6", LocationKind.Corridor, 860, 330),
-        Point("F3-COR-7", "Hành lang đoạn 7", LocationKind.Corridor, 580, 330)
+        Point("F3-COR-7", "Hành lang đoạn 7", LocationKind.Corridor, 540, 320)
     ];
 
     internal static readonly (string Mission, string Floor, string Location)[] Pickups =

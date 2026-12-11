@@ -54,20 +54,20 @@
     },
     {
       "id": "F3-ENDO",
-      "x": 35.5,
-      "y": -1,
+      "x": 52.5,
+      "y": 5,
       "type": "stop"
     },
     {
       "id": "F3-XRAY",
-      "x": 57,
-      "y": 4.5,
+      "x": 70,
+      "y": 5,
       "type": "stop"
     },
     {
       "id": "F3-ORTHO",
-      "x": 78,
-      "y": 4.5,
+      "x": 87,
+      "y": 5,
       "type": "stop"
     },
     {
@@ -127,7 +127,7 @@
     {
       "id": "F3-WP-5",
       "x": 13.5,
-      "y": 9,
+      "y": 13,
       "type": "stop"
     },
     {
@@ -168,8 +168,8 @@
     },
     {
       "id": "F3-COR-7",
-      "x": 58,
-      "y": 11,
+      "x": 54,
+      "y": 12,
       "type": "waypoint"
     }
   ],
@@ -204,14 +204,10 @@
     },
     {
       "from": "F3-STORE",
-      "to": "F3-COR-7"
+      "to": "F3-COR-3"
     },
     {
       "from": "F3-ENDO",
-      "to": "F3-COR-2"
-    },
-    {
-      "from": "F3-XRAY",
       "to": "F3-COR-7"
     },
     {
@@ -221,10 +217,6 @@
     {
       "from": "F3-WASTE",
       "to": "F3-COR-6"
-    },
-    {
-      "from": "F3-CS-PH",
-      "to": "F3-COR-3"
     },
     {
       "from": "F3-CS-ST",
@@ -351,26 +343,26 @@
     {
       "id": "F3-ENDO",
       "name": "Ph\u00F2ng n\u1ED9i soi",
-      "x": 27,
-      "y": -5,
-      "width": 17,
+      "x": 45,
+      "y": 1,
+      "width": 15,
       "height": 8
     },
     {
       "id": "F3-XRAY",
       "name": "Ch\u1EA9n \u0111o\u00E1n h\u00ECnh \u1EA3nh",
-      "x": 49,
-      "y": 0,
-      "width": 16,
-      "height": 9
+      "x": 63,
+      "y": 1,
+      "width": 14,
+      "height": 8
     },
     {
       "id": "F3-ORTHO",
       "name": "Ch\u1EA5n th\u01B0\u01A1ng ch\u1EC9nh h\u00ECnh",
-      "x": 70,
-      "y": 0,
-      "width": 16,
-      "height": 9
+      "x": 80,
+      "y": 1,
+      "width": 14,
+      "height": 8
     },
     {
       "id": "F3-WASTE",

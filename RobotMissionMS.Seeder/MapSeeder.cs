@@ -44,6 +44,11 @@ internal static class MapSeeder
             else
             {
                 var nearest = corridorPoints
+                    .Where(cp => {
+                        var dx = Math.Abs(cp.PxX - location.PxX);
+                        var dy = Math.Abs(cp.PxY - location.PxY);
+                        return dx < 150 && dy < 150;
+                    })
                     .OrderBy(cp => Math.Abs(cp.PxX - location.PxX) + Math.Abs(cp.PxY - location.PxY))
                     .FirstOrDefault();
                 if (nearest is not null)
