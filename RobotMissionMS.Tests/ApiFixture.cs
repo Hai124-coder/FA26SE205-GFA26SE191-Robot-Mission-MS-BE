@@ -187,6 +187,8 @@ public sealed class ApiFixture : IAsyncLifetime
     public string NewName() => $"Test.{Interlocked.Increment(ref accounts)}";
 
     public ApiClient Client() => new(factory!.CreateClient());
+    /// <summary>Plain HttpClient, to read response headers or send a raw body.</summary>
+    public HttpClient RawClient() => factory!.CreateClient();
 
     public async Task<ApiClient> LoginAsync(string username, string password = Password)
     {

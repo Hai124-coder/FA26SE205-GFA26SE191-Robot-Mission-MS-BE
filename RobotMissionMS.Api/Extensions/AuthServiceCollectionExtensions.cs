@@ -106,10 +106,22 @@ public static class AuthServiceCollectionExtensions
 
                         var db = context.HttpContext.RequestServices.GetRequiredService<RobotMissionDbContext>();
                         // A locked account is stopped later with 403 ACCOUNT_LOCKED.
-                        var exists = await db.Users.AsNoTracking()
-                            .AnyAsync(user => user.Id == userId && user.DeletedAt == null, context.HttpContext.RequestAborted);
-                        if (!exists)
+                        var user = await db.Users.AsNoTracking().Where(x => x.Id == userId && x.DeletedAt == null)
+                            .Select(x => new { x.IsActive, x.MustChangePassword }).SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+                        if (user is null)
+                        {
                             context.Fail("The user no longer exists.");
+                            return;
+                        }
+                        // Logged out = the session (claim sid) has no live refresh token: the access token stops at once,
+                        // not 30 minutes later. Locked or must-change-password users keep their own 403 answers instead.
+                        if (!user.IsActive || user.MustChangePassword) return;
+                        var sid = context.Principal?.FindFirst("sid")?.Value;
+                        var now = DateTime.UtcNow;
+                        if (!Guid.TryParse(sid, out var familyId) || !await db.RefreshTokens.AsNoTracking().AnyAsync(
+                                x => x.FamilyId == familyId && x.UserId == userId && x.RevokedAt == null && x.ExpiresAt > now,
+                                context.HttpContext.RequestAborted))
+                            context.Fail("The session was logged out.");
                     },
                     OnChallenge = context =>
                     {

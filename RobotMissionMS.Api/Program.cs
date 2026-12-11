@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false); // do not announce "Server: Kestrel"
 
 // LocalConnection is the Postgres in Docker that dev-up -Db Local starts (docs/06 3.14).
 var connectionName = builder.Configuration.GetValue("Database:ConnectionName", "DefaultConnection")!;
@@ -140,6 +141,21 @@ var app = builder.Build();
 
 app.UseExceptionHandler(_ => { });
 
+// Basic security headers on every answer (the API returns JSON only; Swagger UI needs its own scripts).
+app.Use(async (context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["X-Frame-Options"] = "DENY";
+    headers["Referrer-Policy"] = "no-referrer";
+    headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    if (!context.Request.Path.StartsWithSegments("/swagger"))
+        headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
+    await next();
+});
+if (!app.Environment.IsDevelopment())
+    app.UseHsts();
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
@@ -159,6 +175,18 @@ if (!app.Environment.IsDevelopment())
 // the separately hosted Vite frontend are handled without requiring a token.
 app.UseCors("Frontend");
 app.UseAuthentication();
+// A request with the wrong body type is matched to the framework's 415 endpoint, which has no [Authorize]:
+// answer 401 first when nobody is signed in, so the API never says more than "sign in" to a stranger.
+app.Use(async (context, next) =>
+{
+    if (context.GetEndpoint()?.DisplayName == "415 HTTP Unsupported Media Type"
+        && context.User.Identity?.IsAuthenticated != true && context.Request.Path.StartsWithSegments("/api"))
+    {
+        await FrontendProblems.Unauthenticated.WriteAsync(context);
+        return;
+    }
+    await next();
+});
 app.UseMiddleware<MustChangePasswordMiddleware>();
 app.UseAuthorization();
 app.UseRateLimiter();
