@@ -1,0 +1,474 @@
+{
+  "floor": "F3",
+  "widthM": 102,
+  "heightM": 44,
+  "corridorY": 22,
+  "nodes": [
+    {
+      "id": "F3-SURG-A",
+      "x": 11,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-SURG-B",
+      "x": 27,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-PHARM",
+      "x": 43,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-OBS",
+      "x": 59,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-ENT",
+      "x": 75,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-ORTHO",
+      "x": 91,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-OR",
+      "x": 11,
+      "y": 18.2,
+      "type": "stop"
+    },
+    {
+      "id": "F3-RECOV",
+      "x": 27,
+      "y": 18.2,
+      "type": "stop"
+    },
+    {
+      "id": "F3-STORE",
+      "x": 43,
+      "y": 18.2,
+      "type": "stop"
+    },
+    {
+      "id": "F3-ENDO",
+      "x": 59,
+      "y": 18.2,
+      "type": "stop"
+    },
+    {
+      "id": "F3-XRAY",
+      "x": 75,
+      "y": 18.2,
+      "type": "stop"
+    },
+    {
+      "id": "F3-WASTE",
+      "x": 91,
+      "y": 18.2,
+      "type": "stop"
+    },
+    {
+      "id": "F3-CS-PH",
+      "x": 43,
+      "y": 33,
+      "type": "charger"
+    },
+    {
+      "id": "F3-CS-ST",
+      "x": 43,
+      "y": 11,
+      "type": "charger"
+    },
+    {
+      "id": "F3-CS-WS",
+      "x": 91,
+      "y": 11,
+      "type": "charger"
+    },
+    {
+      "id": "F3-CLEAN",
+      "x": 3.2,
+      "y": 22,
+      "type": "charger"
+    },
+    {
+      "id": "F3-WP-1",
+      "x": 13.8,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-WP-2",
+      "x": 29.8,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-WP-3",
+      "x": 61.8,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-WP-4",
+      "x": 93.8,
+      "y": 25.8,
+      "type": "stop"
+    },
+    {
+      "id": "F3-WP-5",
+      "x": 13.8,
+      "y": 18.2,
+      "type": "stop"
+    },
+    {
+      "id": "F3-COR-1",
+      "x": 7,
+      "y": 22,
+      "type": "stop"
+    },
+    {
+      "id": "F3-COR-2",
+      "x": 38,
+      "y": 22,
+      "type": "stop"
+    },
+    {
+      "id": "F3-COR-3",
+      "x": 69,
+      "y": 22,
+      "type": "stop"
+    },
+    {
+      "id": "F3-COR-4",
+      "x": 95,
+      "y": 22,
+      "type": "stop"
+    },
+    {
+      "id": "J:F3-SURG-A",
+      "x": 11,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-SURG-B",
+      "x": 27,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-PHARM",
+      "x": 43,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-OBS",
+      "x": 59,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-ENT",
+      "x": 75,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-ORTHO",
+      "x": 91,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-OR",
+      "x": 11,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-RECOV",
+      "x": 27,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-STORE",
+      "x": 43,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-ENDO",
+      "x": 59,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-XRAY",
+      "x": 75,
+      "y": 22,
+      "type": "waypoint"
+    },
+    {
+      "id": "J:F3-WASTE",
+      "x": 91,
+      "y": 22,
+      "type": "waypoint"
+    }
+  ],
+  "edges": [
+    {
+      "from": "F3-SURG-A",
+      "to": "J:F3-SURG-A"
+    },
+    {
+      "from": "F3-SURG-B",
+      "to": "J:F3-SURG-B"
+    },
+    {
+      "from": "F3-PHARM",
+      "to": "J:F3-PHARM"
+    },
+    {
+      "from": "F3-OBS",
+      "to": "J:F3-OBS"
+    },
+    {
+      "from": "F3-ENT",
+      "to": "J:F3-ENT"
+    },
+    {
+      "from": "F3-ORTHO",
+      "to": "J:F3-ORTHO"
+    },
+    {
+      "from": "F3-OR",
+      "to": "J:F3-OR"
+    },
+    {
+      "from": "F3-RECOV",
+      "to": "J:F3-RECOV"
+    },
+    {
+      "from": "F3-STORE",
+      "to": "J:F3-STORE"
+    },
+    {
+      "from": "F3-ENDO",
+      "to": "J:F3-ENDO"
+    },
+    {
+      "from": "F3-XRAY",
+      "to": "J:F3-XRAY"
+    },
+    {
+      "from": "F3-WASTE",
+      "to": "J:F3-WASTE"
+    },
+    {
+      "from": "F3-CS-PH",
+      "to": "F3-PHARM"
+    },
+    {
+      "from": "F3-CS-ST",
+      "to": "F3-STORE"
+    },
+    {
+      "from": "F3-CS-WS",
+      "to": "F3-WASTE"
+    },
+    {
+      "from": "F3-WP-1",
+      "to": "F3-SURG-A"
+    },
+    {
+      "from": "F3-WP-2",
+      "to": "F3-SURG-B"
+    },
+    {
+      "from": "F3-WP-3",
+      "to": "F3-OBS"
+    },
+    {
+      "from": "F3-WP-4",
+      "to": "F3-ORTHO"
+    },
+    {
+      "from": "F3-WP-5",
+      "to": "F3-OR"
+    },
+    {
+      "from": "F3-CLEAN",
+      "to": "F3-COR-1"
+    },
+    {
+      "from": "F3-COR-1",
+      "to": "J:F3-SURG-A"
+    },
+    {
+      "from": "J:F3-SURG-A",
+      "to": "J:F3-OR"
+    },
+    {
+      "from": "J:F3-OR",
+      "to": "J:F3-SURG-B"
+    },
+    {
+      "from": "J:F3-SURG-B",
+      "to": "J:F3-RECOV"
+    },
+    {
+      "from": "J:F3-RECOV",
+      "to": "F3-COR-2"
+    },
+    {
+      "from": "F3-COR-2",
+      "to": "J:F3-PHARM"
+    },
+    {
+      "from": "J:F3-PHARM",
+      "to": "J:F3-STORE"
+    },
+    {
+      "from": "J:F3-STORE",
+      "to": "J:F3-OBS"
+    },
+    {
+      "from": "J:F3-OBS",
+      "to": "J:F3-ENDO"
+    },
+    {
+      "from": "J:F3-ENDO",
+      "to": "F3-COR-3"
+    },
+    {
+      "from": "F3-COR-3",
+      "to": "J:F3-ENT"
+    },
+    {
+      "from": "J:F3-ENT",
+      "to": "J:F3-XRAY"
+    },
+    {
+      "from": "J:F3-XRAY",
+      "to": "J:F3-ORTHO"
+    },
+    {
+      "from": "J:F3-ORTHO",
+      "to": "J:F3-WASTE"
+    },
+    {
+      "from": "J:F3-WASTE",
+      "to": "F3-COR-4"
+    }
+  ],
+  "rooms": [
+    {
+      "id": "F3-SURG-A",
+      "name": "Khoa Ngo\u1EA1i A",
+      "x": 4,
+      "y": 25,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-SURG-B",
+      "name": "Khoa Ngo\u1EA1i B",
+      "x": 20,
+      "y": 25,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-PHARM",
+      "name": "Ph\u00F2ng thu\u1ED1c",
+      "x": 36,
+      "y": 25,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-OBS",
+      "name": "Khoa S\u1EA3n",
+      "x": 52,
+      "y": 25,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-ENT",
+      "name": "Tai M\u0169i H\u1ECDng",
+      "x": 68,
+      "y": 25,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-ORTHO",
+      "name": "Ch\u1EA5n th\u01B0\u01A1ng ch\u1EC9nh h\u00ECnh",
+      "x": 84,
+      "y": 25,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-OR",
+      "name": "Ph\u00F2ng m\u1ED5",
+      "x": 4,
+      "y": 3,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-RECOV",
+      "name": "Ph\u00F2ng h\u1ED3i t\u1EC9nh",
+      "x": 20,
+      "y": 3,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-STORE",
+      "name": "Kho v\u1EADt t\u01B0",
+      "x": 36,
+      "y": 3,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-ENDO",
+      "name": "Ph\u00F2ng n\u1ED9i soi",
+      "x": 52,
+      "y": 3,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-XRAY",
+      "name": "Ch\u1EA9n \u0111o\u00E1n h\u00ECnh \u1EA3nh",
+      "x": 68,
+      "y": 3,
+      "width": 14,
+      "height": 16
+    },
+    {
+      "id": "F3-WASTE",
+      "name": "Tr\u1EA1m r\u00E1c",
+      "x": 84,
+      "y": 3,
+      "width": 14,
+      "height": 16
+    }
+  ]
+}
