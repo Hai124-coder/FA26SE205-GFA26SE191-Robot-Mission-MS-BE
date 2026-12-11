@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Realtime;
 using RobotMissionMS.Business.Features.Auth.DTOs;
@@ -18,7 +19,7 @@ namespace RobotMissionMS.Api.Controllers;
 [ApiController]
 [Route("api/v1/auth")]
 public sealed class AuthController(IAuthService authService, IUserService users, IOperationsRealtimePublisher realtime,
-    RobotMissionDbContext db, TimeProvider clock) : ControllerBase
+    RobotMissionDbContext db, TimeProvider clock, LoginThrottle throttle) : ControllerBase
 {
     private Guid UserId => Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
 
@@ -26,7 +27,13 @@ public sealed class AuthController(IAuthService authService, IUserService users,
     [HttpPost("login")]
     public async Task<ActionResult<FrontendAuthSessionResponse>> Login([FromBody] LoginRequest request, CancellationToken cancellationToken)
     {
-        var result = await authService.LoginAsync(request, cancellationToken);
+        // Too many wrong passwords for this username: refuse before checking the password again.
+        if (throttle.MinutesLocked(request?.Username) is { } minutes)
+            return new FrontendProblem(429, "LOGIN_LOCKED",
+                $"Sai mật khẩu quá {LoginThrottle.MaxFailures} lần. Hãy thử lại sau {minutes} phút hoặc dùng \"Quên mật khẩu\".").ToResult();
+        var result = await authService.LoginAsync(request!, cancellationToken);
+        if (result.Error == LoginError.InvalidCredentials) throttle.Failed(request!.Username);
+        else if (result.Error is null) throttle.Succeeded(request!.Username);
         if (result.ResetRequestCancelled) await realtime.PublishResetRequestsChangedAsync();
         return await SessionAsync(result.Response, result.Error is { } error ? FrontendProblems.From(error) : null, cancellationToken);
     }

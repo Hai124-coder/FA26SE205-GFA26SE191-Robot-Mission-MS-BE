@@ -67,6 +67,7 @@ builder.Services.AddRateLimiter(options =>
 });
 builder.Services.AddExceptionHandler<FrontendExceptionHandler>();
 builder.Services.AddSignalR();
+builder.Services.AddSingleton<LoginThrottle>(); // wrong-password lock per username (in memory)
 builder.Services.AddSingleton<UserConnections>();
 builder.Services.AddSingleton<IUserConnections>(services => services.GetRequiredService<UserConnections>());
 builder.Services.AddSingleton<IOperationsRealtimePublisher, OperationsRealtimePublisher>();
