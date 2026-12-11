@@ -211,12 +211,20 @@
       "to": "F3-COR-7"
     },
     {
+      "from": "F3-XRAY",
+      "to": "F3-COR-6"
+    },
+    {
       "from": "F3-ORTHO",
       "to": "F3-COR-6"
     },
     {
       "from": "F3-WASTE",
       "to": "F3-COR-6"
+    },
+    {
+      "from": "F3-CS-PH",
+      "to": "F3-PHARM"
     },
     {
       "from": "F3-CS-ST",

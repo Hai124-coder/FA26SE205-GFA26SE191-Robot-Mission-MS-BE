@@ -1716,6 +1716,21 @@ Solid {
   name "e_F2-WARD-A_F2-COR-2"
 }
 Solid {
+  translation 14.5000 0.015 6.0000
+  rotation 0 1 0 2.01064
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.35 0.35 0.42
+        roughness 0.9
+        metalness 0
+      }
+      geometry Box { size 0.2 0.015 18.7883 }
+    }
+  ]
+  name "e_F2-WARD-B_F2-COR-3"
+}
+Solid {
   translation 25.0000 0.015 6.0000
   rotation 0 1 0 -2.67795
   children [
@@ -1776,6 +1791,21 @@ Solid {
   name "e_F2-CARD_F2-COR-2"
 }
 Solid {
+  translation 12.5000 0.015 -11.0000
+  rotation 0 1 0 2.15880
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.35 0.35 0.42
+        roughness 0.9
+        metalness 0
+      }
+      geometry Box { size 0.2 0.015 18.0278 }
+    }
+  ]
+  name "e_F2-BLOOD_F2-COR-6"
+}
+Solid {
   translation 23.0000 0.015 -2.0000
   rotation 0 1 0 0.00000
   children [
@@ -1789,6 +1819,21 @@ Solid {
     }
   ]
   name "e_F2-LAB_F2-COR-3"
+}
+Solid {
+  translation 10.7500 0.015 -16.5000
+  rotation 0 1 0 1.51679
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.35 0.35 0.42
+        roughness 0.9
+        metalness 0
+      }
+      geometry Box { size 0.2 0.015 18.5270 }
+    }
+  ]
+  name "e_F2-SURG_F2-COR-6"
 }
 Solid {
   translation 19.7500 0.015 -16.5000
@@ -1819,6 +1864,36 @@ Solid {
     }
   ]
   name "e_F2-WASTE_F2-COR-5"
+}
+Solid {
+  translation -40.5000 0.015 14.5000
+  rotation 0 1 0 2.48055
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.35 0.35 0.42
+        roughness 0.9
+        metalness 0
+      }
+      geometry Box { size 0.2 0.015 11.4018 }
+    }
+  ]
+  name "e_F2-CS-PH_F2-PHARM"
+}
+Solid {
+  translation 45.0000 0.015 14.5000
+  rotation 0 1 0 3.14159
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.35 0.35 0.42
+        roughness 0.9
+        metalness 0
+      }
+      geometry Box { size 0.2 0.015 9.0000 }
+    }
+  ]
+  name "e_F2-CS-ST_F2-STORE"
 }
 Solid {
   translation 43.5000 0.015 -15.7500
@@ -1896,8 +1971,8 @@ Solid {
   name "e_F2-WP-3_F2-PEDS"
 }
 Solid {
-  translation -32.5000 0.015 -3.5000
-  rotation 0 1 0 -0.68573
+  translation -32.5000 0.015 -9.0000
+  rotation 0 1 0 -1.57080
   children [
     Shape {
       appearance PBRAppearance {
@@ -1905,10 +1980,10 @@ Solid {
         roughness 0.9
         metalness 0
       }
-      geometry Box { size 0.2 0.015 14.2127 }
+      geometry Box { size 0.2 0.015 9.0000 }
     }
   ]
-  name "e_F2-WP-4_F2-COR-1"
+  name "e_F2-WP-4_F2-ICU"
 }
 Solid {
   translation 5.0000 0.015 -8.5000

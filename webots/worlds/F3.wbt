@@ -1836,6 +1836,21 @@ Solid {
   name "e_F3-ENDO_F3-COR-7"
 }
 Solid {
+  translation 27.0000 0.015 -14.0000
+  rotation 0 1 0 1.21203
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.35 0.35 0.42
+        roughness 0.9
+        metalness 0
+      }
+      geometry Box { size 0.2 0.015 17.0880 }
+    }
+  ]
+  name "e_F3-XRAY_F3-COR-6"
+}
+Solid {
   translation 35.5000 0.015 -14.0000
   rotation 0 1 0 -0.16515
   children [
@@ -1864,6 +1879,21 @@ Solid {
     }
   ]
   name "e_F3-WASTE_F3-COR-6"
+}
+Solid {
+  translation 7.0000 0.015 14.5000
+  rotation 0 1 0 3.14159
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.35 0.35 0.42
+        roughness 0.9
+        metalness 0
+      }
+      geometry Box { size 0.2 0.015 9.0000 }
+    }
+  ]
+  name "e_F3-CS-PH_F3-PHARM"
 }
 Solid {
   translation 7.0000 0.015 -2.5000

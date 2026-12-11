@@ -177,6 +177,10 @@
       "to": "F2-COR-2"
     },
     {
+      "from": "F2-WARD-B",
+      "to": "F2-COR-3"
+    },
+    {
       "from": "F2-PEDS",
       "to": "F2-COR-3"
     },
@@ -193,8 +197,16 @@
       "to": "F2-COR-2"
     },
     {
+      "from": "F2-BLOOD",
+      "to": "F2-COR-6"
+    },
+    {
       "from": "F2-LAB",
       "to": "F2-COR-3"
+    },
+    {
+      "from": "F2-SURG",
+      "to": "F2-COR-6"
     },
     {
       "from": "F2-RESP",
@@ -203,6 +215,14 @@
     {
       "from": "F2-WASTE",
       "to": "F2-COR-5"
+    },
+    {
+      "from": "F2-CS-PH",
+      "to": "F2-PHARM"
+    },
+    {
+      "from": "F2-CS-ST",
+      "to": "F2-STORE"
     },
     {
       "from": "F2-CS-WS",
@@ -226,7 +246,7 @@
     },
     {
       "from": "F2-WP-4",
-      "to": "F2-COR-1"
+      "to": "F2-ICU"
     },
     {
       "from": "F2-WP-5",
