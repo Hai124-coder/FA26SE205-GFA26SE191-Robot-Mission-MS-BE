@@ -45,7 +45,7 @@ public sealed class ScheduleApiTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(("Hằng tuần · T2, T4, T6", "CLEAN-01"), (S(weekly, "rec"), S(weekly, "robot")));
         Assert.True(Number(S(weekly, "id")) > Number(S(schedule, "id")));
         Assert.Contains(await api.DbAsync(db => db.ActivityLogs.Where(value => value.Action == "SCHEDULE_CREATED").Select(value => value.DisplayText).ToListAsync()),
-            text => text == $"{S(schedule, "id")} · Gom rác F2 · 07:05");
+            text => text == $"Tạo lịch {S(schedule, "id")} · Gom rác F2 · 07:05");
     }
 
     [Fact]

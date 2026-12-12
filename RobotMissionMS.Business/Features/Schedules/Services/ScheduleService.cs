@@ -39,7 +39,7 @@ public sealed class ScheduleService(RobotMissionDbContext db, ScheduleRunProcess
         AddStops(schedule, stops);
         db.MissionSchedules.Add(schedule);
         await db.SaveChangesAsync(ct);
-        db.ActivityLogs.Add(Activity(user, now, "SCHEDULE_CREATED", schedule, $"{schedule.ScheduleCode} · {type.Name} {zone.Code} · {time:HH\\:mm}"));
+        db.ActivityLogs.Add(Activity(user, now, "SCHEDULE_CREATED", schedule, $"Tạo lịch {schedule.ScheduleCode} · {type.Name} {zone.Code} · {time:HH\\:mm}"));
         await db.SaveChangesAsync(ct);
         return new ScheduleWriteResult { Response = Map(schedule, null, now), Changed = true };
     }
@@ -63,7 +63,7 @@ public sealed class ScheduleService(RobotMissionDbContext db, ScheduleRunProcess
             db.MissionScheduleStops.RemoveRange(schedule.MissionScheduleStops);
             schedule.MissionScheduleStops.Clear();
             AddStops(schedule, stops);
-            db.ActivityLogs.Add(Activity(user, now, "SCHEDULE_UPDATED", schedule, $"{schedule.ScheduleCode} · {type.Name} {zone.Code} · {time:HH\\:mm}"));
+            db.ActivityLogs.Add(Activity(user, now, "SCHEDULE_UPDATED", schedule, $"Sửa lịch {schedule.ScheduleCode} · {type.Name} {zone.Code} · {time:HH\\:mm}"));
             await db.SaveChangesAsync(ct);
         }
         var latest = await LatestRunsAsync([schedule.Id], ct);
@@ -79,7 +79,7 @@ public sealed class ScheduleService(RobotMissionDbContext db, ScheduleRunProcess
         if (changed)
         {
             schedule.IsActive = active;
-            db.ActivityLogs.Add(Activity(user, now, active ? "SCHEDULE_ENABLED" : "SCHEDULE_DISABLED", schedule, schedule.ScheduleCode));
+            db.ActivityLogs.Add(Activity(user, now, active ? "SCHEDULE_ENABLED" : "SCHEDULE_DISABLED", schedule, $"{(active ? "Bật" : "Tắt")} lịch {schedule.ScheduleCode}"));
             await db.SaveChangesAsync(ct);
         }
         var latest = await LatestRunsAsync([schedule.Id], ct);
@@ -94,7 +94,7 @@ public sealed class ScheduleService(RobotMissionDbContext db, ScheduleRunProcess
             return ScheduleWriteResult.Failure(ScheduleError.HasOpenRun);
         var now = DateTime.UtcNow;
         schedule!.DeletedAt = now;
-        db.ActivityLogs.Add(Activity(user, now, "SCHEDULE_DELETED", schedule, schedule.ScheduleCode));
+        db.ActivityLogs.Add(Activity(user, now, "SCHEDULE_DELETED", schedule, $"Xoá lịch {schedule.ScheduleCode}"));
         await db.SaveChangesAsync(ct);
         return new ScheduleWriteResult { Changed = true };
     }
@@ -117,7 +117,7 @@ public sealed class ScheduleService(RobotMissionDbContext db, ScheduleRunProcess
             run.IdempotencyKey = key;
             run.RequestedByUserId = user;
             db.MissionScheduleRuns.Add(run);
-            db.ActivityLogs.Add(Activity(user, now, "SCHEDULE_RUN_REQUESTED", schedule!, schedule!.ScheduleCode));
+            db.ActivityLogs.Add(Activity(user, now, "SCHEDULE_RUN_REQUESTED", schedule!, $"Chạy ngay lịch {schedule!.ScheduleCode}"));
             await db.SaveChangesAsync(ct);
             if (run.Status == ScheduleRunStatus.WaitingForRobot) await processor.EvaluateAsync(run.Id, maxWait, now, ct, notify: false);
             run = await db.MissionScheduleRuns.AsNoTracking().SingleAsync(x => x.Id == run.Id, ct);
