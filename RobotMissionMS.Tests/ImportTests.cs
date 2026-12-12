@@ -277,4 +277,30 @@ public sealed class ImportTests(ApiFixture api)
         Assert.Equal(200, (await sup.GetAsync("/imports")).Status);
         (await (await OperatorAsync()).PostAsync("/imports/sample")).IsProblem(404, "NOT_FOUND");
     }
+
+    [Fact]
+    public void Resent_hospital_file_keeps_each_deadline_the_same_distance_after_arrival()
+    {
+        var old = Book(Legacy, [["YC-1", "F2-ICU", "TH-NACL", 20, "Thường", "09:52", ""], ["YC-2", "F2-ICU", "TH-NACL", 5, "Thường", "", ""], ["YC-3", "F2-ICU", "TH-NACL", 5, "Thường", "00:10", ""]]);
+        var sent = new DateTimeOffset(2026, 12, 12, 9, 12, 0, TimeSpan.FromHours(7));
+        var resent = new DateTimeOffset(2026, 12, 12, 15, 0, 0, TimeSpan.FromHours(7));
+
+        using var book = new XLWorkbook(new MemoryStream(RobotMissionMS.Api.Development.DevelopmentScenarios.ShiftDeadlines(old, sent, resent)));
+        var sheet = book.Worksheet("YeuCau");
+        Assert.Equal("15:40", sheet.Cell(2, 6).GetString()); // 40 phút sau lúc nhận, như file gốc
+        Assert.Equal("", sheet.Cell(3, 6).GetString());      // không có hạn thì giữ trống
+        Assert.Equal("05:58", sheet.Cell(4, 6).GetString()); // hạn qua nửa đêm của file gốc: 14 giờ 58 phút sau lúc nhận
+        Assert.Equal("YC-1", sheet.Cell(2, 1).GetString());  // các cột khác không đổi
+    }
+
+    [Theory]
+    [InlineData("23:50", "00:30", "2026-12-13 00:30")] // file gửi trước nửa đêm, hạn sau nửa đêm → ngày mai
+    [InlineData("23:50", "17:00", "2026-12-12 17:00")] // trễ 6 tiếng → vẫn là hôm nay (đã qua)
+    [InlineData("09:00", "10:30", "2026-12-12 10:30")]
+    public void Clock_only_deadline_means_the_next_sensible_day(string now, string due, string expected)
+    {
+        var nowUtc = new DateTimeOffset(DateTime.Parse($"2026-12-12 {now}"), TimeSpan.FromHours(7)).UtcDateTime;
+        var deadline = RobotMissionMS.Business.Common.VietnamTime.NextDeadline(TimeSpan.Parse(due), nowUtc);
+        Assert.Equal(expected, RobotMissionMS.Business.Common.VietnamTime.Local(deadline).ToString("yyyy-MM-dd HH:mm"));
+    }
 }

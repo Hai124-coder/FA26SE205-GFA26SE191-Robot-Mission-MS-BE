@@ -324,23 +324,23 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
     [
         ("FILE-1", 0, "Khoa Dược & Kho vật tư", "yeu-cau-dot-9h12.xlsx",
         [
-            ("YC-0031", "F2-ICU", "TH-NORA", 30, "URGENT", 4, "Thuốc vận mạch"), ("YC-0032", "F2-SURG", "TH-CEFT", 40, "HIGH", 5, "Kháng sinh trước mổ"),
-            ("YC-0033", "F2-CARD", "TH-PARA", 20, "HIGH", 2, "Đơn thuốc mới giường 12"), ("YC-0034", "F2-WARD-B", "TH-INSU", 30, "HIGH", 6, "Insulin trước ăn"),
-            ("YC-0035", "F2-RESP", "TH-SALB", 15, "NORMAL", 6, "Thuốc khí dung"), ("YC-0036", "F2-PEDS", "TH-PARA", 45, "NORMAL", 7, "Hạ sốt"),
-            ("YC-0037", "F2-ICU", "TH-NACL", 12, "NORMAL", 6, "Dịch truyền"), ("YC-0038", "F2-WARD-A", "TH-AMOX", 20, "NORMAL", null, "Theo y lệnh"),
-            ("YC-0032", "F2-SURG", "VT-TBANG", 25, "HIGH", 5, "Thay băng sau mổ"), ("YC-0038", "F2-WARD-A", "VT-GAC", 60, "NORMAL", 9, ""),
-            ("YC-0036", "F2-PEDS", "VT-GANG-S", 10, "NORMAL", null, ""), ("YC-0031", "F2-ICU", "VT-GANG-M", 12, "NORMAL", 6, ""),
+            ("YC-0031", "F2-ICU", "TH-NORA", 30, "URGENT", 60, "Thuốc vận mạch"), ("YC-0032", "F2-SURG", "TH-CEFT", 40, "HIGH", 90, "Kháng sinh trước mổ"),
+            ("YC-0033", "F2-CARD", "TH-PARA", 20, "HIGH", 45, "Đơn thuốc mới giường 12"), ("YC-0034", "F2-WARD-B", "TH-INSU", 30, "HIGH", 120, "Insulin trước ăn"),
+            ("YC-0035", "F2-RESP", "TH-SALB", 15, "NORMAL", 120, "Thuốc khí dung"), ("YC-0036", "F2-PEDS", "TH-PARA", 45, "NORMAL", 150, "Hạ sốt"),
+            ("YC-0037", "F2-ICU", "TH-NACL", 12, "NORMAL", 120, "Dịch truyền"), ("YC-0038", "F2-WARD-A", "TH-AMOX", 20, "NORMAL", null, "Theo y lệnh"),
+            ("YC-0032", "F2-SURG", "VT-TBANG", 25, "HIGH", 90, "Thay băng sau mổ"), ("YC-0038", "F2-WARD-A", "VT-GAC", 60, "NORMAL", 180, ""),
+            ("YC-0036", "F2-PEDS", "VT-GANG-S", 10, "NORMAL", null, ""), ("YC-0031", "F2-ICU", "VT-GANG-M", 12, "NORMAL", 120, ""),
             ("YC-0039", "F2-WARD-Z", "TH-PARA", 10, "NORMAL", null, "Gõ sai mã khoa"), ("YC-0040", "F2-CARD", "MAY-THO", 1, "URGENT", null, "Máy thở (thiết bị lớn)")
         ]),
         ("FILE-2", 7, "Phòng lấy mẫu", "mau-xet-nghiem-9h19.xlsx",
         [
-            ("YC-0041", "F2-LAB", "XN-KHIMAU", 2, "URGENT", 8, "Khí máu ICU"), ("YC-0042", "F2-LAB", "XN-MAU", 55, "HIGH", 20, "Mẫu sinh hoá các khoa")
+            ("YC-0041", "F2-LAB", "XN-KHIMAU", 2, "URGENT", 60, "Khí máu ICU"), ("YC-0042", "F2-LAB", "XN-MAU", 55, "HIGH", 240, "Mẫu sinh hoá các khoa")
         ]),
         ("FILE-3", 14, "Khoa Dược & Kho vật tư", "yeu-cau-tang-3.xlsx",
         [
-            ("YC-0043", "F3-SURG-A", "TH-CEFT", 20, "URGENT", 9, "Kháng sinh dự phòng"), ("YC-0044", "F3-OBS", "TH-NACL", 10, "HIGH", 12, "Dịch truyền"),
-            ("YC-0045", "F3-ENT", "TH-SALB", 6, "NORMAL", null, ""), ("YC-0046", "F3-RECOV", "TH-PARA", 30, "HIGH", 14, "Giảm đau sau mổ"),
-            ("YC-0047", "F3-OR", "VT-TBANG", 12, "HIGH", 18, "Bộ dụng cụ phẫu thuật")
+            ("YC-0043", "F3-SURG-A", "TH-CEFT", 20, "URGENT", 90, "Kháng sinh dự phòng"), ("YC-0044", "F3-OBS", "TH-NACL", 10, "HIGH", 120, "Dịch truyền"),
+            ("YC-0045", "F3-ENT", "TH-SALB", 6, "NORMAL", null, ""), ("YC-0046", "F3-RECOV", "TH-PARA", 30, "HIGH", 150, "Giảm đau sau mổ"),
+            ("YC-0047", "F3-OR", "VT-TBANG", 12, "HIGH", 180, "Bộ dụng cụ phẫu thuật")
         ])
     ];
 

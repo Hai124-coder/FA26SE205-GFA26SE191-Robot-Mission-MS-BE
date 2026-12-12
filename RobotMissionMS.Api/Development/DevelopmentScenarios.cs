@@ -227,14 +227,16 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
             }
             case "FILE":
             {
-                // A copy of the latest file arrives now; HospitalFileArrivalWorker announces it (import.received, toast).
-                var source = await db.HospitalFiles.AsNoTracking().OrderByDescending(value => value.ReceivedAt).FirstOrDefaultAsync(ct);
+                // A copy of the fullest sample file (12 good rows, 2 deliberate errors) arrives now; HospitalFileArrivalWorker announces it.
+                var source = await db.HospitalFiles.AsNoTracking().OrderByDescending(value => value.RowCount).ThenBy(value => value.ReceivedAt).FirstOrDefaultAsync(ct);
                 if (source is null) return (null, [new IncidentMessage("Chưa có file bệnh viện mẫu (chạy Seeder --demo)", "crit")]);
                 var at = Now;
+                // Same rows, but every deadline keeps its distance from the arrival time: a copy of an old file would arrive already late.
+                var content = ShiftDeadlines(source.Content, VietnamTime.Local(source.ReceivedAt), VietnamTime.Local(at));
                 db.HospitalFiles.Add(new HospitalFile
                 {
-                    Id = Guid.NewGuid(), FileName = $"yeu-cau-bo-sung-{VietnamTime.Local(at):HH'h'mm}.xlsx", SenderName = source.SenderName, Content = source.Content,
-                    SizeBytes = source.SizeBytes, ContentType = source.ContentType, RowCount = source.RowCount, ReceivedAt = at
+                    Id = Guid.NewGuid(), FileName = $"yeu-cau-bo-sung-{VietnamTime.Local(at):HH'h'mm}.xlsx", SenderName = source.SenderName, Content = content,
+                    SizeBytes = content.Length, ContentType = source.ContentType, RowCount = source.RowCount, ReceivedAt = at
                 });
                 break;
             }
@@ -273,6 +275,32 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
     }
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
+
+    /// <summary>
+    /// Moves every "HanGiao" (HH:mm) cell so it stays as far after <paramref name="arrival"/> as it was after <paramref name="sourceArrival"/>.
+    /// Cells that are empty or not a time are left as they are.
+    /// </summary>
+    public static byte[] ShiftDeadlines(byte[] workbookBytes, DateTimeOffset sourceArrival, DateTimeOffset arrival)
+    {
+        using var input = new MemoryStream(workbookBytes);
+        using var workbook = new ClosedXML.Excel.XLWorkbook(input);
+        foreach (var sheet in workbook.Worksheets)
+        {
+            var title = sheet.CellsUsed().FirstOrDefault(cell => cell.GetString().Trim() == "HanGiao");
+            if (title is null) continue;
+            for (var row = title.Address.RowNumber + 1; row <= sheet.LastRowUsed()!.RowNumber(); row++)
+            {
+                var cell = sheet.Cell(row, title.Address.ColumnNumber);
+                if (!TimeOnly.TryParseExact(cell.GetString().Trim(), "HH:mm", out var due)) continue;
+                var after = due.ToTimeSpan() - sourceArrival.TimeOfDay;
+                if (after < TimeSpan.Zero) after += TimeSpan.FromDays(1);
+                cell.SetValue(arrival.Add(after).ToString("HH:mm"));
+            }
+        }
+        using var output = new MemoryStream();
+        workbook.SaveAs(output);
+        return output.ToArray();
+    }
 
     private sealed record Candidate(RobotListItemResponse Robot, FrontendRobot View, Trip? Trip, bool HasSpare)
     {
