@@ -17,6 +17,16 @@ public static partial class VietnamTime
 
     public static DateTime Today(TimeSpan time, DateTime nowUtc) => StartOfDay(nowUtc) + time;
 
+    /// <summary>
+    /// A deadline written as a clock time only ("00:30"). It means today, unless that moment is more than 12 hours ago:
+    /// a file sent at 23:50 with deadline 00:30 means 00:30 tomorrow, while 17:00 read at 23:50 is really late.
+    /// </summary>
+    public static DateTime NextDeadline(TimeSpan time, DateTime nowUtc)
+    {
+        var today = Today(time, nowUtc);
+        return nowUtc - today > TimeSpan.FromHours(12) ? today.AddDays(1) : today;
+    }
+
     /// <summary>"7:05" or "07:05".</summary>
     public static bool TryParseClock(string? text, out TimeSpan time)
     {

@@ -79,7 +79,7 @@ public static partial class RequestRowRules
         if (input.Deadline.Length > 0)
         {
             if (!VietnamTime.TryParseClock(input.Deadline, out var time)) return row with { Error = RequestRowError.DeadlineInvalid };
-            deadlineAt = VietnamTime.Today(time, nowUtc);
+            deadlineAt = VietnamTime.NextDeadline(time, nowUtc);
             if (deadlineAt <= nowUtc) return row with { Error = RequestRowError.DeadlinePassed };
         }
         if (input.RequestCode.Length > MaxRequestCodeLength) return row with { Error = RequestRowError.RequestCodeTooLong };

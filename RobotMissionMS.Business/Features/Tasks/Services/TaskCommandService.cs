@@ -144,7 +144,7 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
             deadline = current;
             return true;
         }
-        deadline = VietnamTime.Today(time, now);
+        deadline = VietnamTime.NextDeadline(time, now);
         error = TaskCommandError.DeadlinePassed;
         return deadline > now;
     }
