@@ -4,7 +4,7 @@ using RobotMissionMS.Business.Common;
 namespace RobotMissionMS.Api.Contracts;
 
 public sealed record FrontendImportDraft(string Id, string Status, string FileName, string Warning,
-    IReadOnlyList<FrontendRequestRow> Rows, FrontendImportSummary Summary);
+    IReadOnlyList<FrontendRequestRow> Rows, FrontendImportSummary Summary, string? FileId = null);
 public sealed record FrontendImportSummary(int Total, int Valid, int Invalid, int Tasks, int Requests);
 public sealed record FrontendImportHistory(IReadOnlyList<FrontendImportHistoryItem> Items);
 public sealed record FrontendImportHistoryItem(string Id, string FileName, string By, string Time, int Total,
@@ -20,7 +20,7 @@ public static class FrontendImportContractMapper
         var rows = draft.Rows.Select(row => row.ToFrontend()).ToList();
         var valid = rows.Where(row => row.Valid).ToList();
         return new FrontendImportDraft(draft.Code, "DRAFT", draft.FileName, Warning(draft), rows, new FrontendImportSummary(rows.Count, valid.Count,
-            rows.Count - valid.Count, valid.Sum(row => row.Parts!.Count), valid.Select(row => row.RequestCode ?? $"row{row.Row}").Distinct().Count()));
+            rows.Count - valid.Count, valid.Sum(row => row.Parts!.Count), valid.Select(row => row.RequestCode ?? $"row{row.Row}").Distinct().Count()), draft.HospitalFileCode);
     }
 
     public static FrontendImportHistory ToFrontend(this IReadOnlyList<ImportHistoryItem> items) => new(items.Select(item =>

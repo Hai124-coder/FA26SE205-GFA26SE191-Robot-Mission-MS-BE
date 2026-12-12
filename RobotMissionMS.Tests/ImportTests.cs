@@ -239,6 +239,21 @@ public sealed class ImportTests(ApiFixture api)
     }
 
     [Fact]
+    public async Task Unfinished_draft_comes_back_after_leaving_the_screen()
+    {
+        var oper = await OperatorAsync();
+        var other = await api.LoginAsync("Operator2");
+        // other tests of this class leave drafts of the same operator
+        while ((await oper.GetAsync("/imports/current")).Body!["draft"]?["id"]?.ToString() is { } left) await oper.DeleteAsync($"/imports/{left}");
+        var id = (await oper.UploadAsync("/imports", Book(Good))).Text("id");
+        var current = (await oper.GetAsync("/imports/current")).Body!["draft"]!;
+        Assert.Equal((id, "DRAFT"), (current["id"]!.ToString(), current["status"]!.ToString()));
+        Assert.Null((await other.GetAsync("/imports/current")).Body!["draft"]);
+        await oper.DeleteAsync($"/imports/{id}");
+        Assert.Null((await oper.GetAsync("/imports/current")).Body!["draft"]);
+    }
+
+    [Fact]
     public async Task Hospital_file_is_marked_only_when_the_draft_is_committed()
     {
         await api.ClearOperationsAsync();

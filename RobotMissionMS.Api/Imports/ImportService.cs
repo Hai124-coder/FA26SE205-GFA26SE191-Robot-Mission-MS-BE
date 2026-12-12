@@ -19,6 +19,7 @@ public interface IImportService
     Task<ImportDraft> CreateDraftAsync(Guid userId, string floor, string fileName, ExcelImportFile content, CancellationToken cancellationToken = default);
     Task<ImportDraft> OpenHospitalFileAsync(Guid userId, string floor, string fileCode, CancellationToken cancellationToken = default);
     Task<ImportDraft> GetAsync(string code, string? floor, CancellationToken cancellationToken = default);
+    Task<ImportDraft?> GetLatestAsync(Guid userId, string floor, CancellationToken cancellationToken = default);
     Task DiscardAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default);
     Task<ImportCommit> CommitAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ImportHistoryItem>> ListAsync(string? floor, DateOnly? date, CancellationToken cancellationToken = default);
@@ -82,7 +83,7 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
         SetTotals(batch, rows);
         db.Batches.Add(batch);
         await db.SaveChangesAsync(cancellationToken);
-        return ToDraft(batch, rows);
+        return ToDraft(batch, rows, await FileCodeAsync(hospitalFileId, cancellationToken));
     }
 
     public async Task<ImportDraft> GetAsync(string code, string? floor, CancellationToken cancellationToken = default)
@@ -90,8 +91,22 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
         var batch = await db.Batches.AsNoTracking().Include(value => value.Zone).Include(value => value.BatchRows)
             .SingleOrDefaultAsync(value => value.BatchCode == code && value.Status == BatchStatus.Draft, cancellationToken);
         if (batch?.Zone is null || floor is not null && batch.Zone.Code != floor) throw new ImportException(FrontendProblems.ImportNotFound);
-        return ToDraft(batch, Check(Inputs(batch), await catalog.GetAsync(cancellationToken), batch.Zone.Code, Now));
+        return ToDraft(batch, Check(Inputs(batch), await catalog.GetAsync(cancellationToken), batch.Zone.Code, Now), await FileCodeAsync(batch.HospitalFileId, cancellationToken));
     }
+
+    /// <summary>The draft this operator left open (page reloaded, went to another screen). Drafts from earlier days are dropped.</summary>
+    public async Task<ImportDraft?> GetLatestAsync(Guid userId, string floor, CancellationToken cancellationToken = default)
+    {
+        var mine = db.Batches.Where(value => value.Status == BatchStatus.Draft && value.CreatedByUserId == userId && value.Zone!.Code == floor);
+        var today = VietnamTime.StartOfDay(Now);
+        var stale = await mine.Where(value => value.CreatedAt < today).Include(value => value.BatchRows).ToListAsync(cancellationToken);
+        if (stale.Count > 0) { db.Batches.RemoveRange(stale); await db.SaveChangesAsync(cancellationToken); }
+        var code = await mine.OrderByDescending(value => value.CreatedAt).Select(value => value.BatchCode).FirstOrDefaultAsync(cancellationToken);
+        return code is null ? null : await GetAsync(code, floor, cancellationToken);
+    }
+
+    private async Task<string?> FileCodeAsync(Guid? fileId, CancellationToken cancellationToken) => fileId is null ? null
+        : await db.HospitalFiles.Where(file => file.Id == fileId).Select(file => file.FileCode).SingleOrDefaultAsync(cancellationToken);
 
     public async Task DiscardAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default)
     {
@@ -204,6 +219,6 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
         batch.GeneratedMissions = rows.Sum(row => row.Parts.Count);
     }
 
-    private static ImportDraft ToDraft(Batch batch, IReadOnlyList<RequestRow> rows) =>
-        new(batch.BatchCode, batch.FileName ?? string.Empty, batch.TemplateVersion ?? string.Empty, batch.HospitalFileId is not null, rows);
+    private static ImportDraft ToDraft(Batch batch, IReadOnlyList<RequestRow> rows, string? fileCode) =>
+        new(batch.BatchCode, batch.FileName ?? string.Empty, batch.TemplateVersion ?? string.Empty, batch.HospitalFileId is not null, rows, fileCode);
 }

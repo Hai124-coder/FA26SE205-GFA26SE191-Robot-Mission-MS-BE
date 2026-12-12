@@ -36,6 +36,12 @@ public sealed class ImportsController(IImportService imports) : ControllerBase
     public Task<IActionResult> Import([FromForm] ImportUploadForm upload, CancellationToken cancellationToken) =>
         Run(async floor => Ok((await imports.UploadAsync(ActorId, floor!, upload.File, cancellationToken)).ToFrontend()));
 
+    /// <summary>The draft this operator left unfinished, so the screen can show it again; null when there is none.</summary>
+    [HttpGet("current")]
+    [Authorize(Policy = AuthPolicies.OperatorOnly)]
+    public Task<IActionResult> Current(CancellationToken cancellationToken) =>
+        Run(async floor => Ok(new { draft = (await imports.GetLatestAsync(ActorId, floor!, cancellationToken))?.ToFrontend() }));
+
     [HttpGet("{id}")]
     [Authorize(Policy = AuthPolicies.OperationsRead)]
     public Task<IActionResult> Get(string id, CancellationToken cancellationToken) =>
