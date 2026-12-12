@@ -266,6 +266,36 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
         Assert.Empty(Faulted("BATTERY_CRITICAL"));
     }
 
+    [Fact]
+    public async Task A_robot_that_restarts_on_a_trip_raises_one_fault_and_the_operator_frees_it()
+    {
+        var (trip, code) = await StartedAsync();
+        var clock = new TestClock();
+        var store = new RobotLiveStore(clock);
+        store.SetRobots(await RobotsAsync());
+        store.Accept(State("MED-01", clock) with { Status = "MOVING", OrderId = trip.TripCode }, out _, out _);
+        store.Accept(State("MED-01", clock) with { Synced = false }, out _, out var restarted);
+        store.Accept(State("MED-01", clock) with { Synced = false }, out _, out var again); // repeated until INIT
+        store.Accept(State("MED-02", clock) with { Synced = false }, out _, out var idle);  // no trip: nothing to lose
+        Assert.Single(restarted, item => item.Type == "RESTARTED" && item.OrderId == trip.TripCode);
+        Assert.DoesNotContain(again, item => item.Type == "RESTARTED");
+        Assert.DoesNotContain(idle, item => item.Type == "RESTARTED");
+
+        foreach (var item in restarted) queue.Enqueue(item);
+        var alert = await OpenAsync("FAULT");
+        Assert.Equal(trip.Id, alert.TripId);
+        Assert.Equal(RobotState.Error, (await RobotAsync("MED-01")).State);
+
+        // The trip that hung before (only STOP/RESUME, cancel 409) now ends through the incident, as for a broken robot with cargo on board.
+        Assert.Equal(IncidentAction.Human, alert.SuggestedAction);
+        var name = (await oper.GetAsync($"/incidents/{alert.AlertCode}")).Body!["decision"]!["operators"]![0]!["name"]!.ToString();
+        Assert.Equal(200, (await oper.PostAsync($"/incidents/{alert.AlertCode}/actions", new { action = "ACCEPT", assignee = name })).Status);
+        Assert.Equal(200, (await oper.PostAsync($"/incidents/{alert.AlertCode}/actions", new { action = "HUMAN_DONE", after = "MAINTENANCE" })).Status);
+        Assert.Equal(TripStatus.Aborted, (await TripAsync(trip.Id)).Status);
+        Assert.Equal("COMPLETED_BY_HUMAN", (await oper.GetAsync($"/tasks/{code}")).Text("status"));
+        Assert.Equal(RobotState.Maintenance, (await RobotAsync("MED-01")).State);
+    }
+
     // ---------- Timers of the backend: B5 and BROKER_DOWN ----------
 
     [Fact]
