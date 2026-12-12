@@ -218,6 +218,9 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
             case "FAULTED":
                 await detector.FaultedAsync(item, ct);
                 break;
+            case "RESTARTED" when trip is not null:
+                await detector.RestartedAsync(trip, ct);
+                break;
             case "PICKUP_SHORT" or "NOT_RECEIVED":
                 await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
                 break;

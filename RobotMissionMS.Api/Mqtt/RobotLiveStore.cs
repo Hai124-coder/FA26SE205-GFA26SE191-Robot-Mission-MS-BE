@@ -91,6 +91,9 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
             if (state is { IsSynced: true, Status: "CHARGING" } && entry.RobotRowStatus != "CHARGING") entry.UnwrittenCharging ??= (state, entry.LastSeenAt);
             if (state is { IsSynced: true, Status: "CHARGING" }) entry.ChargedSinceWrite = true;
             derived = Derive(previous, state);
+            // A robot that restarted lost its order (contracts/mqtt.md 2c rule 6): one RESTARTED while the database still holds its trip.
+            if (!state.IsSynced && previous is not { IsSynced: false } && entry.Robot.ActiveTripCode is { } tripCode)
+                derived.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "RESTARTED", tripCode));
             if (reconnected) derived.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "RECONNECTED", state.OrderId));
             view = View(entry);
             return RobotStateAcceptance.Accepted;

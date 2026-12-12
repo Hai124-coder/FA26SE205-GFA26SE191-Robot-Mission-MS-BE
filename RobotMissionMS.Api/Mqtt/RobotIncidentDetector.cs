@@ -97,6 +97,13 @@ public sealed class RobotIncidentDetector(IServiceProvider services, RobotMissio
         ? new RaiseIncidentRequest { Type = "OBSTACLE", RobotId = robot.Id, SelfFixSucceeds = false, RobotStopped = true, SkipIfOpen = true }
         : new RaiseIncidentRequest { Type = "FAULT", RobotId = robot.Id, RobotError = true, SkipIfOpen = true, Notes = [$"Robot báo lỗi {item.Error}"] }, ct);
 
+    /// <summary>The robot restarted on a trip and lost its order: handled like a broken robot (B1/B2), the Operator hands the trip over.</summary>
+    public Task RestartedAsync(Trip trip, CancellationToken ct) => RaiseAsync(new RaiseIncidentRequest
+    {
+        Type = "FAULT", RobotId = robot.Id, RobotError = true, SkipIfOpen = true,
+        Notes = [$"Robot khởi động lại giữa chuyến {trip.TripCode}, mất lệnh đang chạy: giao lại, đưa về hàng đợi hoặc người làm thay"]
+    }, ct);
+
     public Task ClearedAsync(RobotEventMessage item, CancellationToken ct) => Incidents.RobotClearedAsync(robot.Id, item.Error ?? "OBSTACLE", ct);
 
     private async Task DepartedAsync(Trip trip, TripStop stop, CancellationToken ct)

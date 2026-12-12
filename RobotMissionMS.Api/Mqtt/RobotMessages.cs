@@ -22,7 +22,7 @@ public sealed record RobotWaitMessage(int StopSeq, string Expect, IReadOnlyList<
 public sealed record RobotConnectionMessage(string RobotId, string Connection);
 
 /// <summary>
-/// A message of the event topic, or a STARTED/ARRIVED/RETURNED/RECONNECTED/FAULTED event derived from a state change. Status: the
+/// A message of the event topic, or a STARTED/ARRIVED/RETURNED/RECONNECTED/FAULTED/RESTARTED event derived from a state change. Status: the
 /// status reported with a derived event (RETURNED to CHARGING or IDLE). Button: A2, someone pressed the button before the robot left.
 /// </summary>
 public sealed record RobotEventMessage(string RobotId, [property: JsonPropertyName("ts")] DateTimeOffset Timestamp, string Type,
