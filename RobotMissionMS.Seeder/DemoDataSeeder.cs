@@ -73,6 +73,8 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
             && !await db.ChargingSessions.AnyAsync(x => x.Status == ChargingSessionStatus.Queued || x.Status == ChargingSessionStatus.Charging),
             "There are open trips or charging sessions. Demo data would conflict with them.");
         var mai = users["Operator1"];
+        // Each floor has its own operator: F3 data is done by Operator2, never by the F2 operator.
+        Guid By(string floor) => (floor == "F3" ? users["Operator2"] : mai).Id;
 
         // Robots as the mock shows them at 09:12.
         foreach (var spec in ReferenceCatalog.Robots)
@@ -100,14 +102,14 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
         var batches = new Dictionary<string, Batch>();
         foreach (var (code, file, floor, at, count) in new[] { ("NH-001", "nhu-cau-dot-7h20.xlsx", "F2", 26880, 5), ("NH-002", "nhu-cau-dot-8h10.xlsx", "F3", 29640, 4) })
             db.Batches.Add(batches[code] = new Batch { Id = Guid.NewGuid(), BatchCode = code, ZoneId = zones[floor].Id, FileName = file, TotalRows = count,
-                AcceptedRows = count, GeneratedMissions = count, Source = BatchSource.Import, Status = BatchStatus.Committed, CreatedByUserId = mai.Id,
-                CommittedByUserId = mai.Id, CreatedAt = T(at), UpdatedAt = T(at), CommittedAt = T(at), TemplateVersion = "RMMS-YC v3" });
+                AcceptedRows = count, GeneratedMissions = count, Source = BatchSource.Import, Status = BatchStatus.Committed, CreatedByUserId = By(floor),
+                CommittedByUserId = By(floor), CreatedAt = T(at), UpdatedAt = T(at), CommittedAt = T(at), TemplateVersion = "RMMS-YC v3" });
 
         // Released plans, requests, trips and missions.
         var plans = new Dictionary<string, DispatchPlan>();
         foreach (var (code, floor, at, edits, distance, baseline) in new[] { ("L-001", "F2", 27060, 0, 212m, 286m), ("L-002", "F3", 29760, 1, 164m, 198m) })
             db.DispatchPlans.Add(plans[code] = new DispatchPlan { Id = Guid.NewGuid(), PlanCode = code, ZoneId = zones[floor].Id, Status = DispatchPlanStatus.Released,
-                Source = DispatchPlanSource.Ai, CreatedByUserId = mai.Id, CreatedAt = T(at), ReleasedByUserId = mai.Id, ReleasedAt = T(at), ManualEditCount = edits,
+                Source = DispatchPlanSource.Ai, CreatedByUserId = By(floor), CreatedAt = T(at), ReleasedByUserId = By(floor), ReleasedAt = T(at), ManualEditCount = edits,
                 EstimatedDistanceM = distance, BaselineDistanceM = baseline, Version = 1 });
 
         var missions = new Dictionary<string, Mission>();
@@ -116,7 +118,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
         {
             var plan = plans[t.Plan];
             tripRows[t.Code] = new Trip { Id = Guid.NewGuid(), TripCode = t.Code, ZoneId = plan.ZoneId, RobotId = robots[t.Robot].Id, MapVersionId = maps[plan.ZoneId].Id,
-                Kind = TripKind.Delivery, PlanId = plan.Id, Status = TripStatus.Completed, DispatchedByUserId = mai.Id,
+                Kind = TripKind.Delivery, PlanId = plan.Id, Status = TripStatus.Completed, DispatchedByUserId = plan.ReleasedByUserId,
                 CreatedAt = T(t.Start), DispatchedAt = T(t.Start), StartedAt = T(t.Start), CompletedAt = T(t.End) };
             db.Trips.Add(tripRows[t.Code]);
         }
@@ -124,19 +126,20 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
         {
             var item = items[m.Item];
             var zone = zones[m.Dest[..2]];
+            var by = By(m.Dest[..2]);
             var pickup = locations[ReferenceCatalog.Pickups.Single(x => x.Mission == m.Type && x.Floor == m.Dest[..2]).Location];
             var failed = m.Code == "NV-0109";
             var requestCode = m.Code == "NV-0110" ? "YC-0030" : "YC-00" + m.Code[^2..];
             var imported = m.Batch.Length > 0;
             var planned = m.Trip.Length > 0;
             var request = new Request { Id = Guid.NewGuid(), RequestCode = requestCode, ZoneId = zone.Id, BatchId = imported ? batches[m.Batch].Id : null,
-                Source = imported ? BatchSource.Import : BatchSource.Manual, CreatedByUserId = mai.Id, CreatedAt = T(m.Created) };
+                Source = imported ? BatchSource.Import : BatchSource.Manual, CreatedByUserId = by, CreatedAt = T(m.Created) };
             var weight = item.KgPerUnit!.Value * m.Quantity;
             var mission = new Mission { Id = Guid.NewGuid(), MissionCode = m.Code, MissionTypeId = types[m.Type].Id, ZoneId = zone.Id, BatchId = request.BatchId,
                 RequestId = request.Id, RequestCode = requestCode, FromLocationId = pickup.Id, ToLocationId = locations[m.Dest].Id, ItemId = item.Id, Quantity = m.Quantity,
                 Priority = m.Priority, DeadlineAt = m.Deadline is null ? null : T(Clock(m.Deadline)), TripId = planned ? tripRows[m.Trip].Id : null, SlotNo = planned ? m.Slot : null,
                 Status = m.Done is not null ? MissionStatus.Completed : failed ? MissionStatus.DeliveryFailed : MissionStatus.Pending,
-                CreatedByUserId = mai.Id, CreatedAt = T(m.Created), CompletedAt = m.Done is { } done ? T(done) : null,
+                CreatedByUserId = by, CreatedAt = T(m.Created), CompletedAt = m.Done is { } done ? T(done) : null,
                 StartedAt = planned ? T(m.Released) : null, PickedUpAt = planned ? T(m.Released + 60) : null,
                 ItemCodeSnapshot = item.Code, ItemNameSnapshot = item.Name, UnitSnapshot = item.Unit, PackagingSnapshot = item.Packaging,
                 KgPerUnitSnapshot = item.KgPerUnit, WeightKgSnapshot = weight, Note = m.Code == "NV-0110" ? "Giảm đau sau mổ" : null };
@@ -150,10 +153,10 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
             db.Requests.Add(request);
             db.Missions.Add(mission);
             missions[m.Code] = mission;
-            History(mission, null, MissionStatus.Pending, m.Created, mai.Id);
+            History(mission, null, MissionStatus.Pending, m.Created, by);
             if (planned)
             {
-                History(mission, MissionStatus.Pending, MissionStatus.Assigned, m.Released, mai.Id);
+                History(mission, MissionStatus.Pending, MissionStatus.Assigned, m.Released, by);
                 History(mission, MissionStatus.Assigned, MissionStatus.InProgress, m.Released + 60, null);
                 History(mission, MissionStatus.InProgress, mission.Status, m.Done ?? 31000, null, mission.FailNote);
                 var timeout = types[m.Type].WaitTimeoutSec;
@@ -266,7 +269,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
             var battery = new Alert { Id = Guid.NewGuid(), AlertCode = "SC-001", AlertType = "LOW_BATTERY", ScenarioCode = "B6", Category = AlertCategory.Robot,
                 Severity = AlertSeverity.Warning, Status = AlertStatus.Resolved, Phase = IncidentPhase.Done, CargoState = IncidentCargoState.None,
                 SuggestedAction = IncidentAction.Charge, ZoneId = zones["F3"].Id, RobotId = robots["SUP-02"].Id, Message = "SUP-02: pin chạm ngưỡng", CreatedAt = T(29400),
-                ResolvedAt = T(29460), ResolvedByUserId = mai.Id, ResolutionNote = "Đã gửi đi sạc (Operator chấp nhận đề xuất)" };
+                ResolvedAt = T(29460), ResolvedByUserId = By("F3"), ResolutionNote = "Đã gửi đi sạc (Operator chấp nhận đề xuất)" };
             var offline = new Alert { Id = Guid.NewGuid(), AlertCode = "SC-002", AlertType = "DISCONNECTED", ScenarioCode = "B5", Category = AlertCategory.Robot,
                 Severity = AlertSeverity.Critical, Status = AlertStatus.Resolved, Phase = IncidentPhase.Done, CargoState = IncidentCargoState.Onboard,
                 SuggestedAction = IncidentAction.Reassign, ZoneId = zones["F2"].Id, RobotId = robots["MED-01"].Id, TripId = tripRows["CH-01"].Id, MissionId = missions["NV-0102"].Id,
@@ -279,7 +282,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
                 db.AlertTimelineEntries.Add(new AlertTimelineEntry { Id = Guid.NewGuid(), AlertId = alert.Id, EventType = IncidentTimelineEventType.Detected, ToPhase = IncidentPhase.Decide, Note = alert.Message, OccurredAt = T(start) });
                 db.AlertTimelineEntries.Add(new AlertTimelineEntry { Id = Guid.NewGuid(), AlertId = alert.Id, EventType = IncidentTimelineEventType.Suggested, Action = action, OccurredAt = T(start) });
                 db.AlertTimelineEntries.Add(new AlertTimelineEntry { Id = Guid.NewGuid(), AlertId = alert.Id, EventType = auto ? IncidentTimelineEventType.AutoResolved : IncidentTimelineEventType.Resolved,
-                    FromPhase = IncidentPhase.Decide, ToPhase = IncidentPhase.Done, ActorUserId = auto ? null : mai.Id, Note = alert.ResolutionNote, OccurredAt = T(end) });
+                    FromPhase = IncidentPhase.Decide, ToPhase = IncidentPhase.Done, ActorUserId = auto ? null : alert.ResolvedByUserId, Note = alert.ResolutionNote, OccurredAt = T(end) });
             }
         }
 
@@ -293,10 +296,10 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
                 ("07:31", "Operator1", "PLAN_RELEASED", "Phát lệnh", "L-001 · 3 chuyến", "F2"),
                 ("07:46", null, "INCIDENT_DETECTED", "Sự cố", "SC-002 MED-01 mất kết nối", "F2"),
                 ("07:46", null, "INCIDENT_AUTO_RESOLVED", "Đóng sự cố", "SC-002 robot kết nối lại", "F2"),
-                ("08:10", "Operator1", "INCIDENT_RESOLVED", "Xử lý sự cố", "SC-001 gửi SUP-02 đi sạc", "F3"),
-                ("08:15", "Operator1", "IMPORT_COMMITTED", "Nhập lô", "L-002 · 4 dòng hợp lệ → 4 đơn", "F3"),
-                ("08:16", "Operator1", "PLAN_PRIORITY_CHANGED", "Chỉnh kế hoạch", "L-002 · đổi ưu tiên NV-0108 → Cao", "F3"),
-                ("08:16", "Operator1", "PLAN_RELEASED", "Phát lệnh", "L-002 · 2 chuyến", "F3"),
+                ("08:10", "Operator2", "INCIDENT_RESOLVED", "Xử lý sự cố", "SC-001 gửi SUP-02 đi sạc", "F3"),
+                ("08:15", "Operator2", "IMPORT_COMMITTED", "Nhập lô", "L-002 · 4 dòng hợp lệ → 4 đơn", "F3"),
+                ("08:16", "Operator2", "PLAN_PRIORITY_CHANGED", "Chỉnh kế hoạch", "L-002 · đổi ưu tiên NV-0108 → Cao", "F3"),
+                ("08:16", "Operator2", "PLAN_RELEASED", "Phát lệnh", "L-002 · 2 chuyến", "F3"),
                 ("08:20", "Supervisor1", "LOGIN", "Đăng nhập", "Supervisor1", null),
                 ("08:38", "Admin12345", "LOGIN", "Đăng nhập", "Admin12345", null),
                 ("08:39", null, "MISSION_DELIVERY_FAILED", "Giao không thành công", "NV-0109 · Khoa Nội soi · ngăn 2 vẫn còn hàng sau 300 s", "F3"),
