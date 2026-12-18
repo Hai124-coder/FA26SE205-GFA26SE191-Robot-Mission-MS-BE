@@ -26,6 +26,16 @@ public sealed class RequestTests(ApiFixture api)
     }
 
     [Fact]
+    public async Task Specimens_go_only_to_the_laboratory()
+    {
+        await RejectedAsync(Form("2", department: "F2-WARD-A", item: "XN-MAU"), "Mẫu xét nghiệm chỉ giao tới Phòng xét nghiệm, không giao tới Khoa Nội A (C1)");
+        await RejectedAsync(Form("1", department: "F2-ICU", item: "XN-KHIMAU"), "Mẫu xét nghiệm chỉ giao tới Phòng xét nghiệm, không giao tới Hồi sức tích cực (C1)");
+        var oper = await api.LoginAsync("Operator1");
+        Assert.Equal(201, (await oper.PostAsync("/requests", Form("2", department: "F2-LAB", item: "XN-MAU"))).Status);
+        Assert.Equal(201, (await oper.PostAsync("/requests", Form("5", department: "F2-WARD-A", item: "TH-NACL"))).Status);
+    }
+
+    [Fact]
     public async Task Fifty_bottles_are_split_into_six_full_compartments_and_a_rest()
     {
         var oper = await api.LoginAsync("Operator1");

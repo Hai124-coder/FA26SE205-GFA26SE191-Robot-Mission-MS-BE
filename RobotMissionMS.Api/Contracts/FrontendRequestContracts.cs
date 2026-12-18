@@ -61,6 +61,7 @@ public static class FrontendRequestContractMapper
             RequestRowError.RequestCodeTooLong => $"Mã yêu cầu tối đa {RequestRowRules.MaxRequestCodeLength} ký tự",
             RequestRowError.NoteTooLong => $"Ghi chú tối đa {RequestRowRules.MaxNoteLength} ký tự",
             RequestRowError.TemplateExample => "Dòng ví dụ của file mẫu, không tạo nhiệm vụ (C1)",
+            RequestRowError.SpecimenNotToLab => $"Mẫu xét nghiệm chỉ giao tới Phòng xét nghiệm, không giao tới {row.Location!.Name} (C1)",
             _ => throw new ArgumentOutOfRangeException(nameof(row))
         };
     }

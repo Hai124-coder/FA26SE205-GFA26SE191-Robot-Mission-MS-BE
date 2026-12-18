@@ -13,7 +13,7 @@ public sealed record RequestRowInput(int RowNo, string RequestCode, string Depar
 public enum RequestRowError
 {
     ItemNotFound, MissionTypeNotBatch, MissionTypeInactive, DepartmentNotFound, NotDepartment, OtherFloor, NoPickup,
-    QuantityInvalid, QuantityTooLarge, PriorityInvalid, DeadlineInvalid, DeadlinePassed, RequestCodeTooLong, NoteTooLong, TemplateExample
+    QuantityInvalid, QuantityTooLarge, PriorityInvalid, DeadlineInvalid, DeadlinePassed, RequestCodeTooLong, NoteTooLong, TemplateExample, SpecimenNotToLab
 }
 
 /// <summary>A checked row. What was recognised before the first error stays filled, so it can be shown next to the error.</summary>
@@ -40,6 +40,8 @@ public static partial class RequestRowRules
     public const int MaxNoteLength = 500;
     /// <summary>Note of the example row in the Excel template. That row is never a real request, even when it is not deleted.</summary>
     public const string TemplateExampleNote = "Dòng ví dụ, xoá trước khi gửi";
+    /// <summary>Specimens (pickup kind SPECIMEN) go only to the laboratory of the floor; its code ends with this, e.g. F2-LAB.</summary>
+    public const string LaboratorySuffix = "-LAB";
 
     private static readonly IReadOnlyDictionary<string, string> Priorities = new Dictionary<string, string>
     {
@@ -75,6 +77,8 @@ public static partial class RequestRowRules
         row = row with { Department = location, Pickup = FindPickup(catalog, item, location) };
         if (location.Floor != operatorFloor) return row with { Error = RequestRowError.OtherFloor };
         if (row.Pickup is null) return row with { Error = RequestRowError.NoPickup };
+        if (item.PickupKind == LocationKind.Specimen && !location.Code.EndsWith(LaboratorySuffix, StringComparison.OrdinalIgnoreCase))
+            return row with { Error = RequestRowError.SpecimenNotToLab };
         if (!TryParseQuantity(input.Quantity, out var quantity) || quantity < 1) return row with { Error = RequestRowError.QuantityInvalid };
         if (quantity > MaxQuantityPerRow) return row with { Error = RequestRowError.QuantityTooLarge };
         if (!TryParsePriority(input.Priority, out var priority)) return row with { Error = RequestRowError.PriorityInvalid };
