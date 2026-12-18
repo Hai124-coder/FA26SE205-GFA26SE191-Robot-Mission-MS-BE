@@ -92,6 +92,10 @@ public static class FrontendLogContractMapper
         ["MISSION_REPEATED_FAILURE"] = "Giao không thành công", ["ROBOT_ROUTE_STARTED"] = "Robot nhận chuyến", ["ROBOT_ROUTE_COMPLETED"] = "Robot xong chuyến, về trạm",
         ["ROBOT_PICKUP_COMPLETED"] = "Robot lấy hàng", ["ROBOT_CONNECTED"] = "Robot kết nối",
         ["ROBOT_DISCONNECTED"] = "Mất tín hiệu", ["ROBOT_RECONNECTED"] = "Kết nối lại",
+        ["ROBOT_STOP_QUEUED"] = "Gửi lệnh dừng robot", ["ROBOT_RESUME_QUEUED"] = "Gửi lệnh chạy tiếp",
+        ["ROBOT_NOT_RECEIVED"] = "Khoa chưa lấy hàng", ["ROBOT_DELIVERY_FAILED"] = "Hết giờ chờ khoa lấy hàng",
+        ["ROBOT_PICKUP_SHORT"] = "Điểm lấy chưa đủ hàng", ["ROBOT_PICKUP_FAILED"] = "Hết giờ chờ ở điểm lấy",
+        ["ROBOT_BATTERY_LOW"] = "Pin yếu", ["ROBOT_BATTERY_CRITICAL"] = "Hết pin giữa đường", ["ROBOT_RECOVERED"] = "Robot tự xử lý xong",
         // Codes of the demo lines of the Seeder.
         ["SYSTEM_STARTED"] = "Khởi động", ["LOGIN"] = "Đăng nhập", ["INCIDENT_DETECTED"] = "Sự cố", ["INCIDENT_AUTO_RESOLVED"] = "Đóng sự cố",
         ["PLAN_PRIORITY_CHANGED"] = "Chỉnh kế hoạch", ["CONFIGURATION_UPDATED"] = "Sửa cấu hình"
