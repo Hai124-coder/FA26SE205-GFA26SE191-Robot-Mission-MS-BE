@@ -13,7 +13,7 @@ public sealed record RequestRowInput(int RowNo, string RequestCode, string Depar
 public enum RequestRowError
 {
     ItemNotFound, MissionTypeNotBatch, MissionTypeInactive, DepartmentNotFound, NotDepartment, OtherFloor, NoPickup,
-    QuantityInvalid, QuantityTooLarge, PriorityInvalid, DeadlineInvalid, DeadlinePassed, RequestCodeTooLong, NoteTooLong
+    QuantityInvalid, QuantityTooLarge, PriorityInvalid, DeadlineInvalid, DeadlinePassed, RequestCodeTooLong, NoteTooLong, TemplateExample
 }
 
 /// <summary>A checked row. What was recognised before the first error stays filled, so it can be shown next to the error.</summary>
@@ -38,6 +38,8 @@ public static partial class RequestRowRules
     public const int MaxQuantityPerRow = 600;
     public const int MaxRequestCodeLength = 40;
     public const int MaxNoteLength = 500;
+    /// <summary>Note of the example row in the Excel template. That row is never a real request, even when it is not deleted.</summary>
+    public const string TemplateExampleNote = "Dòng ví dụ, xoá trước khi gửi";
 
     private static readonly IReadOnlyDictionary<string, string> Priorities = new Dictionary<string, string>
     {
@@ -64,6 +66,7 @@ public static partial class RequestRowRules
             Item = catalog.Items.FirstOrDefault(item => item.Code == input.ItemCode),
             Location = catalog.Locations.FirstOrDefault(location => location.Code == input.Department)
         };
+        if (IsTemplateExample(input)) return row with { Error = RequestRowError.TemplateExample };
         if (row.Item is not { } item) return row with { Error = RequestRowError.ItemNotFound };
         if (item.Mode != MissionMode.Batch) return row with { Error = RequestRowError.MissionTypeNotBatch };
         if (!item.MissionTypeIsActive) return row with { Error = RequestRowError.MissionTypeInactive };
@@ -86,6 +89,9 @@ public static partial class RequestRowRules
         if (input.Note.Length > MaxNoteLength) return row with { Error = RequestRowError.NoteTooLong };
         return row with { Priority = priority, DeadlineAt = deadlineAt, Parts = Split((int)quantity, item.MaxQtyPerSlot) };
     }
+
+    public static bool IsTemplateExample(RequestRowInput input) =>
+        string.Equals(input.Note.Normalize(), TemplateExampleNote.Normalize(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Full compartments first, the remainder in the last one.</summary>
     public static IReadOnlyList<int> Split(int quantity, int capacity)

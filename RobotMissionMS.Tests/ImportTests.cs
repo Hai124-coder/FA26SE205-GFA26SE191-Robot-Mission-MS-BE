@@ -39,22 +39,35 @@ public sealed class ImportTests(ApiFixture api)
     private static string? Error(ApiReply draft, int row = 0) => draft.Body!["rows"]![row]!["error"]?.ToString();
 
     [Fact]
-    public async Task Template_of_the_mock_is_accepted()
+    public async Task Example_row_of_the_template_never_becomes_a_mission()
     {
         var draft = await UploadAsync(Template(), "RMMS_YeuCauGiaoHang_v3.xlsx");
         Assert.Equal(200, draft.Status);
         Assert.Matches("^DR-[0-9]+$", draft.Text("id"));
         Assert.Equal(("DRAFT", "", "RMMS_YeuCauGiaoHang_v3.xlsx"), (draft.Text("status")!, draft.Text("warning")!, draft.Text("fileName")!));
         var row = draft.Body!["rows"]!.AsArray().Single()!;
-        Assert.Equal((2, "F2-ICU", "TH-NACL", "20", "NORMAL", "Dòng ví dụ, xoá trước khi gửi"), ((int)row["row"]!, row["department"]!.ToString(), row["itemCode"]!.ToString(),
-            row["quantity"]!.ToString(), row["priority"]!.ToString(), row["note"]!.ToString()));
-        Assert.Equal(("Hồi sức tích cực", "NaCl 0,9% 500 ml", "chai", "Giao thuốc", "Phòng thuốc", 8), (row["departmentName"]!.ToString(), row["itemName"]!.ToString(),
-            row["unit"]!.ToString(), row["typeName"]!.ToString(), row["pickupName"]!.ToString(), (int)row["capPerSlot"]!));
-        Assert.Equal("""{"total":1,"valid":1,"invalid":0,"tasks":3,"requests":1}""", draft.Body["summary"]!.ToJsonString());
+        Assert.Equal((2, "F2-ICU", "TH-NACL", "20", "Dòng ví dụ, xoá trước khi gửi"), ((int)row["row"]!, row["department"]!.ToString(), row["itemCode"]!.ToString(),
+            row["quantity"]!.ToString(), row["note"]!.ToString()));
+        Assert.Equal("Dòng ví dụ của file mẫu, không tạo nhiệm vụ (C1)", Error(draft));
+        Assert.Equal((0, 1), ((int)draft.Body["summary"]!["valid"]!, (int)draft.Body["summary"]!["invalid"]!));
+        (await (await OperatorAsync()).PostAsync($"/imports/{draft.Text("id")}/commit")).IsProblem(400, "IMPORT_NO_VALID_ROWS", "Không còn dòng hợp lệ");
     }
 
     [Fact]
-    public async Task Template_of_the_backend_has_the_layout_of_the_mock_and_can_be_uploaded()
+    public async Task Rows_typed_under_a_forgotten_example_row_still_go_through()
+    {
+        var oper = await OperatorAsync();
+        var example = new XLCellValue[] { "", "F2-ICU", "TH-NACL", 20, "Thường", "", "Dòng ví dụ, xoá trước khi gửi" };
+        var draft = await oper.UploadAsync("/imports", Book(example, Good), "quen-xoa-dong-vi-du.xlsx");
+        Assert.Equal("Dòng ví dụ của file mẫu, không tạo nhiệm vụ (C1)", Error(draft, 0));
+        Assert.Null(Error(draft, 1));
+        var commit = await oper.PostAsync($"/imports/{draft.Text("id")}/commit");
+        Assert.Equal(200, commit.Status);
+        Assert.Equal((1, 1, 3), ((int)commit.Body!["accepted"]!, (int)commit.Body["rejected"]!, (int)commit.Body["tasks"]!));
+    }
+
+    [Fact]
+    public async Task Template_of_the_backend_has_the_layout_of_the_mock_and_its_example_row_is_flagged()
     {
         var content = await (await OperatorAsync()).DownloadAsync("/imports/template");
         using var mine = new XLWorkbook(new MemoryStream(content));
@@ -63,7 +76,9 @@ public sealed class ImportTests(ApiFixture api)
         foreach (var name in new[] { "YeuCau", "DanhMuc", "_RMMS" })
             foreach (var cell in mock.Worksheet(name).CellsUsed())
                 Assert.Equal(cell.Value.ToString(), mine.Worksheet(name).Cell(cell.Address.RowNumber, cell.Address.ColumnNumber).Value.ToString());
-        Assert.Equal(1, (int)(await UploadAsync(content)).Body!["summary"]!["valid"]!);
+        var uploaded = await UploadAsync(content);
+        Assert.Equal((0, 1), ((int)uploaded.Body!["summary"]!["valid"]!, (int)uploaded.Body["summary"]!["invalid"]!));
+        Assert.Equal("Dòng ví dụ của file mẫu, không tạo nhiệm vụ (C1)", Error(uploaded));
     }
 
     [Fact]

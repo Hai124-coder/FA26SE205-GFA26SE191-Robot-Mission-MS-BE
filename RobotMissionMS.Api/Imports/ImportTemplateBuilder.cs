@@ -1,4 +1,5 @@
 using ClosedXML.Excel;
+using RobotMissionMS.Business.Features.Requests.Services;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Repositories.Interfaces;
 
@@ -15,7 +16,7 @@ public static class ImportTemplateBuilder
         using var workbook = new XLWorkbook();
         var requests = workbook.Worksheets.Add("YeuCau");
         requests.Cell(1, 1).InsertData(new[] { ExcelImportParser.Titles.ToArray() });
-        requests.Cell(2, 1).InsertData(new[] { new object[] { "", "F2-ICU", "TH-NACL", 20, "Thường", "", "Dòng ví dụ, xoá trước khi gửi" } });
+        requests.Cell(2, 1).InsertData(new[] { new object[] { "", "F2-ICU", "TH-NACL", 20, "Thường", "", RequestRowRules.TemplateExampleNote } });
         for (var column = 0; column < Widths.Length; column++) requests.Column(column + 1).Width = Widths[column];
         requests.Row(1).Style.Font.Bold = true;
         requests.SheetView.FreezeRows(1);

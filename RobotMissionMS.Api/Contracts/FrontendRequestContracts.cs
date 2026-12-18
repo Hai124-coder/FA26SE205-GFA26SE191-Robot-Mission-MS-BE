@@ -60,6 +60,7 @@ public static class FrontendRequestContractMapper
             RequestRowError.DeadlinePassed => $"Hạn giao {input.Deadline} đã qua (C1)",
             RequestRowError.RequestCodeTooLong => $"Mã yêu cầu tối đa {RequestRowRules.MaxRequestCodeLength} ký tự",
             RequestRowError.NoteTooLong => $"Ghi chú tối đa {RequestRowRules.MaxNoteLength} ký tự",
+            RequestRowError.TemplateExample => "Dòng ví dụ của file mẫu, không tạo nhiệm vụ (C1)",
             _ => throw new ArgumentOutOfRangeException(nameof(row))
         };
     }
