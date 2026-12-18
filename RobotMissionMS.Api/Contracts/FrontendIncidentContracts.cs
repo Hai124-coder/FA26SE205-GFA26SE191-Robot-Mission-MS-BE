@@ -164,16 +164,16 @@ public static class FrontendIncidentMapper
     // cargoWhy() of engine.js.
     private static string Why(IncidentDetailResponse incident) => incident.Type switch
     {
-        "NOT_RECEIVED" => "A1: Operator gọi khoa kiểm tra rồi chọn chờ thêm hoặc cho robot đi tiếp. Không phản hồi trong 2 phút thì robot tự đi tiếp. Đơn còn hàng ghi DELIVERY_FAILED (người nhận vắng), robot giao nốt các điểm còn lại rồi mang hàng về điểm lấy; sau đó Operator chọn giao lại hoặc huỷ ở Hàng chờ.",
-        "WRONG_SLOT" => "A4 (đề xuất): Operator gọi khoa để xác nhận, rồi cử người mang hàng giao bù cho đúng khoa. Đơn đó ghi COMPLETED_BY_HUMAN.",
-        "PICKUP_SHORT" => "A5 (đề xuất): chờ thêm để kho xếp nốt, hoặc đi với phần đã có và đưa đơn thiếu về hàng chờ. Không phản hồi thì robot đứng chờ tại chỗ.",
-        "DISCONNECTED" when !incident.AsFault => "B5 (chưa chốt): chưa quy định mất kết nối bao lâu thì coi như robot hỏng. Robot kết nối lại thì sự cố tự đóng; chờ quá lâu thì Operator chọn xử lý như robot hỏng (B1/B2).",
-        "LOW_BATTERY" when !incident.AsFault => "B6 (chưa chốt): robot vẫn chạy nốt chuyến rồi về sạc. Operator có thể chọn xử lý như robot hỏng nếu thấy không kịp.",
-        "NO_ROUTE" when !incident.AsFault => "B4 (đề xuất): robot dừng ở điểm gần nhất. Khi đoạn đường được mở lại thì cho robot chạy tiếp; không mở được thì xử lý như robot hỏng (B1/B2).",
+        "NOT_RECEIVED" => "Operator gọi khoa kiểm tra rồi chọn chờ thêm hoặc cho robot đi tiếp. Không phản hồi trong 2 phút thì robot tự đi tiếp. Đơn còn hàng ghi DELIVERY_FAILED (người nhận vắng), robot giao nốt các điểm còn lại rồi mang hàng về điểm lấy; sau đó Operator chọn giao lại hoặc huỷ ở Hàng chờ.",
+        "WRONG_SLOT" => "Operator gọi khoa để xác nhận, rồi cử người mang hàng giao bù cho đúng khoa. Đơn đó ghi là đã giao tay.",
+        "PICKUP_SHORT" => "Chờ thêm để kho xếp nốt, hoặc cho robot đi với phần đã có và đưa đơn thiếu về hàng chờ. Không phản hồi thì robot đứng chờ tại chỗ.",
+        "DISCONNECTED" when !incident.AsFault => "Robot kết nối lại thì sự cố tự đóng. Chờ lâu mà robot chưa kết nối lại thì Operator chọn xử lý như robot hỏng.",
+        "LOW_BATTERY" when !incident.AsFault => "Robot vẫn chạy nốt chuyến rồi về sạc. Nếu thấy không kịp, Operator chọn xử lý như robot hỏng.",
+        "NO_ROUTE" when !incident.AsFault => "Robot dừng ở điểm gần nhất. Khi đoạn đường được mở lại thì cho robot chạy tiếp; không mở được thì xử lý như robot hỏng.",
         _ => incident.Cargo switch
         {
-            IncidentCargoState.Onboard => "B2: robot khác không lấy lại được hàng trong robot hỏng và không xuất kho lần 2, nên cử người tới lấy hàng ra giao tay. Lấy hết hàng rồi robot mới đi bảo trì.",
-            IncidentCargoState.Pickup => "B1: có robot cùng loại rảnh thì hệ thống tự giao cả chuyến, chạy lại từ điểm lấy. Không có thì Operator chọn cử người giao tay hoặc trả về hàng chờ với ưu tiên cao.",
+            IncidentCargoState.Onboard => "Robot khác không lấy lại được hàng trong robot hỏng và kho không xuất lần 2, nên cử người tới lấy hàng ra giao tay. Lấy hết hàng rồi robot mới đi bảo trì.",
+            IncidentCargoState.Pickup => "Có robot cùng loại rảnh thì hệ thống tự giao cả chuyến, chạy lại từ điểm lấy. Không có thì Operator chọn cử người giao tay hoặc trả về hàng chờ với ưu tiên cao.",
             IncidentCargoState.Route => "Giao phần điểm còn lại cho robot cùng loại, hoặc cử người làm nốt. Bỏ lượt này thì lịch kế tiếp vẫn chạy.",
             _ => "Không có hàng cần xử lý, chỉ cần đưa robot đi bảo trì hoặc sạc."
         }

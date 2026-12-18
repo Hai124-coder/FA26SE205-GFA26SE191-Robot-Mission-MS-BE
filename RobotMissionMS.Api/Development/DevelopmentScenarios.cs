@@ -57,8 +57,8 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
         ("B3", "Robot bị chặn đường", "ok", "Giả lập vật cản, đường đông, đi sai hướng; chọn tự xử lý thành công hay thất bại"),
         ("B4", "Không còn đường đi", "prop", "Giả lập: “Không còn đường đi”"),
         ("B5", "Robot mất kết nối", "none", $"Giả lập: “Mất kết nối”, robot Webots mất mạng {OfflineSeconds} giây (FAULT OFFLINE) rồi tự kết nối lại"),
-        ("B6", "Pin yếu giữa chuyến", "none", "Giả lập: “Pin còn 15%” (cảnh báo) hoặc “Pin còn 8%” (đề xuất cũ: coi là sự cố); robot Webots nhận FAULT BATTERY"),
-        ("B7", "Hai robot gặp nhau trên một đoạn", "none", "Giả lập “B7”; chưa có luật, prototype cho robot đến sau dừng chờ rồi đi tiếp"),
+        ("B6", "Pin yếu giữa chuyến", "none", "Giả lập: “Pin còn 15%” (cảnh báo) hoặc “Pin còn 8%” (coi là sự cố); robot Webots nhận FAULT BATTERY"),
+        ("B7", "Hai robot gặp nhau trên một đoạn", "none", "Giả lập “B7”: robot đến sau dừng chờ rồi đi tiếp"),
         ("C1–C3", "Dòng import sai, vượt định mức ngăn, món không chở bằng robot", "ok", "Màn Tạo nhiệm vụ, file mẫu có sẵn dòng lỗi"),
         ("C4", "Operator tạo nhầm", "ok", "Hàng chờ: Sửa / Huỷ khi chưa phát lệnh"),
         ("C5", "Không có robot rảnh", "part", "Đơn nằm ở Hàng chờ, điểm ưu tiên tăng theo thời gian chờ"),
@@ -201,7 +201,7 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
                 raise = new RaiseIncidentRequest
                 {
                     Type = "LOW_BATTERY", RobotId = id, AsFault = true, RobotError = true,
-                    Notes = ["Pin dưới 10%: theo đề xuất cũ coi là sự cố, xử lý như robot hỏng (B6 → B1/B2)"]
+                    Notes = ["Pin dưới 10%: coi là sự cố, xử lý như robot hỏng"]
                 };
                 break;
             case "B7":
@@ -212,8 +212,8 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
                 {
                     Type = "MEET", RobotId = id, SelfFixSucceeds = true,
                     Notes = [other is not null
-                        ? $"Gặp {other.Code} trên cùng đoạn hành lang. Chưa có luật nhường đường (tài liệu gác từ 31/10); prototype cho robot đến sau dừng chờ rồi đi tiếp"
-                        : "Gặp một robot khác trên cùng đoạn hành lang. Chưa có luật nhường đường; prototype cho robot đến sau dừng chờ"]
+                        ? $"Gặp {other.Code} trên cùng đoạn hành lang: robot đến sau dừng chờ rồi đi tiếp"
+                        : "Gặp một robot khác trên cùng đoạn hành lang: robot đến sau dừng chờ rồi đi tiếp"]
                 };
                 break;
             }
