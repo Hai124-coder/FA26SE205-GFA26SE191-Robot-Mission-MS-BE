@@ -27,6 +27,23 @@ public sealed class ErrorAndConnectionTests(ApiFixture api)
         }
     }
 
+    [Fact]
+    public async Task Values_of_the_wrong_type_are_explained_in_vietnamese()
+    {
+        var supervisor = await api.LoginAsync("Supervisor1");
+        var dates = await supervisor.GetAsync("/reports/operations?from=2026-13-40&to=abc");
+        dates.IsProblem(400, "VALIDATION", "Dữ liệu gửi lên không hợp lệ");
+        Assert.Equal(("Giá trị '2026-13-40' không hợp lệ", "Giá trị 'abc' không hợp lệ"),
+            (dates.Body!["errors"]!["from"]![0]!.ToString(), dates.Body["errors"]!["to"]![0]!.ToString()));
+
+        var oper = await api.LoginAsync("Operator1");
+        var json = await oper.PostAsync("/requests", new { department = 5, itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" });
+        json.IsProblem(400, "VALIDATION", "Dữ liệu gửi lên không hợp lệ");
+        var sentences = json.Body!["errors"]!.AsObject().SelectMany(field => field.Value!.AsArray().Select(text => text!.ToString())).ToList();
+        Assert.Contains("Sai kiểu dữ liệu hoặc JSON không đúng dạng", sentences);
+        Assert.DoesNotContain(sentences, text => text.StartsWith("The ", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("lock"), InlineData("delete")]
     public async Task Locking_or_deleting_an_account_closes_its_connections(string how)

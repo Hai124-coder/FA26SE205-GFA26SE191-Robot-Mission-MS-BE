@@ -49,10 +49,10 @@ builder.Services.AddCors(options => options.AddPolicy("Frontend", policy =>
         .AllowAnyHeader()
         .AllowAnyMethod()));
 
-builder.Services.AddControllers().ConfigureApiBehaviorOptions(options =>
+builder.Services.AddControllers(options => BindingMessages.UseVietnamese(options.ModelBindingMessageProvider)).ConfigureApiBehaviorOptions(options =>
     options.InvalidModelStateResponseFactory = context =>
     {
-        var details = new Microsoft.AspNetCore.Mvc.ValidationProblemDetails(context.ModelState)
+        var details = new Microsoft.AspNetCore.Mvc.ValidationProblemDetails(BindingMessages.Errors(context.ModelState))
         {
             Type = FrontendProblems.Validation.Code, Status = FrontendProblems.Validation.Status, Detail = FrontendProblems.Validation.Detail
         };
