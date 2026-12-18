@@ -329,6 +329,42 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task B5_a_robot_that_reports_again_while_its_incident_is_written_does_not_leave_it_open()
+    {
+        // After a freeze of the host every robot is late at once; one of them reports again while its DISCONNECTED is being written,
+        // so its RECONNECTED found nothing to close. The incident must not stay open while the robot is connected.
+        var clock = new TestClock();
+        var store = new RobotLiveStore(clock);
+        store.SetRobots(await RobotsAsync());
+        var scopes = new ArmedScopes(api.Services.GetRequiredService<IServiceScopeFactory>());
+        var monitor = new RobotConnectionMonitor(scopes, store, api.Services.GetRequiredService<RobotLivePublisher>(),
+            Options.Create(new MqttOptions { Enabled = true }), NullLogger<RobotConnectionMonitor>.Instance);
+        store.Accept(State("MED-01", clock), out _, out _);
+        await monitor.TickAsync(default);
+        clock.Offset += TimeSpan.FromSeconds(6);
+        scopes.Arm(() => store.Accept(State("MED-01", clock), out _, out _));
+        await monitor.TickAsync(default);
+
+        Assert.True(scopes.Fired);
+        Assert.True(store.Find("MED-01")!.IsConnected);
+        Assert.Equal(1, await CountAsync("DISCONNECTED"));
+        Assert.Equal(0, await CountAsync("DISCONNECTED", open: true));
+    }
+
+    /// <summary>Runs an action once, just before the next scope is made: here, while the monitor writes the incident.</summary>
+    private sealed class ArmedScopes(IServiceScopeFactory inner) : IServiceScopeFactory
+    {
+        private Action? armed;
+        public bool Fired { get; private set; }
+        public void Arm(Action action) => armed = action;
+        public IServiceScope CreateScope()
+        {
+            if (armed is { } action) { armed = null; action(); Fired = true; }
+            return inner.CreateScope();
+        }
+    }
+
+    [Fact]
     public async Task BROKER_DOWN_is_one_incident_instead_of_one_per_robot()
     {
         var (clock, store, monitor) = await MonitorAsync();

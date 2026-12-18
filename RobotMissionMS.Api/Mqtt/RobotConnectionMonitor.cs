@@ -44,8 +44,29 @@ public sealed class RobotConnectionMonitor(IServiceScopeFactory scopes, RobotLiv
                 store.UnreportBroker();
         }
         foreach (var view in store.TakeDisconnected(timeout))
+        {
             if (!await RaiseAsync(new RaiseIncidentRequest { Type = "DISCONNECTED", RobotId = view.Robot.Id, SkipIfOpen = true }, ct))
+            {
                 store.Unreport(view.Robot.RobotCode);
+                continue;
+            }
+            // The robot may have reported again while the incident was being written: its RECONNECTED then found nothing to close.
+            if (store.Find(view.Robot.RobotCode) is { IsConnected: true }) await CloseReconnectedAsync(view.Robot.Id, view.Robot.RobotCode, ct);
+        }
+    }
+
+    private async Task CloseReconnectedAsync(Guid robotId, string robotCode, CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<IIncidentCommandService>().RobotReconnectedAsync(robotId, ct);
+            logger.LogInformation("Robot {RobotCode} reported again while DISCONNECTED was written; the incident is closed.", robotCode);
+        }
+        catch (Exception exception) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(exception, "DISCONNECTED of {RobotCode} could not be closed after the robot came back.", robotCode);
+        }
     }
 
     private async Task<bool> RaiseAsync(RaiseIncidentRequest request, CancellationToken ct)
