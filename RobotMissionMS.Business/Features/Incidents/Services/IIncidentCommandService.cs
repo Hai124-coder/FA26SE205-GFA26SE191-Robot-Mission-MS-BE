@@ -30,7 +30,7 @@ public interface IIncidentCommandService
 
 public enum IncidentCommandError
 {
-    InvalidRequest, NotFound, FloorForbidden, Closed, NotHumanPhase, NotDecidePhase, ActionNotAllowed, AssigneeRequired, NoSpareRobot, RobotNotFound
+    InvalidRequest, NotFound, FloorForbidden, Closed, NotHumanPhase, NotDecidePhase, ActionNotAllowed, AssigneeRequired, AssigneeOtherFloor, NoSpareRobot, RobotNotFound
 }
 
 public sealed class IncidentCommandResult

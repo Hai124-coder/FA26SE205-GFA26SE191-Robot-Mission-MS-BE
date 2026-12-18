@@ -104,6 +104,22 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Only_an_operator_of_the_incident_floor_can_be_sent()
+    {
+        var trip = await DispatchAsync();
+        await AtDepartmentAsync(trip);
+        var code = await RaiseAsync(new RaiseIncidentRequest { Type = "FAULT", RobotId = trip.RobotId, StopRobot = true });
+
+        var names = (await DetailAsync(code))["decision"]!["operators"]!.AsArray().Select(user => user!["name"]!.ToString()).ToList();
+        Assert.Contains("Trần Thị Mai", names);
+        Assert.DoesNotContain("Phạm Văn Khoa", names);
+        (await ActAsync(code, new { action = "HUMAN", assignee = "Phạm Văn Khoa" })).IsProblem(400, "VALIDATION", "Chỉ cử được Operator cùng tầng với sự cố");
+        (await ActAsync(code, new { action = "HUMAN", assignee = "Không Có Ai" })).IsProblem(400, "VALIDATION", "Chọn Operator được cử");
+        Assert.Equal("decide", (await DetailAsync(code))["phase"]!["key"]!.ToString());
+        Assert.Null((await AlertAsync(code)).AssignedToUserId);
+    }
+
+    [Fact]
     public async Task Human_done_with_charge_sends_the_robot_to_charge()
     {
         var trip = await DispatchAsync();

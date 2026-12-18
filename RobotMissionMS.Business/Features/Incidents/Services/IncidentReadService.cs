@@ -72,7 +72,7 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
             StopsLeft = stopsLeft, Timeline = timeline, StopLocationCode = detection.StopLocation, StopLocationName = stopLocation, PickupName = pickup?.Name,
             HumanName = alert.AssignedToName, HumanSince = alert.AssignedAt, SelfTries = tries,
             SelfNextTryAt = summary.Phase == IncidentPhase.Self && summary.Open ? alert.CreatedAt.AddSeconds(IncidentRules.SelfSeconds * (tries + 1)) : null,
-            Operators = decide ? await OperatorsAsync(userId, cancellationToken) : [],
+            Operators = decide ? await OperatorsAsync(userId, alert.ZoneId, cancellationToken) : [],
             HeartbeatTimeoutSeconds = await db.HeartbeatTimeoutAsync(cancellationToken)
         });
     }
@@ -123,9 +123,10 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
         };
     }
 
-    private async Task<IReadOnlyList<IncidentOperatorResponse>> OperatorsAsync(Guid? userId, CancellationToken ct)
+    /// <summary>Operators who can be sent: those of the incident's floor (all of them for a system incident without a floor).</summary>
+    private async Task<IReadOnlyList<IncidentOperatorResponse>> OperatorsAsync(Guid? userId, Guid? zoneId, CancellationToken ct)
     {
-        var operators = await db.Users.AsNoTracking().Where(user => user.Role.Name == "OPERATOR" && user.IsActive && user.DeletedAt == null)
+        var operators = await db.Users.AsNoTracking().Where(user => user.Role.Name == "OPERATOR" && user.IsActive && user.DeletedAt == null && (zoneId == null || user.ZoneId == zoneId))
             .OrderBy(user => user.CreatedAt).Select(user => new { user.Id, user.FullName }).ToListAsync(ct);
         var busy = await db.Alerts.AsNoTracking().Where(alert => alert.Status != AlertStatus.Resolved && alert.Phase == IncidentPhase.Human && alert.AssignedToName != null)
             .GroupBy(alert => alert.AssignedToName!).Select(group => new { Name = group.Key, Count = group.Count() }).ToDictionaryAsync(group => group.Name, group => group.Count, ct);

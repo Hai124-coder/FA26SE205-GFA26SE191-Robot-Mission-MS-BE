@@ -352,15 +352,19 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         return IncidentCommandError.ActionNotAllowed;
     }
 
-    /// <summary>resolve(HUMAN): the incident waits for the Operator to confirm the delivery by hand.</summary>
+    /// <summary>resolve(HUMAN): the incident waits for the Operator to confirm the delivery by hand.
+    /// Only an Operator of the incident's floor can be sent: an Operator of another floor cannot open the incident.</summary>
     private async Task<IncidentCommandError?> HumanAsync(Case item, Work work, string? assignee, CancellationToken ct)
     {
         var name = assignee?.Trim();
-        var user = string.IsNullOrEmpty(name) ? null : await db.Users.AsNoTracking()
-            .Where(value => value.FullName == name && value.IsActive && value.DeletedAt == null && value.Role.Name == "OPERATOR").Select(value => new { value.Id, value.FullName })
-            .FirstOrDefaultAsync(ct);
-        if (user is null) return IncidentCommandError.AssigneeRequired;
+        if (string.IsNullOrEmpty(name)) return IncidentCommandError.AssigneeRequired;
         var alert = item.Alert;
+        var found = await db.Users.AsNoTracking()
+            .Where(value => value.FullName == name && value.IsActive && value.DeletedAt == null && value.Role.Name == "OPERATOR").OrderBy(value => value.CreatedAt)
+            .Select(value => new { value.Id, value.FullName, value.ZoneId }).ToListAsync(ct);
+        if (found.Count == 0) return IncidentCommandError.AssigneeRequired;
+        var user = found.FirstOrDefault(value => alert.ZoneId is null || value.ZoneId == alert.ZoneId);
+        if (user is null) return IncidentCommandError.AssigneeOtherFloor;
         var mode = HumanMode(alert);
         (alert.AssignedToUserId, alert.AssignedToName, alert.AssignedAt) = (user.Id, user.FullName, work.Now);
         foreach (var mission in item.Remaining.Where(value => value.Status == MissionStatus.Assigned)) Move(mission, MissionStatus.InProgress, work, $"{alert.AlertCode}: {user.FullName} giao tay");

@@ -230,6 +230,7 @@ public static class FrontendProblems
         IncidentCommandError.NotDecidePhase => new(409, "ACTION_NOT_ALLOWED", "Sự cố này không chờ Operator quyết định"),
         IncidentCommandError.ActionNotAllowed => new(409, "ACTION_NOT_ALLOWED", "Cách xử lý không hợp lệ cho sự cố này"),
         IncidentCommandError.AssigneeRequired => new(400, "VALIDATION", "Chọn Operator được cử"),
+        IncidentCommandError.AssigneeOtherFloor => new(400, "VALIDATION", "Chỉ cử được Operator cùng tầng với sự cố"),
         IncidentCommandError.NoSpareRobot => new(409, "NO_SPARE_ROBOT", "Không có robot cùng loại đang rảnh"),
         IncidentCommandError.RobotNotFound => new(404, "NOT_FOUND", "Không có robot này"),
         _ => throw new ArgumentOutOfRangeException(nameof(error))
