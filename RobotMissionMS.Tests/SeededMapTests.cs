@@ -38,6 +38,16 @@ public sealed class SeededMapTests(ApiFixture api)
             foreach (var b in rooms.Skip(i + 1))
                 Assert.False(a.X < b.X + b.W && b.X < a.X + a.W && a.Y < b.Y + b.H && b.Y < a.Y + a.H, $"{a.Code} overlaps {b.Code}.");
         Assert.All(rooms, r => Assert.True(r.Holds(nodes[r.Code].Item1, nodes[r.Code].Item2), $"The stop of {r.Code} is outside its room."));
+        Assert.All(rooms, r =>
+        {
+            // Robots wait just inside the door (0.8 m from the wall), not in the middle of the room among the beds.
+            var (x, y) = nodes[r.Code];
+            var wall = new[] { x - r.X, r.X + r.W - x, y - r.Y, r.Y + r.H - y }.Min();
+            Assert.True(wall is >= 5 and <= 10, $"The stop of {r.Code} is {wall / 10:0.#} m from the nearest wall, not just inside the door.");
+            var exit = edges.Where(e => e.From == r.Code || e.To == r.Code).Select(e => e.From == r.Code ? e.To : e.From)
+                .Select(code => nodes[code]).Where(p => !r.Holds(p.Item1, p.Item2)).ToList();
+            Assert.All(exit, p => Assert.True(Math.Abs(p.Item1 - x) < 0.01 || Math.Abs(p.Item2 - y) < 0.01, $"{r.Code} leaves its room at an angle, not straight out of the door."));
+        });
 
         foreach (var (from, to) in edges)
         {

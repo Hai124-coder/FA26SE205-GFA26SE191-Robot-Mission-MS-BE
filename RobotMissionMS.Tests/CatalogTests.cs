@@ -37,7 +37,8 @@ public sealed class CatalogTests(ApiFixture api)
         Assert.Equal(["blockers", "charging", "code", "floor", "floorName", "kind", "kindName", "name", "ports", "room", "usedBy", "x", "y"], Keys(all.Body["items"]![0]!));
         var ward = Find(all, "F2-WARD-A");
         Assert.Equal("""{"x":280,"y":50,"w":160,"h":140}""", ward["room"]!.ToJsonString());
-        Assert.Equal((360d, 120d), ((double)ward["x"]!, (double)ward["y"]!));
+        // Stop just inside the door on the corridor side: bottom wall y = 50 + 140, 0.8 m (8 px) in.
+        Assert.Equal((360d, 182d), ((double)ward["x"]!, (double)ward["y"]!));
         Assert.Equal("Khoa / phòng nhận", ward["kindName"]!.ToString());
         Assert.Equal("Tầng 2 — Khối Nội", ward["floorName"]!.ToString());
         Assert.Equal(2, (int)Find(all, "F2-CS-PH")["ports"]!);

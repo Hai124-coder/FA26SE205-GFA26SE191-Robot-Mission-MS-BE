@@ -9,10 +9,12 @@ internal static class ReferenceCatalog
     internal const string LegacyMarker = "RMMS development reference seed v1; prototype assumptions, not approved production data.";
     /// <summary>Marker of the second seed (straight corridor). Do not change: it identifies data the seeder may replace.</summary>
     internal const string MarkerV2 = "RMMS reference seed v2; values from frontend engine.js.";
-    /// <summary>Marker of the current seed (corridors with turns). Change it whenever the seeded map changes, so old databases get the new map.</summary>
-    internal const string Marker = "RMMS reference seed v3; hospital floors with turning corridors.";
+    /// <summary>Marker of the third seed (corridors with turns, stops in the middle of rooms). Do not change.</summary>
+    internal const string MarkerV3 = "RMMS reference seed v3; hospital floors with turning corridors.";
+    /// <summary>Marker of the current seed (room stops just inside the door). Change it whenever the seeded map changes, so old databases get the new map.</summary>
+    internal const string Marker = "RMMS reference seed v4; room stops just inside the door.";
     /// <summary>Earlier seed markers: data with one of these may be replaced by the current seed.</summary>
-    internal static readonly string[] OlderMarkers = [LegacyMarker, MarkerV2];
+    internal static readonly string[] OlderMarkers = [LegacyMarker, MarkerV2, MarkerV3];
 
     internal sealed record RobotTypeSpec(string Code, string Name, int Slots, string ColorHex, string Description, int? LengthCm,
         int? WidthCm, int? HeightCm, int? SlotLiters, decimal? SlotKg, decimal Payload, string PayloadUnit, decimal Speed, string StationType, string HomeLabel);
@@ -80,8 +82,22 @@ internal static class ReferenceCatalog
         internal bool IsStation => Kind is LocationKind.Charger or LocationKind.CleanStation;
     }
 
-    private static LocationSpec Room(string code, string name, LocationKind kind, int x, int y, int w, int h)
-        => new(code, name, kind, x + w / 2, y + h / 2, x, y, 0, w, h);
+    /// <summary>How far inside the door wall a robot stops in a room (px, 10 px = 1 m): out of the way of beds, room for a nurse to reach the cart.</summary>
+    internal const int DoorStopInsetPx = 8;
+
+    /// <summary>A room whose stop waits just inside the door, in the middle of the wall named by door (N = top of the pixel frame, S = bottom, W = left, E = right).</summary>
+    private static LocationSpec Room(string code, string name, LocationKind kind, int x, int y, int w, int h, char door)
+    {
+        var (stopX, stopY) = door switch
+        {
+            'N' => (x + w / 2, y + DoorStopInsetPx),
+            'S' => (x + w / 2, y + h - DoorStopInsetPx),
+            'W' => (x + DoorStopInsetPx, y + h / 2),
+            'E' => (x + w - DoorStopInsetPx, y + h / 2),
+            _ => throw new ArgumentOutOfRangeException(nameof(door), door, "Door side must be N, S, W or E.")
+        };
+        return new(code, name, kind, stopX, stopY, x, y, 0, w, h);
+    }
 
     private static LocationSpec Point(string code, string name, LocationKind kind, int x, int y, int ports = 0) 
         => new(code, name, kind, x, y, null, null, ports);
@@ -91,18 +107,18 @@ internal static class ReferenceCatalog
     // Pixel frame 1020 × 440 (10 px = 1 m, y grows downwards). Corridors run between the rooms, never through them.
     private static readonly LocationSpec[] F2 =
     [
-        Room("F2-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 50, 50, 180, 140),
-        Room("F2-WARD-A", "Khoa Nội A", LocationKind.Dept, 280, 50, 160, 140),
-        Room("F2-WARD-B", "Khoa Nội B", LocationKind.Dept, 490, 50, 160, 140),
-        Room("F2-PEDS", "Khoa Nhi", LocationKind.Dept, 700, 50, 160, 140),
-        Room("F2-STORE", "Kho vật tư", LocationKind.Storage, 900, 50, 120, 140),
-        Room("F2-ICU", "Hồi sức tích cực", LocationKind.Dept, 50, 230, 170, 160),
-        Room("F2-CARD", "Khoa Tim mạch", LocationKind.Dept, 280, 230, 160, 160),
-        Room("F2-BLOOD", "Phòng lấy máu", LocationKind.Specimen, 490, 230, 140, 100),
-        Room("F2-LAB", "Phòng xét nghiệm", LocationKind.Dept, 660, 230, 160, 100),
-        Room("F2-SURG", "Khoa Ngoại tổng hợp", LocationKind.Dept, 450, 350, 150, 80),
-        Room("F2-RESP", "Khoa Hô hấp", LocationKind.Dept, 630, 350, 150, 80),
-        Room("F2-WASTE", "Trạm rác", LocationKind.WasteStation, 870, 230, 150, 200),
+        Room("F2-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 50, 50, 180, 140, 'S'),
+        Room("F2-WARD-A", "Khoa Nội A", LocationKind.Dept, 280, 50, 160, 140, 'S'),
+        Room("F2-WARD-B", "Khoa Nội B", LocationKind.Dept, 490, 50, 160, 140, 'S'),
+        Room("F2-PEDS", "Khoa Nhi", LocationKind.Dept, 700, 50, 160, 140, 'S'),
+        Room("F2-STORE", "Kho vật tư", LocationKind.Storage, 900, 50, 120, 140, 'S'),
+        Room("F2-ICU", "Hồi sức tích cực", LocationKind.Dept, 50, 230, 170, 160, 'N'),
+        Room("F2-CARD", "Khoa Tim mạch", LocationKind.Dept, 280, 230, 160, 160, 'N'),
+        Room("F2-BLOOD", "Phòng lấy máu", LocationKind.Specimen, 490, 230, 140, 100, 'S'),
+        Room("F2-LAB", "Phòng xét nghiệm", LocationKind.Dept, 660, 230, 160, 100, 'S'),
+        Room("F2-SURG", "Khoa Ngoại tổng hợp", LocationKind.Dept, 450, 350, 150, 80, 'N'),
+        Room("F2-RESP", "Khoa Hô hấp", LocationKind.Dept, 630, 350, 150, 80, 'N'),
+        Room("F2-WASTE", "Trạm rác", LocationKind.WasteStation, 870, 230, 150, 200, 'W'),
         Point("F2-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 80, 80, 2),
         Point("F2-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 990, 80, 1),
         Point("F2-CS-WS", "Sạc · Trạm rác", LocationKind.Charger, 990, 400, 1),
@@ -122,18 +138,18 @@ internal static class ReferenceCatalog
 
     private static readonly LocationSpec[] F3 =
     [
-        Room("F3-SURG-A", "Khoa Ngoại A", LocationKind.Dept, 50, 50, 170, 140),
-        Room("F3-SURG-B", "Khoa Ngoại B", LocationKind.Dept, 270, 50, 170, 140),
-        Room("F3-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 490, 50, 180, 140),
-        Room("F3-OBS", "Khoa Sản", LocationKind.Dept, 720, 50, 160, 140),
-        Room("F3-ENT", "Tai Mũi Họng", LocationKind.Dept, 920, 50, 100, 140),
-        Room("F3-ORTHO", "Chấn thương chỉnh hình", LocationKind.Dept, 770, 350, 120, 80),
-        Room("F3-OR", "Phòng mổ", LocationKind.Dept, 50, 230, 170, 160),
-        Room("F3-RECOV", "Phòng hồi tỉnh", LocationKind.Dept, 270, 230, 170, 160),
-        Room("F3-STORE", "Kho vật tư", LocationKind.Storage, 490, 230, 180, 100),
-        Room("F3-ENDO", "Phòng nội soi", LocationKind.Dept, 450, 350, 150, 80),
-        Room("F3-XRAY", "Chẩn đoán hình ảnh", LocationKind.Dept, 620, 350, 130, 80),
-        Room("F3-WASTE", "Trạm rác", LocationKind.WasteStation, 910, 230, 110, 200),
+        Room("F3-SURG-A", "Khoa Ngoại A", LocationKind.Dept, 50, 50, 170, 140, 'S'),
+        Room("F3-SURG-B", "Khoa Ngoại B", LocationKind.Dept, 270, 50, 170, 140, 'S'),
+        Room("F3-PHARM", "Phòng thuốc", LocationKind.Pharmacy, 490, 50, 180, 140, 'S'),
+        Room("F3-OBS", "Khoa Sản", LocationKind.Dept, 720, 50, 160, 140, 'S'),
+        Room("F3-ENT", "Tai Mũi Họng", LocationKind.Dept, 920, 50, 100, 140, 'S'),
+        Room("F3-ORTHO", "Chấn thương chỉnh hình", LocationKind.Dept, 770, 350, 120, 80, 'N'),
+        Room("F3-OR", "Phòng mổ", LocationKind.Dept, 50, 230, 170, 160, 'N'),
+        Room("F3-RECOV", "Phòng hồi tỉnh", LocationKind.Dept, 270, 230, 170, 160, 'N'),
+        Room("F3-STORE", "Kho vật tư", LocationKind.Storage, 490, 230, 180, 100, 'S'),
+        Room("F3-ENDO", "Phòng nội soi", LocationKind.Dept, 450, 350, 150, 80, 'N'),
+        Room("F3-XRAY", "Chẩn đoán hình ảnh", LocationKind.Dept, 620, 350, 130, 80, 'N'),
+        Room("F3-WASTE", "Trạm rác", LocationKind.WasteStation, 910, 230, 110, 200, 'N'),
         Point("F3-CS-PH", "Sạc · Phòng thuốc", LocationKind.Charger, 640, 80, 2),
         Point("F3-CS-ST", "Sạc · Kho vật tư", LocationKind.Charger, 640, 300, 1),
         Point("F3-CS-WS", "Sạc · Trạm rác", LocationKind.Charger, 990, 400, 1),
