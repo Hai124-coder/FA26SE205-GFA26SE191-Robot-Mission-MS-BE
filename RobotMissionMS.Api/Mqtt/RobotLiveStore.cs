@@ -17,6 +17,7 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
 
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<string, Entry> robots = new(StringComparer.Ordinal);
+    private readonly TaskCompletionSource loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object broker = new();
     private DateTime? brokerLostAt;
     private DateTime brokerBackAt;
@@ -37,11 +38,15 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
         public DateTime InitSentAt;
         public bool Seen;                    // reported since the backend started
         public bool DisconnectReported;      // DISCONNECTED raised (or covered by BROKER_DOWN) for this silence
+        public (string Trip, DateTime Since)? FreeOnTrip;   // free at its station while the database has it on this trip
         public (RobotStateMessage State, DateTime At)? UnwrittenCharging;
         public bool ChargedSinceWrite;      // CHARGING reported after the last write of another status: IDLE then means the charge ended // CHARGING seen between two writes, so a short charge still starts its session
     }
 
     public DateTime Now => clock.GetUtcNow().UtcDateTime;
+
+    /// <summary>Ends when the robots were read for the first time: until then a message belongs to nobody and would be lost.</summary>
+    public Task Loaded => loaded.Task;
 
     /// <summary>Takes over the business data (state, trip, home, slots) read from the database.</summary>
     public void SetRobots(IReadOnlyList<RobotListItemResponse> items)
@@ -57,6 +62,7 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
         }
         foreach (var code in robots.Keys.Except(items.Select(item => item.RobotCode)).ToList())
             robots.TryRemove(code, out _);
+        loaded.TrySetResult();
     }
 
     /// <summary>Takes over the business data of one robot right after a change, without waiting for the next catalog read.</summary>
@@ -108,7 +114,8 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
         var sameStop = previous?.Status == "AT_STOP" && previous.OrderId == state.OrderId && previous.AtStopSeq == state.AtStopSeq;
         if (state.Status == "AT_STOP" && state.AtStopSeq is not null && state.OrderId is not null && !sameStop)
             events.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "ARRIVED", state.OrderId, state.AtStopSeq));
-        if (state.IsSynced && state.Status is "IDLE" or "CHARGING" && previous?.Status is null or "RETURNING")
+        // Free again: the trip is over. Not only after RETURNING: a robot that was offline on its way is first heard of again at its station.
+        if (state.IsSynced && state.Status is "IDLE" or "CHARGING" && previous?.Status is not ("IDLE" or "CHARGING"))
             events.Add(new RobotEventMessage(state.RobotId, state.Timestamp, "RETURNED", previous?.OrderId, Status: state.Status));
         // BATTERY_CRITICAL comes as an event of its own; OPERATOR_STOP is the STOP of the backend.
         if (state.Status == "ERROR" && state.Error is { } error && error is not ("OPERATOR_STOP" or "BATTERY_CRITICAL")
@@ -162,6 +169,26 @@ public sealed class RobotLiveStore(TimeProvider? timeProvider = null)
                 due.Add(View(entry));
             }
         return due;
+    }
+
+    /// <summary>
+    /// STALLED: robots that report to be free (no order) while the database still has them on a trip, for longer than this time: a message
+    /// got lost on the way. Repeated after the same time while it lasts.
+    /// </summary>
+    public IReadOnlyList<RobotEventMessage> TakeStalled(TimeSpan after)
+    {
+        var stalled = new List<RobotEventMessage>();
+        foreach (var entry in robots.Values)
+            lock (entry)
+            {
+                var free = entry is { IsConnected: true, State: { IsSynced: true, OrderId: null, Status: "IDLE" or "CHARGING" }, Robot.State: "ON_TRIP" };
+                if (!free || entry.Robot.ActiveTripCode is not { } trip) { entry.FreeOnTrip = null; continue; }
+                if (entry.FreeOnTrip is not { } since || since.Trip != trip) { entry.FreeOnTrip = (trip, Now); continue; }
+                if (Now - since.Since < after) continue;
+                entry.FreeOnTrip = (trip, Now);
+                stalled.Add(new RobotEventMessage(entry.Robot.RobotCode, clock.GetUtcNow(), "STALLED", trip, Status: entry.State!.Status));
+            }
+        return stalled;
     }
 
     /// <summary>The incident could not be written: the silence is reported again on the next check.</summary>

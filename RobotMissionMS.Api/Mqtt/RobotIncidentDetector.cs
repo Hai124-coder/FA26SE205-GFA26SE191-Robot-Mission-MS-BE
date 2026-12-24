@@ -104,6 +104,21 @@ public sealed class RobotIncidentDetector(IServiceProvider services, RobotMissio
         Notes = [$"Robot khởi động lại giữa chuyến {trip.TripCode}, mất lệnh đang chạy: giao lại, đưa về hàng đợi hoặc người làm thay"]
     }, ct);
 
+    /// <summary>
+    /// The robot is free but its trip is not finished: messages got lost. The Operator looks where the cargo is and ends the trip (BR-25: a mission
+    /// is never left in an unknown state). A trip whose order is still on its way is left to the outbox.
+    /// </summary>
+    public async Task StalledAsync(Trip trip, CancellationToken ct)
+    {
+        if (trip.Status == TripStatus.Dispatched && await db.RobotCommandOutbox.AnyAsync(row => row.TripId == trip.Id && row.CommandType == "DISPATCH_TRIP"
+            && (row.Status == RobotCommandOutboxStatus.Pending || row.Status == RobotCommandOutboxStatus.Processing || row.Status == RobotCommandOutboxStatus.Sent), ct)) return;
+        await RaiseAsync(new RaiseIncidentRequest
+        {
+            Type = "FAULT", RobotId = robot.Id, RobotError = true, SkipIfOpen = true, CargoUnsure = true,
+            Notes = [$"{robot.RobotCode} báo đang rảnh nhưng chuyến {trip.TripCode} chưa xong: hệ thống bị thiếu tin từ robot. Xem hàng còn trong ngăn rồi chọn cách xử lý"]
+        }, ct);
+    }
+
     public Task ClearedAsync(RobotEventMessage item, CancellationToken ct) => Incidents.RobotClearedAsync(robot.Id, item.Error ?? "OBSTACLE", ct);
 
     private async Task DepartedAsync(Trip trip, TripStop stop, CancellationToken ct)

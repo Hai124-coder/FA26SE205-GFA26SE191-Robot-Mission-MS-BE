@@ -10,10 +10,12 @@ namespace RobotMissionMS.Api.Mqtt;
 /// <summary>
 /// The timers the backend owns (contracts/mqtt.md): a robot silent longer than the heartbeat timeout is offline and raises DISCONNECTED (B5);
 /// the backend's own link to the broker gone that long raises one BROKER_DOWN instead (E4). The timeout is the setting the Admin edits.
+/// A robot that is free while its trip stays open is reported as STALLED, behind the events it sent before.
 /// </summary>
-public sealed class RobotConnectionMonitor(IServiceScopeFactory scopes, RobotLiveStore store, RobotLivePublisher live, IOptions<MqttOptions> options,
-    ILogger<RobotConnectionMonitor> logger)
+public sealed class RobotConnectionMonitor(IServiceScopeFactory scopes, RobotLiveStore store, RobotLivePublisher live, RobotEventQueue events,
+    IOptions<MqttOptions> options, ILogger<RobotConnectionMonitor> logger)
 {
+    private static readonly TimeSpan StalledAfter = TimeSpan.FromSeconds(15);
     private const string HeartbeatKey = "Robot.HeartbeatTimeoutSeconds";
     private static readonly TimeSpan SettingRefresh = TimeSpan.FromMinutes(1);
     private TimeSpan timeout = TimeSpan.FromSeconds(Math.Clamp(options.Value.HeartbeatTimeoutSeconds, 1, 300));
@@ -43,6 +45,7 @@ public sealed class RobotConnectionMonitor(IServiceScopeFactory scopes, RobotLiv
                 }, ct))
                 store.UnreportBroker();
         }
+        foreach (var item in store.TakeStalled(StalledAfter)) events.Enqueue(item);
         foreach (var view in store.TakeDisconnected(timeout))
         {
             if (!await RaiseAsync(new RaiseIncidentRequest { Type = "DISCONNECTED", RobotId = view.Robot.Id, SkipIfOpen = true }, ct))

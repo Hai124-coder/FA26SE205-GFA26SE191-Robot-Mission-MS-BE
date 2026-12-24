@@ -9,13 +9,15 @@ public sealed record AiPlanConfig(IReadOnlyDictionary<string, double> PriorityWe
     public bool OnePickupPerTrip { get; init; } = true;
     public bool PickupOneAtATime { get; init; }
     public double SpeedFactor { get; init; } = 1;
+    /// <summary>% per metre, and the % that must be left when the robot is home again (BR-12).</summary>
     public double BatteryPerMeter { get; init; }
+    public double ReserveBattery { get; init; }
 }
 
 /// <summary>Node: the home of the robot. AvailableAt: only for busy robots, when they can take work again.</summary>
-public sealed record AiPlanRobot(string RobotId, string Type, string Node, double Speed, int Slots, DateTime? AvailableAt = null);
+public sealed record AiPlanRobot(string RobotId, string Type, string Node, double Speed, int Slots, int Battery, DateTime? AvailableAt = null);
 
-/// <summary>Deadline null: the mission has none and is never late.</summary>
+/// <summary>Deadline: of the mission, or its due time by age and priority when it has none (PlannerSettings.Due).</summary>
 public sealed record AiPlanTask(string TaskId, string Priority, string RobotType, string Pickup, string Dropoff, int Slots, DateTime? Deadline);
 
 public sealed record AiPlanReply(IReadOnlyList<AiPlanTrip>? Plans, AiPlanMeta? Meta);

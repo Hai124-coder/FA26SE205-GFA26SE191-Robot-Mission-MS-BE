@@ -17,7 +17,10 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
 {
     private const int MaxReasonLength = 1000;
 
-    public async Task<TaskCommandResult> UpdateAsync(string code, Guid userId, string floor, UpdateTaskRequest request, CancellationToken cancellationToken = default)
+    public Task<TaskCommandResult> UpdateAsync(string code, Guid userId, string floor, UpdateTaskRequest request, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => UpdateOnceAsync(code, userId, floor, request, cancellationToken), cancellationToken);
+
+    private async Task<TaskCommandResult> UpdateOnceAsync(string code, Guid userId, string floor, UpdateTaskRequest request, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken);
         var mission = await LockMissionAsync(code, cancellationToken);
@@ -57,12 +60,15 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         return new TaskCommandResult(true);
     }
 
-    public async Task<TaskCommandResult> CancelAsync(string code, Guid userId, string floor, CancelTaskRequest request, CancellationToken cancellationToken = default)
+    public Task<TaskCommandResult> CancelAsync(string code, Guid userId, string floor, CancelTaskRequest request, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => CancelOnceAsync(code, userId, floor, request, cancellationToken), cancellationToken);
+
+    private async Task<TaskCommandResult> CancelOnceAsync(string code, Guid userId, string floor, CancelTaskRequest request, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken);
         var mission = await LockMissionAsync(code, cancellationToken);
         if (Access(mission, floor) is { } denied) return TaskCommandResult.Failure(denied);
-        if (!(IsWaiting(mission!) || mission!.Status == MissionStatus.DeliveryFailed) || mission.OnboardSince is not null)
+        if (!(IsWaiting(mission!) || mission!.Status == MissionStatus.DeliveryFailed) || mission!.OnboardSince is not null)
             return TaskCommandResult.Failure(TaskCommandError.NotCancellable);
 
         var now = clock.GetUtcNow().UtcDateTime;
@@ -76,7 +82,10 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         return new TaskCommandResult(true);
     }
 
-    public async Task<TaskCommandResult> RedeliverAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default)
+    public Task<TaskCommandResult> RedeliverAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => RedeliverOnceAsync(code, userId, floor, cancellationToken), cancellationToken);
+
+    private async Task<TaskCommandResult> RedeliverOnceAsync(string code, Guid userId, string floor, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken);
         var mission = await LockMissionAsync(code, cancellationToken);

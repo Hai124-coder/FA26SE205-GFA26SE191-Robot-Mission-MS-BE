@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Incidents;
 using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -29,24 +30,29 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         if (run.Schedule.Zone.OperationMode != ZoneMode.Normal) return ScheduledRouteDispatchResult.FloorMaintenance;
 
         var requiredType = run.Schedule.MissionType.Code == "WASTE_COLLECTION" ? "WASTE_CART" : "CLEAN_BOT";
-        var candidateId = await db.Robots.AsNoTracking().Where(x => x.ZoneId == run.Schedule.ZoneId && x.IsConnected
-            && x.State == RobotState.Available && x.Battery >= 20 && x.RobotType.TypeCode == requiredType
+        var minimum = await db.MinDispatchBatteryAsync(cancellationToken);
+        var candidates = await db.Robots.AsNoTracking().Where(x => x.ZoneId == run.Schedule.ZoneId && x.IsConnected
+            && x.State == RobotState.Available && x.Battery >= minimum && x.RobotType.TypeCode == requiredType
             && !x.AwaitingFirstConnection && x.SuspendRequestedAt == null && x.DecommissionedAt == null)
-            .OrderBy(x => x.RobotCode).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(cancellationToken);
-        if (candidateId is not { } robotId) return ScheduledRouteDispatchResult.NoEligibleRobot;
-        var robot = await db.LockRobotAsync(robotId, cancellationToken);
-        if (robot is null || !robot.IsAvailableForWork() || !robot.IsConnected || robot.Battery < 20)
-            return ScheduledRouteDispatchResult.NoEligibleRobot;
+            .OrderBy(x => x.RobotCode).Select(x => new { x.Id, x.Battery, Home = x.HomeChargingStation == null ? null : x.HomeChargingStation.Location.MapNodeCode })
+            .ToListAsync(cancellationToken);
+        if (candidates.Count == 0) return ScheduledRouteDispatchResult.NoEligibleRobot;
         var map = await db.MapVersions.SingleOrDefaultAsync(x => x.ZoneId == run.Schedule.ZoneId && x.Status == MapVersionStatus.Published, cancellationToken);
         if (map is null) return ScheduledRouteDispatchResult.MapNotPublished;
         var codes = snapshot.Stops.Select(x => x.Code).ToList();
         var locations = await db.Locations.Where(x => x.ZoneId == run.Schedule.ZoneId && codes.Contains(x.Code) && x.IsActive).ToListAsync(cancellationToken);
         if (locations.Count != codes.Distinct().Count()) return ScheduledRouteDispatchResult.InvalidSnapshot;
         var routes = await MapRoutes.LoadAsync(db, map.Id, cancellationToken);
-        var home = await db.ChargingStations.Where(x => x.Id == robot.HomeChargingStationId).Select(x => x.Location.MapNodeCode).SingleOrDefaultAsync(cancellationToken);
         var stopNodes = snapshot.Stops.OrderBy(x => x.Seq).Select(x => (x.Seq, locations.Single(l => l.Code == x.Code).MapNodeCode)).ToList();
-        var leg = RobotPaths.Build(routes, home ?? stopNodes[0].MapNodeCode, stopNodes, home);
-        if (leg is null) return ScheduledRouteDispatchResult.NoRoute;
+        var ways = candidates.Select(x => (x.Id, x.Battery, Leg: RobotPaths.Build(routes, x.Home ?? stopNodes[0].MapNodeCode, stopNodes, x.Home),
+            Distance: routes.Length([x.Home, .. stopNodes.Select(stop => stop.MapNodeCode), x.Home]))).Where(x => x.Leg is not null).ToList();
+        if (ways.Count == 0) return ScheduledRouteDispatchResult.NoRoute;
+        // BR-12: the battery lasts for the whole round. Otherwise the run waits, and the robot charges at its station.
+        var battery = await TripBattery.LoadAsync(db, cancellationToken);
+        var (robotId, _, leg, distance) = ways.FirstOrDefault(x => battery.Lasts(x.Battery, x.Distance));
+        var robot = leg is null ? null : await db.LockRobotAsync(robotId, cancellationToken);
+        if (robot is null || !robot.IsAvailableForWork() || !robot.IsConnected || robot.Battery < minimum || !battery.Lasts(robot.Battery, distance))
+            return ScheduledRouteDispatchResult.NoEligibleRobot;
 
         var now = DateTime.UtcNow;
         var missionCode = "NV-" + await db.Database.SqlQuery<long>($"SELECT nextval('public.\"MissionCode_seq\"'::regclass) AS \"Value\"").SingleAsync(cancellationToken);
@@ -64,7 +70,7 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         {
             orderId = trip.TripCode, commandId, robotId = robot.RobotCode, mapVersionId = map.Id, issuedAt = new DateTimeOffset(now, TimeSpan.Zero),
             stops = snapshot.Stops.OrderBy(x => x.Seq).Select(x => new { seq = x.Seq, nodeId = locations.Single(l => l.Code == x.Code).MapNodeCode, action = "ROUTE_POINT", taskIds = new[] { mission.MissionCode } }).ToList(),
-            path = leg.Path, returnPath = leg.ReturnPath,
+            path = leg!.Path, returnPath = leg.ReturnPath,
             compartments = Array.Empty<object>()
         };
         db.RobotCommandOutbox.Add(new RobotCommandOutbox

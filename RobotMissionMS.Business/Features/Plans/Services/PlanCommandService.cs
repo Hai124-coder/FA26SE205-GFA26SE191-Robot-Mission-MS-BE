@@ -17,7 +17,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
     IActivityRealtimePublisher? activityRealtime = null, IPlanRealtimePublisher? planRealtime = null, ITripRealtimePublisher? tripRealtime = null,
     IAiScheduler? ai = null, IAiDownReporter? aiDown = null, IToastPublisher? toasts = null) : IPlanCommandService
 {
-    private const string OperatorReason = "Lập lại theo yêu cầu Operator", StaleReason = "Lập lại vì robot thay đổi";
+    private const string OperatorReason = "Lập lại theo yêu cầu Operator", StaleReason = "Lập lại vì robot thay đổi", AutoDraftSkipped = "PLAN_AUTO_DRAFT_SKIPPED";
     /// <summary>autoDraft of engine.js does not announce a new draft again within 45 seconds.</summary>
     private static readonly TimeSpan QuietDraft = TimeSpan.FromSeconds(45);
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -26,7 +26,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
     {
         if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floor)) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
         var answer = await AskAiAsync(floor.Trim(), cancellationToken);
-        var created = await db.RunWithRetryAsync(() => CreateAsync(userId, floor, answer, cancellationToken, reason));
+        var created = await db.RunWithRetryAsync(() => CreateAsync(userId, floor, answer, cancellationToken, reason), cancellationToken);
         await ReportAiAsync(answer, cancellationToken);
         return created;
     }
@@ -34,7 +34,9 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
     private async Task<PlanCommandResult> CreateAsync(Guid? userId, string floor, AiAnswer answer, CancellationToken cancellationToken, string? reason)
     {
         await using var transaction = await BeginAsync(cancellationToken);
-        var zone = await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Code\" = {floor.Trim()} FOR UPDATE")
+        // One plan at a time per floor. NO KEY: rows that only refer to the floor (logs, missions, robot events) are written meanwhile. FOR UPDATE
+        // made them wait, and a robot event that held its robot and a plan that needed it waited for each other until PostgreSQL ended one (40P01).
+        var zone = await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Code\" = {floor.Trim()} FOR NO KEY UPDATE")
             .SingleOrDefaultAsync(cancellationToken);
         if (zone is null) return PlanCommandResult.Failure(PlanCommandError.FloorNotFound);
         if (!zone.IsActive) return PlanCommandResult.Failure(PlanCommandError.FloorInactive);
@@ -78,13 +80,13 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         return PlanCommandResult.Success(plan.Id);
     }
 
-    public async Task RefreshDraftAsync(Guid userId, string floor, string reason, Guid? missionId, CancellationToken cancellationToken = default)
+    public async Task RefreshDraftAsync(Guid? userId, string floor, string reason, Guid? missionId, CancellationToken cancellationToken = default)
     {
         var draft = await db.DispatchPlans.Include(plan => plan.Tasks).AsNoTracking()
             .SingleOrDefaultAsync(plan => plan.Zone.Code == floor && plan.Status == DispatchPlanStatus.Draft, cancellationToken);
         if (draft is null || missionId is { } id && draft.Tasks.All(task => task.MissionId != id)) return;
         if (await db.CountWaitingAsync(draft.ZoneId, cancellationToken) > 0) await CreateDraftAsync(userId, floor, cancellationToken, reason);
-        else await DiscardCurrentAsync(userId, floor, draft.Version, cancellationToken);
+        else await DiscardCurrentAsync(userId, floor, PlanVersion.Of(draft), cancellationToken);
         await PublishDraftAsync(floor, cancellationToken);
     }
 
@@ -98,20 +100,31 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
                 && (mission.Status == MissionStatus.Pending || mission.Status == MissionStatus.Rescheduled), cancellationToken)) return;
         var answer = await DraftEditedAsync(robot.ZoneId, cancellationToken) ? AiAnswer.Off : await AskAiAsync(robot.Zone.Code, cancellationToken);
 
+        var log = await db.RetryOnConflictAsync(() => SaveAutoDraftAsync(robot, waiting, answer, cancellationToken), cancellationToken);
+        if (log is null || db.Database.CurrentTransaction is not null) return;
+        if (log.Action != AutoDraftSkipped) await PublishDraftAsync(robot.Zone.Code, cancellationToken);
+        await PublishActivityAsync(robot.Zone.Code, log, cancellationToken);
+        if (log.EventKind == "draft" && toasts is not null) await toasts.ToastAsync(robot.Zone.Code, log.DisplayText!, "draft", "SC-11", cancellationToken);
+        await ReportAiAsync(answer, cancellationToken);
+    }
+
+    /// <summary>The line written in the log; null when no draft could be made.</summary>
+    private async Task<ActivityLog?> SaveAutoDraftAsync(Robot robot, int waiting, AiAnswer answer, CancellationToken cancellationToken)
+    {
         await using var transaction = await BeginAsync(cancellationToken);
-        await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {robot.ZoneId} FOR UPDATE").SingleAsync(cancellationToken);
+        await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {robot.ZoneId} FOR NO KEY UPDATE").SingleAsync(cancellationToken);
         var now = clock.GetUtcNow().UtcDateTime;
         var edited = await DraftEditedAsync(robot.ZoneId, cancellationToken);
         ActivityLog log;
         if (edited)
             // BR-14: what the Operator changed by hand is not thrown away.
-            log = new ActivityLog { Timestamp = now, Action = "PLAN_AUTO_DRAFT_SKIPPED", TargetObject = $"Robot:{robot.Id:D}", ZoneId = robot.ZoneId, EventKind = "draft",
+            log = new ActivityLog { Timestamp = now, Action = AutoDraftSkipped, TargetObject = $"Robot:{robot.Id:D}", ZoneId = robot.ZoneId, EventKind = "draft",
                 DisplayText = $"{robot.RobotCode} vừa rảnh nhưng kế hoạch đang có chỉnh tay. Bấm “Lập lại kế hoạch” nếu muốn đưa {robot.RobotCode} vào." };
         else
         {
             var quiet = await db.ActivityLogs.AnyAsync(entry => entry.ZoneId == robot.ZoneId && entry.Action == "PLAN_AUTO_DRAFTED" && entry.Timestamp > now - QuietDraft, cancellationToken);
             var created = await CreateAsync(null, robot.Zone.Code, answer, cancellationToken, $"Tự soạn vì {robot.RobotCode} vừa rảnh");
-            if (!created.IsSuccess) return;
+            if (!created.IsSuccess) return null;
             var trips = await db.DispatchPlanTrips.CountAsync(trip => trip.PlanId == created.PlanId, cancellationToken);
             log = new ActivityLog { Timestamp = now, Action = "PLAN_AUTO_DRAFTED", TargetObject = $"DispatchPlan:{created.PlanId:D}", ZoneId = robot.ZoneId };
             if (trips > 0 && !quiet)
@@ -119,15 +132,14 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         }
         db.ActivityLogs.Add(log);
         await db.SaveChangesAsync(cancellationToken);
-        if (transaction is null) return;
-        await transaction.CommitAsync(cancellationToken);
-        if (!edited) await PublishDraftAsync(robot.Zone.Code, cancellationToken);
-        await PublishActivityAsync(robot.Zone.Code, log, cancellationToken);
-        if (log.EventKind == "draft" && toasts is not null) await toasts.ToastAsync(robot.Zone.Code, log.DisplayText!, "draft", "SC-11", cancellationToken);
-        await ReportAiAsync(answer, cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        return log;
     }
 
-    public async Task<PlanCommandResult> ReassignTaskAsync(Guid userId, string floor, Guid taskId, Guid? robotId, long version, CancellationToken cancellationToken = default)
+    public Task<PlanCommandResult> ReassignTaskAsync(Guid userId, string floor, Guid taskId, Guid? robotId, PlanVersion version, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => ReassignTaskOnceAsync(userId, floor, taskId, robotId, version, cancellationToken), cancellationToken);
+
+    private async Task<PlanCommandResult> ReassignTaskOnceAsync(Guid userId, string floor, Guid taskId, Guid? robotId, PlanVersion version, CancellationToken cancellationToken)
     {
         if (!Valid(userId, floor, version) || taskId == Guid.Empty) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
         await using var transaction = await BeginAsync(cancellationToken);
@@ -144,6 +156,8 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
             if (robot is null || !assign.TryGetValue(id, out var target)) return PlanCommandResult.RobotFailure(PlanCommandError.RobotNotInPlan, code);
             if (!DispatchPlanner.Fits(robot, target, mission))
                 return target.Count >= robot.Slots ? PlanCommandResult.RobotFailure(PlanCommandError.SlotFull, code, robot.Slots) : PlanCommandResult.RobotFailure(PlanCommandError.PickupMismatch, code);
+            var needed = context.Planner().BatteryNeeded(robot, [.. target, mission]);
+            if (robot.Battery < needed) return PlanCommandResult.BatteryFailure(code, robot.Battery, needed);
             target.Add(mission);
         }
         await RecomposeAsync(plan!, context, assign, robotId is null ? [taskId] : [], 1, cancellationToken);
@@ -152,7 +166,10 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         return await FinishEditAsync(transaction, plan, floor, cancellationToken);
     }
 
-    public async Task<PlanCommandResult> ChangeTaskPriorityAsync(Guid userId, string floor, Guid taskId, string priority, long version, CancellationToken cancellationToken = default)
+    public Task<PlanCommandResult> ChangeTaskPriorityAsync(Guid userId, string floor, Guid taskId, string priority, PlanVersion version, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => ChangeTaskPriorityOnceAsync(userId, floor, taskId, priority, version, cancellationToken), cancellationToken);
+
+    private async Task<PlanCommandResult> ChangeTaskPriorityOnceAsync(Guid userId, string floor, Guid taskId, string priority, PlanVersion version, CancellationToken cancellationToken)
     {
         if (!Valid(userId, floor, version) || taskId == Guid.Empty) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
         await using var transaction = await BeginAsync(cancellationToken);
@@ -176,7 +193,10 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         return result;
     }
 
-    public async Task<PlanCommandResult> RemoveTripAsync(Guid userId, string floor, Guid robotId, long version, CancellationToken cancellationToken = default)
+    public Task<PlanCommandResult> RemoveTripAsync(Guid userId, string floor, Guid robotId, PlanVersion version, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => RemoveTripOnceAsync(userId, floor, robotId, version, cancellationToken), cancellationToken);
+
+    private async Task<PlanCommandResult> RemoveTripOnceAsync(Guid userId, string floor, Guid robotId, PlanVersion version, CancellationToken cancellationToken)
     {
         if (!Valid(userId, floor, version) || robotId == Guid.Empty) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
         await using var transaction = await BeginAsync(cancellationToken);
@@ -194,13 +214,16 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         return await FinishEditAsync(transaction, plan, floor, cancellationToken);
     }
 
-    public async Task<PlanCommandResult> DiscardCurrentAsync(Guid userId, string floor, long? version, CancellationToken cancellationToken = default)
+    public Task<PlanCommandResult> DiscardCurrentAsync(Guid? userId, string floor, PlanVersion? version, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => DiscardCurrentOnceAsync(userId, floor, version, cancellationToken), cancellationToken);
+
+    private async Task<PlanCommandResult> DiscardCurrentOnceAsync(Guid? userId, string floor, PlanVersion? version, CancellationToken cancellationToken)
     {
-        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floor) || version <= 0) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(floor) || version is { Number: <= 0 }) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
         await using var transaction = await BeginAsync(cancellationToken);
         var plan = await LockDraftAsync(floor, cancellationToken);
         if (plan is null) return PlanCommandResult.Success(null);
-        if (version is { } expected && plan.Version != expected) return PlanCommandResult.Failure(PlanCommandError.VersionConflict);
+        if (version is not null && !version.Matches(plan)) return PlanCommandResult.Failure(PlanCommandError.VersionConflict);
         var now = clock.GetUtcNow().UtcDateTime;
         plan.Status = DispatchPlanStatus.Discarded; plan.DiscardedAt = now; plan.Version++;
         db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "PLAN_DRAFT_DISCARDED", TargetObject = Target(plan), ZoneId = plan.ZoneId });
@@ -213,11 +236,11 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         return PlanCommandResult.Success(plan.Id);
     }
 
-    public async Task<PlanCommandResult> ReleaseCurrentAsync(Guid userId, string floor, long version, CancellationToken cancellationToken = default)
+    public async Task<PlanCommandResult> ReleaseCurrentAsync(Guid userId, string floor, PlanVersion version, CancellationToken cancellationToken = default)
     {
         if (!Valid(userId, floor, version)) return PlanCommandResult.Failure(PlanCommandError.InvalidRequest);
         // The draft is locked and released in one transaction, so a second run after a lost connection cannot send it twice.
-        var release = await db.RunWithRetryAsync(() => ReleaseAsync(userId, floor, version, cancellationToken));
+        var release = await db.RunWithRetryAsync(() => ReleaseAsync(userId, floor, version, cancellationToken), cancellationToken);
         if (release.Stale is { } stale) return await RedraftStaleAsync(userId, floor.Trim(), stale, cancellationToken);
         if (release.Publish is not null) await release.Publish();
         return release.Result;
@@ -225,7 +248,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
 
     private sealed record Release(PlanCommandResult Result, IReadOnlyList<string>? Stale = null, Func<Task>? Publish = null);
 
-    private async Task<Release> ReleaseAsync(Guid userId, string floor, long version, CancellationToken cancellationToken)
+    private async Task<Release> ReleaseAsync(Guid userId, string floor, PlanVersion version, CancellationToken cancellationToken)
     {
         await using var transaction = await BeginAsync(cancellationToken);
         var (plan, context, error) = await OpenDraftAsync(floor, version, cancellationToken);
@@ -241,7 +264,8 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         foreach (var planTrip in trips)
         {
             var robot = await db.LockRobotAsync(planTrip.RobotId, cancellationToken);
-            if (robot is null || robot.ZoneId != plan.ZoneId || !PlanningContext.IsReady(robot, context!.MinBattery)) stale.Add(robot?.RobotCode ?? planTrip.RobotId.ToString("D"));
+            if (robot is null || robot.ZoneId != plan.ZoneId || !PlanningContext.IsReady(robot, context!.MinBattery)
+                || !context.Settings.Battery.Lasts(robot.Battery, (double)(planTrip.EstimatedDistanceM ?? 0))) stale.Add(robot?.RobotCode ?? planTrip.RobotId.ToString("D"));
             else robots[robot.Id] = robot;
         }
         var assignments = trips.SelectMany(trip => trip.Tasks).Where(task => task.Status == DispatchPlanTaskStatus.Assigned).ToList();
@@ -372,11 +396,11 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         public static readonly AiAnswer Off = new(null, false), Down = new(null, true);
     }
 
-    private async Task<(DispatchPlan? Plan, PlanningContext? Context, PlanCommandResult? Error)> OpenDraftAsync(string floor, long version, CancellationToken ct)
+    private async Task<(DispatchPlan? Plan, PlanningContext? Context, PlanCommandResult? Error)> OpenDraftAsync(string floor, PlanVersion version, CancellationToken ct)
     {
         var plan = await LockDraftAsync(floor, ct);
         if (plan is null) return (null, null, PlanCommandResult.Failure(PlanCommandError.NoCurrentPlan));
-        if (plan.Version != version) return (null, null, PlanCommandResult.Failure(PlanCommandError.VersionConflict));
+        if (!version.Matches(plan)) return (null, null, PlanCommandResult.Failure(PlanCommandError.VersionConflict));
         var zone = await db.Zones.AsNoTracking().SingleAsync(value => value.Id == plan.ZoneId, ct);
         var context = await PlanningContext.LoadAsync(db, zone, clock.GetUtcNow().UtcDateTime, ct);
         return context is null ? (null, null, PlanCommandResult.Failure(PlanCommandError.QueueConfigurationInvalid)) : (plan, context, null);
@@ -473,7 +497,7 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
     private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginAsync(CancellationToken ct) => db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, ct) : null;
     private async Task<DispatchPlan?> LockDraftAsync(string floor, CancellationToken ct) => await db.DispatchPlans.FromSqlInterpolated($"SELECT p.* FROM public.\"DispatchPlans\" p JOIN public.\"Zones\" z ON z.\"Id\" = p.\"ZoneId\" WHERE p.\"Status\" = 'DRAFT'::public.dispatch_plan_status AND z.\"Code\" = {floor.Trim()} FOR UPDATE OF p")
         .Include(plan => plan.Trips).ThenInclude(trip => trip.Stops).Include(plan => plan.Trips).ThenInclude(trip => trip.Tasks).Include(plan => plan.Tasks).ThenInclude(task => task.Mission).ThenInclude(mission => mission.Item).AsSplitQuery().SingleOrDefaultAsync(ct);
-    private static bool Valid(Guid userId, string floor, long version) => userId != Guid.Empty && !string.IsNullOrWhiteSpace(floor) && version > 0;
+    private static bool Valid(Guid userId, string floor, PlanVersion version) => userId != Guid.Empty && !string.IsNullOrWhiteSpace(floor) && version.Number > 0;
     private static string Target(DispatchPlan plan) => $"DispatchPlan:{plan.Id:D}";
     private static decimal Round(double value) => Math.Round((decimal)value, 2);
     private static int Seconds(DateTime at, DateTime now) => (int)Math.Max(0, (at - now).TotalSeconds);

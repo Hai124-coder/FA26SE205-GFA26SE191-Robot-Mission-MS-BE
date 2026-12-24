@@ -267,6 +267,12 @@ public sealed partial class CatalogAdminService(RobotMissionDbContext db, IConfi
         Set("β", old.SchedulerDistanceBeta, beta, "Scheduler.DistanceBeta");
         if (values.Count == 0) return CatalogWriteResult<ConfigSaved>.Success(new ConfigSaved(old, false));
 
+        await db.RetryOnConflictAsync(() => SaveConfigAsync(actorUserId, now, values, changes, cancellationToken), cancellationToken);
+        return CatalogWriteResult<ConfigSaved>.Success(new ConfigSaved(await configuration.GetAsync(cancellationToken), true));
+    }
+
+    private async Task SaveConfigAsync(Guid actorUserId, DateTime now, IReadOnlyDictionary<string, string> values, IReadOnlyList<string> changes, CancellationToken cancellationToken)
+    {
         await using var transaction = await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken);
         var keys = values.Keys.ToList();
         var settings = await db.SystemSettings.Where(setting => keys.Contains(setting.Key)).ToListAsync(cancellationToken);
@@ -280,7 +286,6 @@ public sealed partial class CatalogAdminService(RobotMissionDbContext db, IConfi
         Log(actorUserId, now, "SYSTEM_CONFIGURATION_UPDATED", "SystemSettings", string.Join("; ", changes));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return CatalogWriteResult<ConfigSaved>.Success(new ConfigSaved(await configuration.GetAsync(cancellationToken), true));
     }
 
     public async Task<IReadOnlyDictionary<string, MissionTypeUsage>> GetMissionTypeUsageAsync(DateTime now, CancellationToken cancellationToken = default)

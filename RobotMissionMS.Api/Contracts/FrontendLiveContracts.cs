@@ -65,7 +65,7 @@ public sealed record FrontendRobot(string Id, string Type, string TypeName, stri
     string HomeName, int Slots, int Battery, bool LowBattery, double X, double Y, string Status, bool IsConnected,
     string DisplayState, string StateLabel, string StateTone, bool Suspended, string? Station, bool WaitingForPort,
     string? TripId, string Activity, FrontendAwait? Await, object? Incident, object? Route,
-    string? NextNodeId, int? AtStopSeq, DateTime? ReceivedAt, string? Note = null);
+    string? NextNodeId, int? AtStopSeq, DateTime? ReceivedAt, string? Note = null, bool OperatorStopped = false);
 public sealed record FrontendAwait(string Department, string DepartmentName, int SecondsLeft, int Timeout, IReadOnlyList<FrontendAwaitCell> Cells);
 public sealed record FrontendAwaitCell(int Slot, string? TaskId, bool Empty);
 public sealed record FrontendRoom(double X, double Y, double W, double H);

@@ -27,6 +27,7 @@ public sealed class RobotsController(
     RobotLiveCatalog liveCatalog,
     IChargingSessionService chargingSessions,
     IRobotControlCommandService controlCommands,
+    RobotCommandOutboxSignal outbox,
     IIncidentReadService incidents,
     IPlanReadService plans,
     IConfigurationService configuration,
@@ -84,7 +85,7 @@ public sealed class RobotsController(
             : FrontendProblems.RobotNotFound.ToResult();
     }
 
-    /// <summary>Immediate STOP or RESUME for a connected robot (safety stop, not part of docs/02).</summary>
+    /// <summary>Emergency STOP of a connected robot, which keeps its trip, and RESUME of the same trip (docs/02 section 4).</summary>
     [HttpPost("{code}/commands")]
     [Authorize(Policy = AuthPolicies.OperatorOrAdmin)]
     public async Task<IActionResult> QueueControlCommand(string code, [FromBody] RobotControlCommandRequest request, CancellationToken cancellationToken)
@@ -93,13 +94,18 @@ public sealed class RobotsController(
         var (found, denied) = await FindAsync(code, cancellationToken);
         if (denied is not null) return denied;
         var result = await controlCommands.EnqueueAsync(actorUserId, found!.Id, OperatorFloor(), request, cancellationToken);
-        if (result.IsSuccess) return Accepted(result.Response);
+        if (result.IsSuccess)
+        {
+            outbox.Wake();
+            return Accepted(result.Response);
+        }
         return result.Error switch
         {
             RobotControlCommandError.InvalidRequest => new FrontendProblem(400, "VALIDATION", "Lệnh phải là STOP hoặc RESUME").ToResult(),
             RobotControlCommandError.RobotNotFound => FrontendProblems.RobotNotFound.ToResult(),
             RobotControlCommandError.FloorForbidden => FrontendProblems.FloorForbidden.ToResult(),
             RobotControlCommandError.RobotNotConnected => new FrontendProblem(409, "ROBOTS_OFFLINE", $"{found.Code} đang mất kết nối").ToResult(),
+            RobotControlCommandError.OpenIncident => new FrontendProblem(409, "ROBOTS_OPEN_INCIDENT", $"{found.Code} đang có sự cố chưa xử lý. Cho chạy tiếp ở màn Sự cố.").ToResult(),
             _ => throw new InvalidOperationException("Robot control command service returned an invalid result.")
         };
     }

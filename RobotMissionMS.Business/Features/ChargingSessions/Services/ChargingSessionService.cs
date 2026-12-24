@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.ChargingSessions.DTOs;
 using RobotMissionMS.Business.Features.Robots.Services;
@@ -20,8 +21,8 @@ public sealed class ChargingSessionService(RobotMissionDbContext db) : ICharging
         if (operatorFloor is not null) sessions = sessions.Where(x => x.ChargingStation.Location.Zone.Code == operatorFloor);
         if (!string.IsNullOrWhiteSpace(query.RobotId)) sessions = sessions.Where(x => x.Robot.RobotCode == query.RobotId.Trim());
         if (!string.IsNullOrWhiteSpace(query.Station)) sessions = sessions.Where(x => x.ChargingStation.Name == query.Station.Trim() || x.ChargingStation.Location.Code == query.Station.Trim());
-        if (query.From is { } from) sessions = sessions.Where(x => x.QueuedAt >= from);
-        if (query.To is { } to) sessions = sessions.Where(x => x.QueuedAt < to.AddDays(1));
+        if (query.From is { } from) sessions = sessions.Where(x => x.QueuedAt >= VietnamTime.RangeStart(from));
+        if (query.To is { } to) sessions = sessions.Where(x => x.QueuedAt < VietnamTime.RangeEnd(to));
 
         var total = await sessions.CountAsync(cancellationToken);
         var rows = await sessions.OrderByDescending(x => x.QueuedAt).ThenByDescending(x => x.Id)

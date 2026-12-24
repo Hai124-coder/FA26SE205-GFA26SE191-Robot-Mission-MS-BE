@@ -37,7 +37,7 @@ public class PlanSummaryResponse
     public decimal? BaselineLateMinutes { get; init; }
     public int BaselineLateTaskCount { get; init; }
     public DateTimeOffset? FinishAt { get; init; }
-    /// <summary>Released plans: "Đang chạy" while a trip runs, then "2/3 hoàn thành · 1 không thành công" (batch result of engine.js).</summary>
+    /// <summary>Released plans: "Đang chạy" while a trip runs, then "2/3 hoàn thành · 1 người giao tay · 1 không thành công" (batch result of engine.js).</summary>
     public string? Result { get; init; }
     public required string Floor { get; init; }
     public required string Status { get; init; }

@@ -73,7 +73,8 @@ public sealed class PlansController(IPlanReadService plans, IPlanCommandService 
     {
         if (OperatorWithoutFloor()) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
         if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) || OperatorFloor() is not { } floor) return FrontendProblems.Unauthenticated.ToResult();
-        var result = await commands.DiscardCurrentAsync(userId, floor, Version(ifMatch), cancellationToken);
+        if (!TryVersion(ifMatch, out var version)) return FrontendProblems.PlanChanged.ToResult();
+        var result = await commands.DiscardCurrentAsync(userId, floor, version, cancellationToken);
         return result.IsSuccess ? Ok(new { ok = true }) : FrontendProblems.From(result).ToResult();
     }
 
@@ -150,24 +151,30 @@ public sealed class PlansController(IPlanReadService plans, IPlanCommandService 
         return await db.Robots.AsNoTracking().Where(robot => robot.RobotCode == value).Select(robot => (Guid?)robot.Id).SingleOrDefaultAsync(cancellationToken);
     }
 
-    private static long? Version(string? ifMatch) => long.TryParse(ifMatch?.Trim().Trim('"'), out var version) && version > 0 ? version : null;
+    /// <summary>The version of the plan the client was looking at. No header (or *): null, any draft will do. False: a header that is no version of a plan.</summary>
+    private static bool TryVersion(string? ifMatch, out PlanVersion? version)
+    {
+        var text = ifMatch?.Trim().Trim('"');
+        version = string.IsNullOrEmpty(text) || text == "*" ? null : PlanVersion.Parse(text);
+        return version is not null || string.IsNullOrEmpty(text) || text == "*";
+    }
 
     private async Task<PlanCommandContext> CommandContextAsync(string? ifMatch, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor()) return PlanCommandContext.Failed(FrontendProblems.OperatorFloorNotConfigured.ToResult());
         if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Sub), out var userId) || OperatorFloor() is not { } operatorFloor)
             return PlanCommandContext.Failed(FrontendProblems.Unauthenticated.ToResult());
-        if (Version(ifMatch) is { } headerVersion) return new PlanCommandContext(userId, operatorFloor, headerVersion, null);
+        if (!TryVersion(ifMatch, out var seen)) return PlanCommandContext.Failed(FrontendProblems.PlanChanged.ToResult());
+        if (seen is not null) return new PlanCommandContext(userId, operatorFloor, seen, null);
 
-        // The React client sends no If-Match: the version of the current draft is used, so a change by another
-        // Operator in between is still caught by the row lock and the version check in the service.
-        var version = await db.DispatchPlans.AsNoTracking().Where(plan => plan.Status == DispatchPlanStatus.Draft && plan.Zone.Code == operatorFloor)
-            .Select(plan => (long?)plan.Version).SingleOrDefaultAsync(cancellationToken);
-        return version is { } current ? new PlanCommandContext(userId, operatorFloor, current, null) : PlanCommandContext.Failed(FrontendProblems.PlanNotFound.ToResult());
+        // The React client sends the version of the plan on the screen. A client without If-Match works on the current draft: a change
+        // in between is still caught by the row lock and the version check in the service.
+        var draft = await db.DispatchPlans.AsNoTracking().SingleOrDefaultAsync(plan => plan.Status == DispatchPlanStatus.Draft && plan.Zone.Code == operatorFloor, cancellationToken);
+        return draft is not null ? new PlanCommandContext(userId, operatorFloor, PlanVersion.Of(draft), null) : PlanCommandContext.Failed(FrontendProblems.PlanNotFound.ToResult());
     }
 
-    private sealed record PlanCommandContext(Guid UserId, string Floor, long Version, ActionResult? Error)
+    private sealed record PlanCommandContext(Guid UserId, string Floor, PlanVersion Version, ActionResult? Error)
     {
-        public static PlanCommandContext Failed(ActionResult error) => new(Guid.Empty, string.Empty, 0, error);
+        public static PlanCommandContext Failed(ActionResult error) => new(Guid.Empty, string.Empty, new PlanVersion(null, 0), error);
     }
 }

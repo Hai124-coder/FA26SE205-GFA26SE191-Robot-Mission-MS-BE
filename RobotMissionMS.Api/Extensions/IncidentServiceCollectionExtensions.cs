@@ -9,6 +9,7 @@ public static class IncidentServiceCollectionExtensions
     {
         services.AddScoped<IIncidentCommandService, IncidentCommandService>();
         services.AddScoped<IIncidentReadService, IncidentReadService>();
+        services.AddScoped<IClosedTripService, ClosedTripService>();
         services.AddScoped<DevelopmentScenarios>();
         services.AddHostedService<IncidentSelfFixWorker>();
         return services;

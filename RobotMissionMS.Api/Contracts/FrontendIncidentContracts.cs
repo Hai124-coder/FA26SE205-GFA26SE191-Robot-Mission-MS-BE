@@ -86,6 +86,7 @@ public static class FrontendIncidentMapper
                 "deliver" => "đang tới chỗ robot, lấy hàng trong robot và giao các điểm còn lại bằng tay",
                 "pickup" => "đang tới điểm lấy hàng, lấy hàng và giao tay",
                 "fix" => "đang mang hàng bị lấy nhầm giao bù cho đúng khoa",
+                "none" => "đang tới kiểm tra robot, không còn hàng phải giao tay",
                 _ => "đang làm nốt các điểm còn lại"
             },
             elapsedSeconds = incident.HumanSince is { } since ? (int)Math.Round((now - since).TotalSeconds) : 0,
@@ -116,7 +117,7 @@ public static class FrontendIncidentMapper
             {
                 action = DatabaseNames.Of(action), label = IncidentRules.ActionLabel(incident.Type, action),
                 disabled = action == IncidentAction.Reassign && !incident.HasSpare,
-                disabledReason = action == IncidentAction.Reassign && !incident.HasSpare ? "Không có robot cùng loại đang rảnh" : null
+                disabledReason = action == IncidentAction.Reassign && !incident.HasSpare ? "Không có robot cùng loại đang rảnh và đủ pin" : null
             }).ToList(),
             humanTask = incident.Type == "WRONG_SLOT" ? "gọi khoa xác nhận rồi mang hàng bị lấy nhầm giao bù cho đúng khoa" : incident.Cargo switch
             {
@@ -124,7 +125,16 @@ public static class FrontendIncidentMapper
                 IncidentCargoState.Pickup => "tới điểm lấy hàng, lấy hàng và giao bằng tay",
                 _ => "tới làm nốt các điểm còn lại"
             },
-            operators = incident.Operators.Select(user => new { name = user.Name, busyWith = user.BusyWith, isMe = user.IsMe }).ToList()
+            operators = incident.Operators.Select(user => new { name = user.Name, busyWith = user.BusyWith, isMe = user.IsMe }).ToList(),
+            // Asked together with AS_FAULT; null when the sensors of the robot told where the cargo is.
+            cargoCheck = incident.CargoCheck is { } check ? new
+            {
+                pickupName = check.PickupName, canBeAtPickup = check.CanBeAtPickup,
+                tasks = check.Missions.Select(mission => new
+                {
+                    id = mission.Code, departmentName = mission.DepartmentName, slot = mission.Slot, itemName = mission.ItemName, quantity = mission.Quantity, unit = mission.Unit
+                }).ToList()
+            } : null
         };
     }
 
@@ -132,7 +142,7 @@ public static class FrontendIncidentMapper
     private static string CargoText(IncidentDetailResponse incident)
     {
         var pickup = incident.PickupName ?? "điểm lấy hàng";
-        return incident.Cargo switch
+        return (incident.CargoCheck is null ? string.Empty : "Theo tin cuối cùng của robot: ") + incident.Cargo switch
         {
             IncidentCargoState.Onboard => $"<b>Hàng đã lên robot.</b> Robot đã dừng xong ở {pickup}, hàng đang nằm trong robot {incident.RobotCode}.",
             IncidentCargoState.Pickup => $"<b>Hàng còn ở điểm lấy hàng</b> ({pickup}). Robot chưa lấy hàng nên hàng chưa bị ảnh hưởng.",
@@ -167,7 +177,12 @@ public static class FrontendIncidentMapper
         "NOT_RECEIVED" => "Operator gọi khoa kiểm tra rồi chọn chờ thêm hoặc cho robot đi tiếp. Không phản hồi trong 2 phút thì robot tự đi tiếp. Đơn còn hàng ghi DELIVERY_FAILED (người nhận vắng), robot giao nốt các điểm còn lại rồi mang hàng về điểm lấy; sau đó Operator chọn giao lại hoặc huỷ ở Hàng chờ.",
         "WRONG_SLOT" => "Operator gọi khoa để xác nhận, rồi cử người mang hàng giao bù cho đúng khoa. Đơn đó ghi là đã giao tay.",
         "PICKUP_SHORT" => "Chờ thêm để kho xếp nốt, hoặc cho robot đi với phần đã có và đưa đơn thiếu về hàng chờ. Không phản hồi thì robot đứng chờ tại chỗ.",
-        "DISCONNECTED" when !incident.AsFault => "Robot kết nối lại thì sự cố tự đóng. Chờ lâu mà robot chưa kết nối lại thì Operator chọn xử lý như robot hỏng.",
+        "DISCONNECTED" when !incident.AsFault => "Robot kết nối lại thì sự cố tự đóng. Chờ lâu mà robot chưa kết nối lại thì Operator chọn xử lý như robot hỏng."
+            + (incident.CargoCheck is null ? string.Empty : " Robot mất mạng có thể vẫn đang chạy, nên cần tới xem hàng đang ở đâu trước."),
+        "BROKER_DOWN" => "Robot đang chạy vẫn đi tiếp chuyến đã nhận và giữ lại các tin chưa gửi. Báo IT bật lại broker; robot tự nối lại, gửi bù, rồi Operator bấm xác nhận.",
+        "AI_DOWN" => "Vẫn điều phối được: các kế hoạch tiếp theo dùng thuật toán dự phòng (đơn khẩn trước, mỗi chuyến một đơn) cho tới khi AI chạy lại.",
+        "SCHEDULE_LATE" => "Lịch không bị bỏ: robot rảnh đầu tiên đúng loại sẽ chạy lượt này. Operator chỉ cần ghi nhận.",
+        _ when incident.CargoUnsure => "Hệ thống bị thiếu tin từ robot nên chưa biết hàng đang ở đâu. Xem ngăn của robot, gọi khoa rồi chọn.",
         "LOW_BATTERY" when !incident.AsFault => "Robot vẫn chạy nốt chuyến rồi về sạc. Nếu thấy không kịp, Operator chọn xử lý như robot hỏng.",
         "NO_ROUTE" when !incident.AsFault => "Robot dừng ở điểm gần nhất. Khi đoạn đường được mở lại thì cho robot chạy tiếp; không mở được thì xử lý như robot hỏng.",
         _ => incident.Cargo switch
@@ -226,7 +241,7 @@ public static class FrontendIncidentMapper
 
     private static string HumanMode(IncidentDetailResponse incident) => incident.Type == "WRONG_SLOT" ? "fix" : incident.Cargo switch
     {
-        IncidentCargoState.Onboard => "deliver", IncidentCargoState.Pickup => "pickup", _ => "route"
+        IncidentCargoState.Onboard => "deliver", IncidentCargoState.Pickup => "pickup", IncidentCargoState.None => "none", _ => "route"
     };
 
     /// <summary>rich() of the mock: "&lt;b&gt;bold&lt;/b&gt; plain" as [{ text, bold }].</summary>

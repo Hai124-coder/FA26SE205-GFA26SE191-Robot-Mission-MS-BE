@@ -4,12 +4,17 @@ using RobotMissionMS.DataAccess.Enums;
 namespace RobotMissionMS.Business.Features.Plans.Services;
 
 /// <summary>A robot of the floor. AvailableAt null: it cannot take work now or soon (engine.js availAt).</summary>
-public sealed record PlannerRobot(Guid Id, string Code, Guid TypeId, int Slots, string? Home, double SpeedMs, DateTime? AvailableAt);
+public sealed record PlannerRobot(Guid Id, string Code, Guid TypeId, int Slots, string? Home, double SpeedMs, DateTime? AvailableAt, int Battery);
 
-public sealed record PlannerMission(Guid Id, string Code, Guid RobotTypeId, string? Pickup, string Dest, MissionPriority Priority, DateTime? Deadline, int Score);
+public sealed record PlannerMission(Guid Id, string Code, Guid RobotTypeId, string? Pickup, string Dest, MissionPriority Priority, DateTime? Deadline, DateTime CreatedAt, int Score);
 
 public sealed record PlannerSettings(DateTime Now, string Floor, int StopSeconds, int GraceSeconds, decimal Beta, IReadOnlyDictionary<MissionPriority, decimal> Weights,
-    IReadOnlyDictionary<Guid, string> TypeNames);
+    IReadOnlyDictionary<Guid, string> TypeNames, TripBattery Battery, IReadOnlyDictionary<MissionPriority, int> DueMinutes)
+{
+    /// <summary>When a mission should be delivered. Without a deadline of its own it gets one from its age and priority, so a mission that has
+    /// waited long is not passed over for ever. Only for choosing: the lateness shown to people counts the real deadline.</summary>
+    public DateTime Due(PlannerMission mission) => mission.Deadline ?? mission.CreatedAt.AddMinutes(DueMinutes[mission.Priority]);
+}
 
 public sealed record PlannedTrip(Guid RobotId, string Pickup, IReadOnlyList<PlannerMission> Missions, double DistanceM, DateTime PickupAt, DateTime Back);
 
@@ -33,6 +38,7 @@ public sealed class PlanEvaluation
 /// <summary>
 /// Planning of engine.js for one floor (robots never change floor, BR-12). Times are estimates for the plan screen; the robot is
 /// the truth once the trip runs. Objective: priority-weighted late minutes first, then Σ weight × delivery time + β × distance.
+/// A robot gets no trip its battery does not last for (BR-12).
 /// </summary>
 public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<PlannerRobot> robots, IReadOnlyList<PlannerMission> pending, Func<string, string, double> distanceM,
     Func<string, string, bool>? reachable = null)
@@ -40,14 +46,17 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
     private const int NextRound = 600, NoRobot = 7200;
     private readonly double now = 0;
 
-    /// <summary>BR-15: one mission per trip, highest BR-07 score first, to the free robot of the right type whose home is nearest the pickup.</summary>
+    /// <summary>BR-15: one mission per trip, URGENT first (BR-09), then the highest BR-07 score, to the free robot of the right type whose home is
+    /// nearest the pickup.</summary>
     public Dictionary<Guid, List<PlannerMission>> Fallback(IReadOnlyList<PlannerRobot> ready)
     {
         var assign = ready.ToDictionary(robot => robot.Id, _ => new List<PlannerMission>());
         var used = new HashSet<Guid>();
-        foreach (var mission in pending.Where(mission => mission.Pickup is not null).OrderByDescending(mission => mission.Score))
+        foreach (var mission in pending.Where(mission => mission.Pickup is not null).OrderByDescending(mission => mission.Priority == MissionPriority.Urgent)
+            .ThenByDescending(mission => mission.Score))
         {
-            var robot = ready.Where(robot => !used.Contains(robot.Id) && robot.TypeId == mission.RobotTypeId && CanReach(robot, mission))
+            var robot = ready.Where(robot => !used.Contains(robot.Id) && robot.TypeId == mission.RobotTypeId && CanReach(robot, mission)
+                    && robot.Battery >= BatteryNeeded(robot, [mission]))
                 .OrderBy(robot => Distance(robot.Home ?? mission.Pickup!, mission.Pickup!)).FirstOrDefault();
             if (robot is null) continue;
             assign[robot.Id].Add(mission); used.Add(robot.Id);
@@ -60,7 +69,8 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
     {
         var assign = ready.ToDictionary(robot => robot.Id, _ => new List<PlannerMission>());
         foreach (var mission in pending.OrderBy(mission => mission.Code, StringComparer.Ordinal))
-            if (ready.FirstOrDefault(robot => Fits(robot, assign[robot.Id], mission) && CanReach(robot, mission)) is { } robot) assign[robot.Id].Add(mission);
+            if (ready.FirstOrDefault(robot => Fits(robot, assign[robot.Id], mission) && CanReach(robot, mission)
+                && robot.Battery >= BatteryNeeded(robot, [.. assign[robot.Id], mission])) is { } robot) assign[robot.Id].Add(mission);
         return assign;
     }
 
@@ -77,6 +87,10 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
         return reachable(home, mission.Pickup) && reachable(mission.Pickup, mission.Dest) && reachable(mission.Dest, home);
     }
 
+    /// <summary>Battery the robot must have to carry these missions and come home, with the shortest order of the stops (BR-12).</summary>
+    public int BatteryNeeded(PlannerRobot robot, IReadOnlyList<PlannerMission> missions) =>
+        settings.Battery.Needed(Orders(missions.ToList()).Min(order => Run(robot, order).Distance));
+
     /// <summary>
     /// evaluate() and reasonFor() of engine.js. With fixedOrder the stops keep the given order, otherwise the best order is searched
     /// (all orders up to 5 missions). The order of the dictionary is the order of the trips.
@@ -92,7 +106,7 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
         {
             var robot = robots.Single(value => value.Id == robotId);
             if (missions.Count == 0) { Pool(pool, robot).Add(new Slot(robot, now + NextRound)); continue; }
-            var best = fixedOrder ? Score(Run(robot, missions)) : BestOrder(robot, missions);
+            var best = fixedOrder ? Score(robot, missions) : BestOrder(robot, missions);
             result.Trips.Add(new PlannedTrip(robotId, missions[0].Pickup!, best.Run.Order, best.Run.Distance, At(best.Run.PickupAt), At(best.Run.Back)));
             foreach (var mission in best.Run.Order) result.Deliveries[mission.Id] = new PlannedDelivery(At(best.Run.Done[mission.Id]), robotId, null);
             result.Late += best.Late; result.Sum += best.Sum; result.DistanceM += best.Run.Distance;
@@ -101,7 +115,7 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
         }
 
         var assigned = assign.Values.SelectMany(list => list).Select(mission => mission.Id).ToHashSet();
-        foreach (var mission in pending.Where(mission => !assigned.Contains(mission.Id)).OrderByDescending(mission => Weight(mission.Priority)).ThenBy(Deadline))
+        foreach (var mission in pending.Where(mission => !assigned.Contains(mission.Id)).OrderByDescending(mission => Weight(mission.Priority)).ThenBy(settings.Due))
         {
             var slots = pool.GetValueOrDefault(mission.RobotTypeId) ?? [];
             double done;
@@ -145,18 +159,21 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
 
     private Scored BestOrder(PlannerRobot robot, List<PlannerMission> missions)
     {
-        var candidates = missions.Count <= 5 ? Permutations(missions)
-            : [missions.OrderBy(Deadline).ThenByDescending(mission => Weight(mission.Priority)).ToList()];
         Scored? best = null;
-        foreach (var order in candidates)
+        foreach (var order in Orders(missions))
         {
-            var scored = Score(Run(robot, order));
+            var scored = Score(robot, order);
             if (best is null || Better(scored, best)) best = scored;
         }
         return best!;
     }
 
-    private static bool Better(Scored a, Scored b) => a.Late < b.Late - 1e-6 || Math.Abs(a.Late - b.Late) <= 1e-6 && a.Sum < b.Sum - 1e-6;
+    /// <summary>The orders to choose from: all of them up to 5 missions, otherwise the given one and the one by due time.</summary>
+    private List<List<PlannerMission>> Orders(List<PlannerMission> missions) => missions.Count <= 5 ? Permutations(missions)
+        : [missions, missions.OrderBy(settings.Due).ThenByDescending(mission => Weight(mission.Priority)).ToList()];
+
+    private static bool Better(Scored a, Scored b) => a.Lasts != b.Lasts ? a.Lasts
+        : a.Overdue < b.Overdue - 1e-6 || Math.Abs(a.Overdue - b.Overdue) <= 1e-6 && a.Sum < b.Sum - 1e-6;
 
     /// <summary>runTrip(): home → pickup → departments in order (one stop per department in a row) → home.</summary>
     private TripRun Run(PlannerRobot robot, IReadOnlyList<PlannerMission> order)
@@ -174,16 +191,19 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
         return new TripRun(order, done, distance + Distance(previous, home), arrive, time + Travel(robot, previous, home));
     }
 
-    private Scored Score(TripRun run)
+    private Scored Score(PlannerRobot robot, IReadOnlyList<PlannerMission> order)
     {
-        double late = 0, sum = 0;
-        foreach (var mission in run.Order)
+        var run = Run(robot, order);
+        double late = 0, overdue = 0, sum = 0;
+        foreach (var mission in order)
         {
             var weight = Weight(mission.Priority);
-            if (mission.Deadline is { } deadline) late += weight * Math.Max(0, run.Done[mission.Id] - (Seconds(deadline) + settings.GraceSeconds)) / 60;
+            var over = weight * Math.Max(0, run.Done[mission.Id] - (Seconds(settings.Due(mission)) + settings.GraceSeconds)) / 60;
+            if (mission.Deadline is not null) late += over;
+            overdue += over;
             sum += weight * (run.Done[mission.Id] - now) / 60;
         }
-        return new Scored(run, late, sum + (double)settings.Beta * run.Distance);
+        return new Scored(run, late, overdue, sum + (double)settings.Beta * run.Distance, settings.Battery.Lasts(robot.Battery, run.Distance));
     }
 
     private static List<List<PlannerMission>> Permutations(List<PlannerMission> items)
@@ -204,7 +224,6 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
     private double Distance(string from, string to) => from == to ? 0 : distanceM(from, to);
     private double Travel(PlannerRobot robot, string from, string to) => Distance(from, to) / (robot.SpeedMs > 0 ? robot.SpeedMs : 1);
     private double Weight(MissionPriority priority) => (double)(settings.Weights.GetValueOrDefault(priority, 1m) is > 0 and var weight ? weight : 1m);
-    private double Deadline(PlannerMission mission) => mission.Deadline is { } deadline ? Seconds(deadline) : 1e9;
     private double Seconds(DateTime at) => (at - settings.Now).TotalSeconds;
     private DateTime At(double seconds) => settings.Now.AddSeconds(seconds);
 
@@ -215,5 +234,6 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
     }
 
     private sealed record TripRun(IReadOnlyList<PlannerMission> Order, Dictionary<Guid, double> Done, double Distance, double PickupAt, double Back);
-    private sealed record Scored(TripRun Run, double Late, double Sum);
+    /// <summary>Late: by the real deadlines, shown to people. Overdue: by the due time of every mission, to choose the order. Lasts: the battery is enough.</summary>
+    private sealed record Scored(TripRun Run, double Late, double Overdue, double Sum, bool Lasts);
 }

@@ -54,7 +54,11 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
         var stopLocation = detection.StopLocation is { } stopCode
             ? await db.Locations.AsNoTracking().Where(value => value.Code == stopCode).Select(value => value.Name).FirstOrDefaultAsync(cancellationToken) : null;
         var decide = summary.Open && summary.Phase == IncidentPhase.Decide;
-        var hasSpare = decide && alert.Robot is { } robot && await db.SpareRobotAsync(robot, cancellationToken) is not null;
+        var hasSpare = decide && alert.Robot is { } robot && await db.SpareRobotAsync(robot, trip, cancellationToken) is not null;
+        var unsure = IncidentFlags.CargoUnsure(alert.TimelineEntries);
+        var options = IncidentRules.Options(alert.AlertType, summary.Cargo, summary.AsFault, unsure);
+        var cargo = decide && alert.Robot is { } lost && (unsure || !lost.IsConnected) && options.Contains(IncidentAction.AsFault)
+            ? TripCargo.Of(await db.TripsWithCargo().AsNoTracking().OpenOfAsync(lost.Id, cancellationToken)) : null;
         var timeline = alert.TimelineEntries.Where(entry => entry.Note is not null).OrderBy(entry => entry.OccurredAt).ThenBy(entry => entry.Id)
             .Select(entry => new IncidentTimelineResponse(entry.OccurredAt, entry.Note!, entry.ActorUser?.FullName)).ToList();
         var tries = IncidentFlags.SelfTries(alert.TimelineEntries);
@@ -66,9 +70,14 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
             ResolvedBy = alert.ResolvedByUser?.FullName ?? (alert.Status == AlertStatus.Resolved ? SystemName : null),
             Proposal = alert.SuggestedAction, ProposalTarget = alert.SuggestedAction == IncidentAction.Reassign ? alert.ReplacementRobot?.RobotCode : null,
             ProposalTargetBattery = alert.SuggestedAction == IncidentAction.Reassign ? alert.ReplacementRobot?.Battery : null, HasSpare = hasSpare,
-            Options = IncidentRules.Options(alert.AlertType, summary.Cargo, summary.AsFault),
-            Remaining = alert.AlertMissions.Select(link => link.Mission).OrderBy(mission => mission.SlotNo ?? int.MaxValue).ThenBy(mission => mission.MissionCode, StringComparer.Ordinal)
-                .Select(mission => new IncidentMissionResponse(mission.MissionCode, mission.ToLocation?.Name, mission.Priority, mission.SlotNo, mission.ItemNameSnapshot, mission.Quantity, mission.UnitSnapshot)).ToList(),
+            Options = options,
+            // While a robot incident is open: only what its trip still has to deliver. Afterwards: all it was about.
+            Remaining = alert.AlertMissions.Select(link => link.Mission)
+                .Where(mission => !summary.Open || alert.Category != AlertCategory.Robot || mission.TripId == alert.TripId && TripCargo.IsOpen(mission))
+                .OrderBy(mission => mission.SlotNo ?? int.MaxValue).ThenBy(mission => mission.MissionCode, StringComparer.Ordinal).Select(Describe).ToList(),
+            CargoUnsure = unsure,
+            CargoCheck = cargo is not null && cargo.MustBeAsked(alert.Robot!, unsure)
+                ? new IncidentCargoCheck(cargo.Pickup?.Name, cargo.State == IncidentCargoState.Pickup, cargo.Remaining.Select(Describe).ToList()) : null,
             StopsLeft = stopsLeft, Timeline = timeline, StopLocationCode = detection.StopLocation, StopLocationName = stopLocation, PickupName = pickup?.Name,
             HumanName = alert.AssignedToName, HumanSince = alert.AssignedAt, SelfTries = tries,
             SelfNextTryAt = summary.Phase == IncidentPhase.Self && summary.Open ? alert.CreatedAt.AddSeconds(IncidentRules.SelfSeconds * (tries + 1)) : null,
@@ -107,19 +116,20 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
     private async Task<IncidentStatsResponse> StatsAsync(IReadOnlyList<IncidentSummaryResponse> all, string? operatorFloor, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
+        var today = VietnamTime.StartOfDay(now);
         var open = all.Where(item => item.Open).ToList();
-        var codes = all.Where(item => !item.Open).Select(item => item.Id).ToList();
+        var raisedToday = all.Where(item => item.DetectedAt >= today).ToList();
+        var codes = raisedToday.Where(item => !item.Open).Select(item => item.Id).ToList();
         var resolved = await db.Alerts.AsNoTracking().Where(alert => codes.Contains(alert.AlertCode) && alert.ResolvedAt != null)
             .Select(alert => new { alert.CreatedAt, ResolvedAt = alert.ResolvedAt!.Value, alert.ResolvedByUserId }).ToListAsync(ct);
         var byOperator = resolved.Where(alert => alert.ResolvedByUserId is not null).Select(alert => (alert.ResolvedAt - alert.CreatedAt).TotalSeconds).ToList();
-        var today = VietnamTime.StartOfDay(now);
         var human = db.Missions.AsNoTracking().Where(mission => mission.Status == MissionStatus.CompletedByHuman && mission.CompletedAt >= today);
         if (operatorFloor is not null) human = human.Where(mission => mission.Zone.Code == operatorFloor);
         return new IncidentStatsResponse
         {
             Open = open.Count, OldestOpenSeconds = open.Count == 0 ? null : (int)Math.Round((now - open.Min(item => item.DetectedAt)).TotalSeconds),
             Resolved = codes.Count, ByOperator = byOperator.Count, Auto = resolved.Count - byOperator.Count,
-            AvgOperatorSeconds = byOperator.Count == 0 ? null : byOperator.Average(), DeliveredByHuman = await human.CountAsync(ct), Total = all.Count
+            AvgOperatorSeconds = byOperator.Count == 0 ? null : byOperator.Average(), DeliveredByHuman = await human.CountAsync(ct), Total = raisedToday.Count
         };
     }
 
@@ -132,6 +142,9 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
             .GroupBy(alert => alert.AssignedToName!).Select(group => new { Name = group.Key, Count = group.Count() }).ToDictionaryAsync(group => group.Name, group => group.Count, ct);
         return operators.Select(user => new IncidentOperatorResponse(user.FullName, busy.GetValueOrDefault(user.FullName), user.Id == userId)).ToList();
     }
+
+    private static IncidentMissionResponse Describe(Mission mission) =>
+        new(mission.MissionCode, mission.ToLocation?.Name, mission.Priority, mission.SlotNo, mission.ItemNameSnapshot, mission.Quantity, mission.UnitSnapshot);
 
     private static IncidentSummaryResponse Summary(Alert alert)
     {

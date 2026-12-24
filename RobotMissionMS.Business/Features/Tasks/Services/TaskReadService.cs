@@ -36,8 +36,9 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
             .OrderBy(value => value.SortOrder).ThenBy(value => value.Code).Select(value => new TaskQueueType(value.Code, value.Name)).ToListAsync(cancellationToken);
         var now = clock.GetUtcNow().UtcDateTime;
         var rows = await missions.ToListAsync(cancellationToken);
-        // Waiting missions by score, then failed deliveries, then running missions, both by release time.
+        // Waiting missions, URGENT at the top (BR-09) and then by score; then failed deliveries, then running missions, both by release time.
         var ordered = rows.OrderBy(m => IsWaiting(m) ? 0 : m.Status == MissionStatus.DeliveryFailed ? 1 : 2)
+            .ThenByDescending(m => IsWaiting(m) && m.Priority == MissionPriority.Urgent)
             .ThenByDescending(m => IsWaiting(m) ? QueuePriority.Score(m, settings, now) : 0)
             .ThenBy(m => IsWaiting(m) ? m.CreatedAt : m.Trip?.DispatchedAt ?? DateTime.MinValue)
             .ThenBy(m => m.MissionCode.Length).ThenBy(m => m.MissionCode, StringComparer.Ordinal);
@@ -172,8 +173,8 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
         if (Normalize(q.RobotId) is { } robot) query = query.Where(m => m.Trip != null && m.Trip.Robot.RobotCode == robot);
         if (Normalize(q.RequestCode) is { } request) query = query.Where(m => m.RequestCode == request);
         if (q.ImportId is { } batch) query = query.Where(m => m.BatchId == batch);
-        if (q.From is { } from) query = query.Where(m => m.CreatedAt >= from);
-        if (q.To is { } to) query = query.Where(m => m.CreatedAt < to.AddDays(1));
+        if (q.From is { } from) query = query.Where(m => m.CreatedAt >= VietnamTime.RangeStart(from));
+        if (q.To is { } to) query = query.Where(m => m.CreatedAt < VietnamTime.RangeEnd(to));
         if (Normalize(q.Q) is { } text) query = query.Where(m => m.MissionCode.Contains(text) || (m.RequestCode != null && m.RequestCode.Contains(text)) || (m.ItemCodeSnapshot != null && m.ItemCodeSnapshot.Contains(text)) || (m.ItemNameSnapshot != null && m.ItemNameSnapshot.Contains(text)));
         return query;
     }

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
 using RobotMissionMS.Business.Features.Robots.DTOs;
@@ -11,7 +10,8 @@ namespace RobotMissionMS.Business.Features.Robots.Services;
 /// <summary>
 /// Queues immediate safety commands in the same durable MQTT outbox used for trip dispatch.
 /// A command is accepted only while the robot has a current MQTT heartbeat, so the API does
-/// not claim delivery to an offline robot.
+/// not claim delivery to an offline robot. STOP is never refused for another reason. A robot
+/// stopped by an incident (ERROR) goes on from the incident, not with RESUME.
 /// </summary>
 public sealed class RobotControlCommandService(
     RobotMissionDbContext db,
@@ -47,27 +47,12 @@ public sealed class RobotControlCommandService(
         if (!robot.IsConnected)
             return RobotControlCommandResult.Failure(RobotControlCommandError.RobotNotConnected);
 
-        var now = clock.GetUtcNow().UtcDateTime;
-        var commandId = Guid.NewGuid();
-        var outbox = new RobotCommandOutbox
-        {
-            Id = commandId,
-            CommandType = command,
-            RobotId = robot.Id,
-            Topic = $"rmms/v1/{robot.RobotCode}/command",
-            PayloadJson = JsonSerializer.Serialize(new
-            {
-                commandId,
-                command,
-                issuedAt = now,
-            }),
-            Status = RobotCommandOutboxStatus.Pending,
-            AttemptCount = 0,
-            NextAttemptAt = now,
-            CreatedAt = now,
-            UpdatedAt = now,
-        };
+        if (command == "RESUME" && robot.State == RobotState.Error)
+            return RobotControlCommandResult.Failure(RobotControlCommandError.OpenIncident);
 
+        var now = clock.GetUtcNow().UtcDateTime;
+        var outbox = RobotCommands.Create(robot, command, now, RobotCommands.ByOperator);
+        var commandId = outbox.Id;
         db.RobotCommandOutbox.Add(outbox);
         db.ActivityLogs.Add(new ActivityLog
         {
@@ -75,6 +60,9 @@ public sealed class RobotControlCommandService(
             Timestamp = now,
             Action = $"ROBOT_{command}_QUEUED",
             TargetObject = $"RobotCommandOutbox:{commandId:D}",
+            ZoneId = robot.ZoneId,
+            EventKind = command == "STOP" ? "warn" : "info",
+            DisplayText = command == "STOP" ? $"Đã gửi lệnh dừng khẩn tới {robot.RobotCode}" : $"Đã cho {robot.RobotCode} chạy tiếp sau dừng khẩn",
         });
         await db.SaveChangesAsync(cancellationToken);
 

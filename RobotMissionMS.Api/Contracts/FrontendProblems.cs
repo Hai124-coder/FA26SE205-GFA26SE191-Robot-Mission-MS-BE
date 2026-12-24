@@ -132,6 +132,7 @@ public static class FrontendProblems
     };
 
     public static readonly FrontendProblem PlanNotFound = new(404, "PLAN_NOT_FOUND", "Chưa có kế hoạch nháp");
+    public static readonly FrontendProblem PlanChanged = new(409, "PLAN_CHANGED", "Kế hoạch vừa thay đổi sau khi bạn mở. Hãy xem lại bản mới rồi bấm lại.");
     public static readonly FrontendProblem PlanStale = new(409, "PLAN_STALE", "Có robot không còn sẵn sàng. Hệ thống đã lập lại kế hoạch, hãy xem lại trước khi phát lệnh.");
 
     public static FrontendProblem From(PlanReadError error) => error switch
@@ -157,8 +158,10 @@ public static class FrontendProblems
         PlanCommandError.RobotNotInPlan => new(409, "PLAN_ROBOT_NOT_IN_PLAN", $"{result.RobotCode} không có trong kế hoạch này"),
         PlanCommandError.SlotFull => new(409, "BR-11_SLOT_FULL", $"{result.RobotCode} đã đầy {result.Slots} ngăn (BR-11)"),
         PlanCommandError.PickupMismatch => new(409, "BR-10_PICKUP_MISMATCH", $"{result.RobotCode} đang chở hàng từ điểm lấy khác (BR-10) hoặc sai loại robot (BR-13)"),
+        PlanCommandError.BatteryShort => new(409, "BR-12_BATTERY_SHORT",
+            $"{result.RobotCode} còn {result.Battery}% pin, chuyến này cần ít nhất {result.BatteryNeeded}% để giao hết và về tới trạm (BR-12)"),
         PlanCommandError.MapNotPublished => MapNotPublished,
-        PlanCommandError.VersionConflict => ConcurrentUpdate,
+        PlanCommandError.VersionConflict => PlanChanged,
         PlanCommandError.PlanStale => PlanStale,
         PlanCommandError.NoAssignedTasks => new(409, "PLAN_EMPTY", "Kế hoạch chưa có chuyến nào"),
         PlanCommandError.FloorMaintenance => FloorMaintenance,
@@ -231,7 +234,8 @@ public static class FrontendProblems
         IncidentCommandError.ActionNotAllowed => new(409, "ACTION_NOT_ALLOWED", "Cách xử lý không hợp lệ cho sự cố này"),
         IncidentCommandError.AssigneeRequired => new(400, "VALIDATION", "Chọn Operator được cử"),
         IncidentCommandError.AssigneeOtherFloor => new(400, "VALIDATION", "Chỉ cử được Operator cùng tầng với sự cố"),
-        IncidentCommandError.NoSpareRobot => new(409, "NO_SPARE_ROBOT", "Không có robot cùng loại đang rảnh"),
+        IncidentCommandError.NoSpareRobot => new(409, "NO_SPARE_ROBOT", "Không có robot cùng loại đang rảnh và đủ pin"),
+        IncidentCommandError.CargoRequired => new(400, "VALIDATION", "Hệ thống không có tin mới từ robot: chọn hàng đang ở đâu trước khi xử lý như robot hỏng"),
         IncidentCommandError.RobotNotFound => new(404, "NOT_FOUND", "Không có robot này"),
         _ => throw new ArgumentOutOfRangeException(nameof(error))
     };

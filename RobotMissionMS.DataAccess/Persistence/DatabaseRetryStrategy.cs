@@ -40,28 +40,75 @@ public sealed class DatabaseRetryStrategy(ExecutionStrategyDependencies dependen
         NpgsqlException { InnerException: IOException or SocketException or TimeoutException } => true,
         _ => exception.InnerException is { } inner && IsConnectionFailure(inner)
     };
+
+    /// <summary>
+    /// PostgreSQL ended the transaction because another one worked at the same time. 23505 is the same thing when both added the row the
+    /// database allows once (PostgreSQL manual, 13.5).
+    /// </summary>
+    public static bool IsConflict(Exception exception) =>
+        exception is PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.UniqueViolation }
+        || exception.InnerException is { } inner && IsConflict(inner);
 }
 
 public static class DatabaseTransactions
 {
+    private const int ConflictAttempts = 6;
+    private const string GaveUp = "RMMS.ConflictAttemptsUsed";
+
     /// <summary>
-    /// Runs a unit that opens and commits its own transaction again, once, on a new connection when the connection was lost, e.g.
+    /// Runs a unit that opens and commits its own SERIALIZABLE transaction, and runs it again on fresh data when PostgreSQL ended that
+    /// transaction because of another one, e.g. two floors planning at the same moment. Nothing of an ended transaction is left behind,
+    /// so any unit may be repeated. What a unit does after its commit are units of their own: when one of them gives up, the unit before it
+    /// is already saved and is not repeated. Inside a transaction of the caller it runs once: the caller repeats the whole.
+    /// </summary>
+    public static async Task<T> RetryOnConflictAsync<T>(this DbContext db, Func<Task<T>> unit, CancellationToken cancellationToken = default)
+    {
+        if (db.Database.CurrentTransaction is not null) return await unit();
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await unit();
+            }
+            catch (Exception exception) when (DatabaseRetryStrategy.IsConflict(exception) && !exception.Data.Contains(GaveUp))
+            {
+                if (attempt == ConflictAttempts)
+                {
+                    exception.Data[GaveUp] = true;
+                    throw;
+                }
+            }
+            db.ChangeTracker.Clear();
+            // A random pause, so that two units that met do not meet again.
+            await Task.Delay(Random.Shared.Next(10, 40 * attempt), cancellationToken);
+        }
+    }
+
+    public static Task RetryOnConflictAsync(this DbContext db, Func<Task> unit, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(async () =>
+        {
+            await unit();
+            return true;
+        }, cancellationToken);
+
+    /// <summary>
+    /// <see cref="RetryOnConflictAsync{T}"/>, and once more on a new connection when the connection was lost, e.g.
     /// the server ended the session after a network stall (25P03, docs/06 3.13). Only for a unit a second run cannot repeat: it works
     /// on a row it locks and changes. Inside a transaction of the caller it runs once.
     /// </summary>
-    public static async Task<T> RunWithRetryAsync<T>(this DbContext db, Func<Task<T>> unit)
+    public static async Task<T> RunWithRetryAsync<T>(this DbContext db, Func<Task<T>> unit, CancellationToken cancellationToken = default)
     {
         if (db.Database.CurrentTransaction is not null) return await unit();
         try
         {
-            return await unit();
+            return await db.RetryOnConflictAsync(unit, cancellationToken);
         }
         catch (Exception exception) when (DatabaseRetryStrategy.IsConnectionFailure(exception))
         {
             db.ChangeTracker.Clear();
             await db.Database.CloseConnectionAsync();
             if (db.Database.GetDbConnection() is NpgsqlConnection connection) NpgsqlConnection.ClearPool(connection);
-            return await unit();
+            return await db.RetryOnConflictAsync(unit, cancellationToken);
         }
     }
 

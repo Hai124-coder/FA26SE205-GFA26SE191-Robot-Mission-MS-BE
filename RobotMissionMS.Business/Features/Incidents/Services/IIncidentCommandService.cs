@@ -9,7 +9,10 @@ public interface IIncidentCommandService
     /// <summary>One button of the Operator. floor: the floor of the Operator.</summary>
     Task<IncidentCommandResult> ApplyActionAsync(string code, Guid actorUserId, string floor, ApplyIncidentActionRequest request, CancellationToken cancellationToken = default);
 
-    /// <summary>simConn of engine.js: the robot reports again, so its open DISCONNECTED incident closes.</summary>
+    /// <summary>
+    /// simConn of engine.js: the robot reports again, so its open DISCONNECTED incident closes. An incident handled as a broken robot stays with
+    /// the Operator; its cargo is taken again from what the robot did meanwhile.
+    /// </summary>
     Task RobotReconnectedAsync(Guid robotId, CancellationToken cancellationToken = default);
 
     /// <summary>The AI answered again, so the open AI_DOWN incident closes by the system (closeInc of engine.js).</summary>
@@ -24,13 +27,14 @@ public interface IIncidentCommandService
     /// <summary>The robot left the pickup on its own (PICKUP_FAILED): the open A5 closes and the missions not loaded go back to the queue (goPartial).</summary>
     Task<IReadOnlyList<string>> PickupAbandonedAsync(Guid robotId, CancellationToken cancellationToken = default);
 
-    /// <summary>The robot reported it cleared the way (OBSTACLE): its next own try succeeds.</summary>
+    /// <summary>The robot reported it cleared the way (OBSTACLE): its next own try succeeds. With no try left the incident ends, unless a person was sent.</summary>
     Task RobotClearedAsync(Guid robotId, string error, CancellationToken cancellationToken = default);
 }
 
 public enum IncidentCommandError
 {
-    InvalidRequest, NotFound, FloorForbidden, Closed, NotHumanPhase, NotDecidePhase, ActionNotAllowed, AssigneeRequired, AssigneeOtherFloor, NoSpareRobot, RobotNotFound
+    InvalidRequest, NotFound, FloorForbidden, Closed, NotHumanPhase, NotDecidePhase, ActionNotAllowed, AssigneeRequired, AssigneeOtherFloor, NoSpareRobot, RobotNotFound,
+    CargoRequired
 }
 
 public sealed class IncidentCommandResult

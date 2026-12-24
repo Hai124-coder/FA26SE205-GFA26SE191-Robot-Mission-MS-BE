@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.ActivityLogs.DTOs;
 using RobotMissionMS.DataAccess.Entities;
@@ -81,8 +82,8 @@ public sealed class ActivityLogService(RobotMissionDbContext db) : IActivityLogS
             var action = query.Action.Trim().ToUpperInvariant();
             logs = logs.Where(log => log.Action.ToUpper() == action);
         }
-        if (query.From is { } from) logs = logs.Where(log => log.Timestamp >= from);
-        if (query.To is { } to) logs = logs.Where(log => log.Timestamp < EndExclusive(to));
+        if (query.From is { } from) logs = logs.Where(log => log.Timestamp >= VietnamTime.RangeStart(from));
+        if (query.To is { } to) logs = logs.Where(log => log.Timestamp < VietnamTime.RangeEnd(to));
         if (!string.IsNullOrWhiteSpace(query.Q))
         {
             var term = query.Q.Trim().ToUpperInvariant();
@@ -99,12 +100,11 @@ public sealed class ActivityLogService(RobotMissionDbContext db) : IActivityLogS
         if (!Validator.TryValidateObject(query, new ValidationContext(query), null, true)
             || (query.From is { } from && query.To is { } to && from > to))
             return ActivityLogQueryError.InvalidQuery;
-        if (query.From is { } start && query.To is { } end && EndExclusive(end) - start > TimeSpan.FromDays(93))
+        if (query.From is { } start && query.To is { } end && VietnamTime.RangeEnd(end) - VietnamTime.RangeStart(start) > TimeSpan.FromDays(93))
             return ActivityLogQueryError.RangeTooLarge;
         return null;
     }
 
-    private static DateTime EndExclusive(DateTime value) => value.TimeOfDay == TimeSpan.Zero ? value.Date.AddDays(1) : value;
     private async Task<IReadOnlyList<ActivityLogEntryResponse>> ToResponsesAsync(IReadOnlyList<ActivityLog> logs, CancellationToken cancellationToken)
     {
         var codes = await CodesAsync(logs.Where(log => log.DisplayText == null).Select(log => log.TargetObject).ToList(), cancellationToken);

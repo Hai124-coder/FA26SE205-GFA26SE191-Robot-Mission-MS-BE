@@ -63,9 +63,10 @@ public static class IncidentRules
     };
 
     /// <summary>propose() of engine.js (docs/03: B1 cargo at the pickup, B2 cargo on board, B4/B5/B6 the Operator chooses).</summary>
-    public static IncidentAction Propose(string type, IncidentCargoState cargo, bool asFault, bool hasRobot, bool hasSpare)
+    public static IncidentAction Propose(string type, IncidentCargoState cargo, bool asFault, bool hasRobot, bool hasSpare, bool unsure = false)
     {
         if (!hasRobot) return IncidentAction.Notify;
+        if (Look(cargo, unsure)) return IncidentAction.AsFault;
         if (type == "DISCONNECTED" && !asFault) return IncidentAction.WaitConn;
         if (type == "LOW_BATTERY" && !asFault) return IncidentAction.Notify;
         if (type == "NO_ROUTE" && !asFault) return IncidentAction.Resume;
@@ -76,8 +77,9 @@ public static class IncidentRules
     }
 
     /// <summary>incOpts() of engine.js: the choices next to the proposal.</summary>
-    public static IReadOnlyList<IncidentAction> Options(string type, IncidentCargoState cargo, bool asFault)
+    public static IReadOnlyList<IncidentAction> Options(string type, IncidentCargoState cargo, bool asFault, bool unsure = false)
     {
+        if (Look(cargo, unsure)) return [IncidentAction.AsFault];
         if (type == "NOT_RECEIVED") return [IncidentAction.GoOn, IncidentAction.WaitMore];
         if (type == "PICKUP_SHORT") return [IncidentAction.WaitMore, IncidentAction.GoPartial];
         if (type == "WRONG_SLOT") return [IncidentAction.Human];
@@ -94,6 +96,9 @@ public static class IncidentRules
             _ => [IncidentAction.Maintenance, IncidentAction.Charge]
         };
     }
+
+    /// <summary>Messages of the robot got lost: B1 and B2 wait until the Operator has looked where the cargo is (asked with AS_FAULT).</summary>
+    private static bool Look(IncidentCargoState cargo, bool unsure) => unsure && cargo is IncidentCargoState.Pickup or IncidentCargoState.Onboard;
 
     /// <summary>docOf() of engine.js: code of the situation in the document of 05/11 and its state (ok, part, prop, none).</summary>
     public static (string Code, string State) Doc(string type, IncidentCargoState cargo, bool asFault, bool selfFailed)

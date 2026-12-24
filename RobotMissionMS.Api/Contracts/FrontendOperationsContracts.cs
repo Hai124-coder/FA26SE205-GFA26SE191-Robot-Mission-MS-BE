@@ -1,6 +1,7 @@
 using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Common.DTOs;
 using RobotMissionMS.Business.Features.Plans.DTOs;
+using RobotMissionMS.Business.Features.Plans.Services;
 
 namespace RobotMissionMS.Api.Contracts;
 
@@ -13,6 +14,7 @@ public static class FrontendOperationsContracts
         var tasks = plan.Tasks.Where(task => task.Status == "ASSIGNED").ToList();
         return new
         {
+            version = new PlanVersion(plan.PlanCode, plan.Version).ToString(),
             createdAt = Clock(plan.CreatedAt), auto = (plan.Reason ?? string.Empty).StartsWith("Tự", StringComparison.Ordinal), why = plan.Reason ?? string.Empty,
             source = plan.Source, adjust = plan.ManualEditCount, tasksCount = plan.AssignedTaskCount, lateCount = plan.EstimatedLateTaskCount,
             baseLateCount = plan.BaselineLateTaskCount, late = Math.Round(plan.LateMinutes ?? 0, 1), baseLate = Math.Round(plan.BaselineLateMinutes ?? 0, 1),

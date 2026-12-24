@@ -135,7 +135,11 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
 
     private async Task ProcessAsync(RobotEventMessage item, CancellationToken ct)
     {
-        if (store.Find(item.RobotId) is not { } view) return;
+        if (store.Find(item.RobotId) is not { } view)
+        {
+            logger.LogWarning("Event {Type} of {RobotCode} is dropped: this robot is not in the system.", item.Type, item.RobotId);
+            return;
+        }
         var robot = view.Robot;
         if (item.Type == "COMMAND_DONE")
         {
@@ -147,6 +151,8 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
         if (item.Type == "RECONNECTED")
         {
             await scope.ServiceProvider.GetRequiredService<IIncidentCommandService>().RobotReconnectedAsync(robot.Id, ct);
+            await scope.ServiceProvider.GetRequiredService<IClosedTripService>().RobotBackAsync(robot.Id, item.OrderId, (view.State?.Compartments ?? [])
+                .Where(slot => slot.Occupied && slot.TaskId is not null).DistinctBy(slot => slot.TaskId).ToDictionary(slot => slot.TaskId!, slot => slot.Slot), ct);
             return;
         }
         var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
@@ -169,6 +175,10 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
                 await StopDoneAsync(trip, item, view, ct);
                 await detector.StopDoneAsync(trip, item, ct);
                 break;
+            // Delivered while it was offline, and its trip was closed meanwhile.
+            case "STOP_DONE" when item is { OrderId: { } order, By: "SENSOR", Action: "DELIVER", TaskIds: { Count: > 0 } delivered }:
+                await scope.ServiceProvider.GetRequiredService<IClosedTripService>().DeliveredAsync(robot.Id, order, delivered, item.Timestamp.UtcDateTime, ct);
+                break;
             case "PICKUP_FAILED" or "DELIVERY_FAILED":
                 if (trip is not null)
                 {
@@ -184,16 +194,11 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
                 }
                 await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
                 break;
-            case "RETURNED":
-                if (trip is not null && trip.TripStops.Count > 0)
-                {
-                    // A robot that went home without the RETURN stop (order sent by hand, older controller): the stop is skipped.
-                    var open = trip.TripStops.Where(stop => stop.Status is not (TripStopStatus.Done or TripStopStatus.Skipped)).ToList();
-                    if (open.Count == 1 && open[0].Action == TripStopAction.Return)
-                        await ApplyAsync(trip, TripExecutionEventType.ReturnSkipped, item, ct, open[0].Seq);
-                    if (open.Count == 0 || open.Count == 1 && open[0].Action == TripStopAction.Return)
-                        await ApplyAsync(trip, TripExecutionEventType.Completed, item, ct, reportedStatus: item.Status);
-                }
+            case "RETURNED" when trip is not null:
+                await EndTripAsync(trip, item, ct);
+                break;
+            case "STALLED" when trip is not null:
+                if (!await EndTripAsync(trip, item, ct)) await detector.StalledAsync(trip, ct);
                 break;
             case "NOT_RECEIVED" when trip is not null:
                 await detector.NotReceivedAsync(trip, item, ct);
@@ -219,7 +224,8 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
                 await detector.FaultedAsync(item, ct);
                 break;
             case "RESTARTED" when trip is not null:
-                await detector.RestartedAsync(trip, ct);
+                // Everything was handed over and only the way home was left: nothing is lost, the trip ends.
+                if (trip.Missions.Any(mission => mission.OnboardSince is not null) || !await EndTripAsync(trip, item, ct)) await detector.RestartedAsync(trip, ct);
                 break;
             case "PICKUP_SHORT" or "NOT_RECEIVED":
                 await LogAsync(scope.ServiceProvider, db, robot.Floor, item, ct);
@@ -234,6 +240,16 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
             .Where(x => x.RobotId == robotId && (x.Status == TripStatus.Dispatched || x.Status == TripStatus.InProgress)
                 && (item.OrderId == null || x.TripCode == item.OrderId))
             .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>The robot is free again: its trip ends when no stop is left. False when the trip stays open.</summary>
+    private async Task<bool> EndTripAsync(Trip trip, RobotEventMessage item, CancellationToken ct)
+    {
+        var open = trip.TripStops.Where(stop => stop.Status is not (TripStopStatus.Done or TripStopStatus.Skipped)).ToList();
+        if (trip.TripStops.Count == 0 || open.Count > 1 || open.Count == 1 && open[0].Action != TripStopAction.Return) return false;
+        // A robot that went home without the RETURN stop (order sent by hand, older controller): the stop is skipped.
+        if (open.Count == 1) await ApplyAsync(trip, TripExecutionEventType.ReturnSkipped, item, ct, open[0].Seq);
+        return await ApplyAsync(trip, TripExecutionEventType.Completed, item, ct, reportedStatus: item.Status);
     }
 
     private async Task StopDoneAsync(Trip trip, RobotEventMessage item, RobotLiveView view, CancellationToken ct)
@@ -267,7 +283,7 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
     private static List<Guid> MissionIds(Trip trip, IReadOnlyList<string>? codes) =>
         trip.Missions.Where(x => codes?.Contains(x.MissionCode) == true).Select(x => x.Id).ToList();
 
-    private async Task ApplyAsync(Trip trip, TripExecutionEventType type, RobotEventMessage item, CancellationToken ct,
+    private async Task<bool> ApplyAsync(Trip trip, TripExecutionEventType type, RobotEventMessage item, CancellationToken ct,
         int? stop = null, Guid? missionId = null, string? reportedStatus = null)
     {
         // Each step is one transaction with its own change tracker.
@@ -277,6 +293,7 @@ public sealed class RobotEventWorker(IServiceScopeFactory scopes, RobotEventQueu
         // A repeated event (MQTT QoS 1) or a sensor change away from the delivery point is not an error.
         if (!result.IsSuccess)
             logger.LogInformation("Trip {Trip}: {Type} from {Event} was not applied ({Error}).", trip.TripCode, type, item.Type, result.Error);
+        return result.IsSuccess;
     }
 
     private static async Task SaveSlotAsync(RobotMissionDbContext db, Guid robotId, int slots, int slot, bool occupied,

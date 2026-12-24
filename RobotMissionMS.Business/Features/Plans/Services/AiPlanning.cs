@@ -10,7 +10,7 @@ public static class AiPlanning
     {
         var settings = context.Settings;
         var tasks = context.Pending.Where(mission => mission.Pickup is not null && context.Routes.Reachable(mission.Pickup, mission.Dest))
-            .Select(mission => new AiPlanTask(mission.Code, DatabaseNames.Of(mission.Priority), Type(context, mission.RobotTypeId), mission.Pickup!, mission.Dest, 1, mission.Deadline))
+            .Select(mission => new AiPlanTask(mission.Code, DatabaseNames.Of(mission.Priority), Type(context, mission.RobotTypeId), mission.Pickup!, mission.Dest, 1, settings.Due(mission)))
             .ToList();
         // engine.js plans with the robots that may take a trip now and only waits on the others (evaluate(): robots outside assign).
         // A robot without compartments never fits a mission; the AI counts at least one, so it is not offered.
@@ -26,7 +26,8 @@ public static class AiPlanning
                 .ToDictionary(node => node, node => Math.Round(context.Routes.Distance(nodes[i], node), 2));
 
         var weights = settings.Weights.ToDictionary(pair => DatabaseNames.Of(pair.Key), pair => (double)pair.Value);
-        var config = new AiPlanConfig(weights, settings.GraceSeconds, (double)settings.Beta, settings.StopSeconds, context.MinBattery);
+        var config = new AiPlanConfig(weights, settings.GraceSeconds, (double)settings.Beta, settings.StopSeconds, context.MinBattery)
+            { BatteryPerMeter = settings.Battery.PercentPerMeter, ReserveBattery = settings.Battery.ReservePercent };
         return new AiPlanRequest(settings.Now, config,
             ready.Select(robot => Robot(context, robot, null)).ToList(),
             busy.Select(robot => Robot(context, robot, robot.AvailableAt)).ToList(),
@@ -35,7 +36,8 @@ public static class AiPlanning
 
     /// <summary>
     /// The trips of the answer as robot → missions in delivery order, with every ready robot present (the order of the trips).
-    /// Null when the answer breaks a rule (unknown or busy robot, a mission twice, BR-10/11/13): the fallback plans instead.
+    /// Null when the answer breaks a rule (unknown or busy robot, a mission twice, BR-10/11/13, a battery too low for the trip): the fallback
+    /// plans instead.
     /// </summary>
     public static Dictionary<Guid, List<PlannerMission>>? Assign(PlanningContext context, AiPlanReply reply)
     {
@@ -56,12 +58,13 @@ public static class AiPlanning
                 assign[robot.Id].Add(mission);
             }
             if (picked.Count != assign[robot.Id].Count) return null;
+            if (picked.Count > 0 && robot.Battery < planner.BatteryNeeded(robot, assign[robot.Id])) return null;
         }
         return assign;
     }
 
     private static AiPlanRobot Robot(PlanningContext context, PlannerRobot robot, DateTime? availableAt) =>
-        new(robot.Code, Type(context, robot.TypeId), robot.Home!, robot.SpeedMs > 0 ? robot.SpeedMs : 1, robot.Slots, availableAt);
+        new(robot.Code, Type(context, robot.TypeId), robot.Home!, robot.SpeedMs > 0 ? robot.SpeedMs : 1, robot.Slots, robot.Battery, availableAt);
 
     private static string Type(PlanningContext context, Guid typeId) => context.TypeCodes.GetValueOrDefault(typeId, typeId.ToString("D"));
 }

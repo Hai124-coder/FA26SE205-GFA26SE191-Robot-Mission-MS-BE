@@ -53,13 +53,20 @@ public sealed class IncidentDetailResponse : IncidentSummaryResponse
     public DateTime? SelfNextTryAt { get; init; }
     public IReadOnlyList<IncidentOperatorResponse> Operators { get; init; } = [];
     public int HeartbeatTimeoutSeconds { get; init; }
+    /// <summary>Messages of the robot got lost and nobody has said yet where its cargo is.</summary>
+    public bool CargoUnsure { get; init; }
+    /// <summary>Has to be answered with AS_FAULT; null when the sensors of the robot told where the cargo is.</summary>
+    public IncidentCargoCheck? CargoCheck { get; init; }
 }
+
+/// <summary>CanBeAtPickup: the pickup is not reported as done, so the robot may not have loaded yet.</summary>
+public sealed record IncidentCargoCheck(string? PickupName, bool CanBeAtPickup, IReadOnlyList<IncidentMissionResponse> Missions);
 
 public sealed record IncidentMissionResponse(string Code, string? DepartmentName, MissionPriority Priority, int? Slot, string? ItemName, int? Quantity, string? Unit);
 public sealed record IncidentTimelineResponse(DateTime At, string Text, string? Who);
 public sealed record IncidentOperatorResponse(string Name, int BusyWith, bool IsMe);
 
-/// <summary>Counts of the Supervisor KPIs (incStats of engine.js), over the incidents of the list.</summary>
+/// <summary>KPIs of today (hospital time) for the Supervisor. Only Open and OldestOpenSeconds also count incidents of earlier days.</summary>
 public sealed class IncidentStatsResponse
 {
     public int Open { get; init; }

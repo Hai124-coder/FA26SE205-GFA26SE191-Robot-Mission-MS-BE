@@ -12,9 +12,12 @@ public sealed class PlanningContext
 {
     private const string StopKey = "Pickup.LoadingSeconds", GraceKey = "Scheduler.GraceSeconds", BetaKey = "Scheduler.DistanceBeta",
         MinBatteryKey = "Battery.MinDispatchPercent", NormalKey = "Scheduler.NormalWeight", HighKey = "Scheduler.HighWeight", UrgentKey = "Scheduler.UrgentWeight";
-    private static readonly string[] Keys = [StopKey, GraceKey, BetaKey, MinBatteryKey, NormalKey, HighKey, UrgentKey];
-    /// <summary>Charging speed of engine.js: 0.05 % per second, up to 90 %.</summary>
-    private const double ChargePerSecond = 0.05, ChargedPercent = 90;
+    private static readonly string[] Keys = [StopKey, GraceKey, BetaKey, MinBatteryKey, NormalKey, HighKey, UrgentKey, .. TripBattery.Keys];
+    /// <summary>Minutes after which a mission without a deadline counts as due; optional settings (script 029).</summary>
+    private static readonly (MissionPriority Priority, string Key, int Minutes)[] DueKeys =
+        [(MissionPriority.Normal, "Scheduler.NormalDueMinutes", 180), (MissionPriority.High, "Scheduler.HighDueMinutes", 60), (MissionPriority.Urgent, "Scheduler.UrgentDueMinutes", 15)];
+    /// <summary>The robot charges 1 % per second and is free again at 95 % (contract mqtt.md, section 4).</summary>
+    private const double ChargePerSecond = 1, ChargedPercent = 95;
 
     public required Zone Zone { get; init; }
     public required MapVersion? Map { get; init; }
@@ -47,7 +50,8 @@ public sealed class PlanningContext
     /// <summary>Null when the settings are missing or invalid.</summary>
     public static async Task<PlanningContext?> LoadAsync(RobotMissionDbContext db, Zone zone, DateTime now, CancellationToken ct)
     {
-        var values = await db.SystemSettings.AsNoTracking().Where(setting => Keys.Contains(setting.Key)).ToDictionaryAsync(setting => setting.Key, setting => setting.Value, ct);
+        string[] keys = [.. Keys, .. DueKeys.Select(due => due.Key)];
+        var values = await db.SystemSettings.AsNoTracking().Where(setting => keys.Contains(setting.Key)).ToDictionaryAsync(setting => setting.Key, setting => setting.Value, ct);
         if (!Int(values, StopKey, out var stop) || !Int(values, GraceKey, out var grace) || !Int(values, MinBatteryKey, out var minBattery)
             || !Number(values, BetaKey, out var beta) || !Number(values, NormalKey, out var normal) || !Number(values, HighKey, out var high) || !Number(values, UrgentKey, out var urgent))
             return null;
@@ -71,14 +75,15 @@ public sealed class PlanningContext
             .ToListAsync(ct);
 
         var settings = new PlannerSettings(now, zone.Code, stop, grace, beta,
-            new Dictionary<MissionPriority, decimal> { [MissionPriority.Normal] = normal, [MissionPriority.High] = high, [MissionPriority.Urgent] = urgent }, types);
+            new Dictionary<MissionPriority, decimal> { [MissionPriority.Normal] = normal, [MissionPriority.High] = high, [MissionPriority.Urgent] = urgent }, types,
+            TripBattery.Read(values), DueKeys.ToDictionary(due => due.Priority, due => Int(values, due.Key, out var minutes) && minutes > 0 ? minutes : due.Minutes));
         string? Node(Guid? location) => location is { } id && nodes.TryGetValue(id, out var node) ? node : null;
         var planned = robots.Select(robot =>
         {
             var home = Node(robot.HomeChargingStation?.LocationId);
             var speed = (double)(robot.RobotType.SpeedMs ?? 1m);
             var available = Availability(robot, minBattery, now, stop, home, speed, trips.FirstOrDefault(trip => trip.RobotId == robot.Id), Node, routes);
-            return (Robot: robot, Planned: new PlannerRobot(robot.Id, robot.RobotCode, robot.RobotTypeId, robot.RobotType.Slots, home, speed, available));
+            return (Robot: robot, Planned: new PlannerRobot(robot.Id, robot.RobotCode, robot.RobotTypeId, robot.RobotType.Slots, home, speed, available, robot.Battery));
         }).ToList();
         return new PlanningContext
         {
@@ -87,7 +92,7 @@ public sealed class PlanningContext
             Ready = planned.Where(value => IsReady(value.Robot, minBattery)).Select(value => value.Planned).ToList(),
             Pending = missions.Where(mission => Node(mission.ToLocationId) is not null)
                 .Select(mission => new PlannerMission(mission.Id, mission.MissionCode, mission.MissionType.RobotTypeId, Node(mission.FromLocationId), Node(mission.ToLocationId)!,
-                    mission.Priority, mission.DeadlineAt, QueuePriority.Score(mission, queue, now))).ToList(),
+                    mission.Priority, mission.DeadlineAt, mission.CreatedAt, QueuePriority.Score(mission, queue, now))).ToList(),
             Missions = missions.ToDictionary(mission => mission.Id),
             LocationsByNode = nodes.GroupBy(pair => pair.Value).ToDictionary(group => group.Key, group => group.First().Key)
         };

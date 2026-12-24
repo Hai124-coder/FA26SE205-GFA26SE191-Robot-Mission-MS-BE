@@ -25,7 +25,10 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
     private const string SystemName = "Hệ thống";
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
-    public async Task<IncidentCommandResult> RaiseAsync(RaiseIncidentRequest request, CancellationToken cancellationToken = default)
+    public Task<IncidentCommandResult> RaiseAsync(RaiseIncidentRequest request, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => RaiseOnceAsync(request, cancellationToken), cancellationToken);
+
+    private async Task<IncidentCommandResult> RaiseOnceAsync(RaiseIncidentRequest request, CancellationToken cancellationToken)
     {
         if (!IncidentRules.IsKnown(request.Type)) return IncidentCommandResult.Failure(IncidentCommandError.InvalidRequest);
         var work = await StartAsync(request.ActorUserId, cancellationToken);
@@ -47,12 +50,13 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             Phase = self ? IncidentPhase.Self : IncidentPhase.Decide, ZoneId = robot?.ZoneId ?? request.ZoneId, RobotId = robot?.Id, TripId = trip?.Id,
             ScenarioCode = request.ScenarioCode, CreatedAt = work.Now, Message = string.Empty
         };
-        var item = new Case(alert) { Robot = robot, Trip = trip, AsFault = request.AsFault };
+        var item = new Case(alert) { Robot = robot, Trip = trip, AsFault = request.AsFault, Unsure = request.CargoUnsure };
         if (request.Alert)
         {
             alert.CargoState = request.Cargo ?? IncidentCargoState.None;
             item.Remaining = request.MissionIds is { Count: > 0 } ids ? await MissionsAsync(ids, cancellationToken) : [];
             item.Pickup = trip is null ? null : PickupStop(trip)?.Location;
+            if (request.ClosedTripId is { } closedTrip) TakeBack(item, closedTrip, request.Slots, work);
         }
         else TakeCargo(item);
         if (request.StopRobot && robot is not null) Halt(robot, work);
@@ -66,7 +70,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         alert.Message = request.Alert ? $"Phát hiện: {name}{(request.Why is { } why ? " · " + why : string.Empty)}"
             : $"Phát hiện: {name} ({IncidentRules.SeverityName(alert.Severity)}), tạo cảnh báo";
         db.Alerts.Add(alert);
-        var detection = new IncidentFlags.Detection(request.StopLocationCode, request.SelfFixSucceeds, request.AsFault ? true : null);
+        var detection = new IncidentFlags.Detection(request.StopLocationCode, request.SelfFixSucceeds, request.AsFault ? true : null, request.CargoUnsure ? true : null);
         // engine.js keeps no timeline for AI_DOWN (aiDownIncident).
         Note(alert, IncidentTimelineEventType.Detected, type == "AI_DOWN" ? null : alert.Message, work, toPhase: alert.Phase, payload: IncidentFlags.Payload(detection));
         LinkMissions(alert, item.Remaining, work.Now);
@@ -108,7 +112,10 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         return IncidentCommandResult.Success(code, work.Messages);
     }
 
-    public async Task<IncidentCommandResult> ApplyActionAsync(string code, Guid actorUserId, string floor, ApplyIncidentActionRequest request, CancellationToken cancellationToken = default)
+    public Task<IncidentCommandResult> ApplyActionAsync(string code, Guid actorUserId, string floor, ApplyIncidentActionRequest request, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => ApplyActionOnceAsync(code, actorUserId, floor, request, cancellationToken), cancellationToken);
+
+    private async Task<IncidentCommandResult> ApplyActionOnceAsync(string code, Guid actorUserId, string floor, ApplyIncidentActionRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(code) || actorUserId == Guid.Empty) return IncidentCommandResult.Failure(IncidentCommandError.InvalidRequest);
         var work = await StartAsync(actorUserId, cancellationToken);
@@ -133,7 +140,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         {
             var proposal = alert.SuggestedAction ?? IncidentAction.Notify;
             if (known && (action == IncidentAction.Accept || action == proposal)) error = await AcceptAsync(item, work, proposal, request, cancellationToken);
-            else if (known && IncidentRules.Options(alert.AlertType, Cargo(alert), item.AsFault).Contains(action)) error = await OtherAsync(item, work, action, request, cancellationToken);
+            else if (known && IncidentRules.Options(alert.AlertType, Cargo(alert), item.AsFault, item.Unsure).Contains(action)) error = await OtherAsync(item, work, action, request, cancellationToken);
             else if (known && action == IncidentAction.Fail) error = await ResolveAsync(item, work, IncidentAction.Fail, cancellationToken, reason: request.Reason?.Trim() is { Length: > 0 } reason ? reason : "Khác");
             else return IncidentCommandResult.Failure(IncidentCommandError.ActionNotAllowed);
         }
@@ -144,19 +151,79 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
 
     public async Task RobotReconnectedAsync(Guid robotId, CancellationToken cancellationToken = default)
     {
-        var codes = await db.Alerts.AsNoTracking().Where(alert => alert.RobotId == robotId && alert.AlertType == "DISCONNECTED" && alert.Status != AlertStatus.Resolved
-            && alert.Phase != IncidentPhase.Human).Select(alert => alert.AlertCode).ToListAsync(cancellationToken);
+        var codes = await db.Alerts.AsNoTracking().Where(alert => alert.RobotId == robotId && alert.Category == AlertCategory.Robot && alert.Status != AlertStatus.Resolved
+            && alert.Phase != IncidentPhase.Self).OrderBy(alert => alert.CreatedAt).Select(alert => alert.AlertCode).ToListAsync(cancellationToken);
+        db.ChangeTracker.Clear();
         foreach (var code in codes)
+            await ChangeAsync(code, async (item, work) =>
+            {
+                if (item.Alert.Status == AlertStatus.Resolved) return false;
+                // Chosen to be handled as a broken robot: the Operator finishes it, the robot no longer runs the trip.
+                if (item.AsFault || item.Alert.Phase == IncidentPhase.Human) return await BackAsync(item, work, cancellationToken);
+                if (item.Alert.AlertType != "DISCONNECTED") return false;
+                Close(item, work, "Robot kết nối lại, tiếp tục chuyến", IncidentAction.WaitConn, "Robot kết nối lại, tự đóng sự cố");
+                return true;
+            }, cancellationToken);
+    }
+
+    /// <summary>
+    /// What the system does to one open incident by itself, in a transaction of its own. <paramref name="change"/> returns false when there is
+    /// nothing to save.
+    /// </summary>
+    private async Task<bool> ChangeAsync(string code, Func<Case, Work, Task<bool>> change, CancellationToken ct)
+    {
+        var changed = await db.RetryOnConflictAsync(async () =>
         {
-            var work = await StartAsync(null, cancellationToken);
-            await using var transaction = await BeginAsync(cancellationToken);
-            var item = await LoadAsync(code, cancellationToken);
-            // Chosen to be handled as a broken robot: the Operator finishes it, the robot no longer runs the trip.
-            if (item is null || item.Alert.Status == AlertStatus.Resolved || item.Alert.Phase == IncidentPhase.Human || item.AsFault) continue;
-            Close(item, work, "Robot kết nối lại, tiếp tục chuyến", IncidentAction.WaitConn, "Robot kết nối lại, tự đóng sự cố");
-            await FinishAsync(transaction, item, work, created: false, cancellationToken);
-            db.ChangeTracker.Clear();
+            var work = await StartAsync(null, ct);
+            await using var transaction = await BeginAsync(ct);
+            var item = await LoadAsync(code, ct);
+            if (item is null || !await change(item, work)) return false;
+            await FinishAsync(transaction, item, work, created: false, ct);
+            return true;
+        }, ct);
+        db.ChangeTracker.Clear();
+        return changed;
+    }
+
+    /// <summary>
+    /// The robot went on with its order while it had no connection, and what it did is on its trip by now: the cargo is taken again, so nobody is
+    /// sent for something already delivered. False when nothing changed.
+    /// </summary>
+    private async Task<bool> BackAsync(Case item, Work work, CancellationToken ct)
+    {
+        var alert = item.Alert;
+        if (item.Robot is not { } robot || alert.TripId is null) return false;
+        var before = alert.CargoState;
+        var stop = false;
+        if (item.Trip is not null)
+        {
+            TakeCargo(item);
+            LinkMissions(alert, item.Remaining, work.Now);
+            // It has to stand still for whoever comes, and the outbox no longer repeats an old STOP.
+            stop = item.AsFault && !await db.IsOnItsWayAsync(robot.Id, "STOP", work.Now, ct, alert.CreatedAt);
+            if (stop) Command(robot, "STOP", work);
         }
+        // It finished its trip on the way. Cargo taken back from a closed trip is still on the robot.
+        else if (item.Remaining.Count == 0) alert.CargoState = IncidentCargoState.None;
+
+        var changed = alert.CargoState != before;
+        var news = before == IncidentCargoState.Route ? changed ? "đã đi hết các điểm" : null : string.Join("; ", new[]
+        {
+            Codes(MissionStatus.Completed) is { Length: > 0 } delivered ? $"đã giao {delivered} (cảm biến báo ngăn trống)" : null,
+            Codes(MissionStatus.DeliveryFailed) is { Length: > 0 } failed ? $"khoa chưa nhận {failed}, hàng còn trong robot" : null,
+            before == IncidentCargoState.Pickup && alert.CargoState == IncidentCargoState.Onboard ? "đã lấy hàng, hàng đang trong robot" : null
+        }.OfType<string>());
+        var text = $"{robot.RobotCode} có mạng lại, vẫn xử lý như robot hỏng{(string.IsNullOrEmpty(news) ? string.Empty : $". Trong lúc mất mạng robot {news}")}";
+        var said = string.IsNullOrEmpty(news) && alert.AlertType != "DISCONNECTED" || alert.TimelineEntries.Any(entry => entry.Note == text);
+        if (!said) Note(alert, IncidentTimelineEventType.Suggested, text, work);
+        if (changed && alert.Phase == IncidentPhase.Decide)
+        {
+            await SuggestAsync(item, work, ct);
+            await PostProposeAsync(item, work, ct);
+        }
+        return stop || changed || !said;
+
+        string Codes(MissionStatus status) => string.Join(", ", item.Linked.Where(mission => mission.Status == status && mission.TripId == alert.TripId).Select(mission => mission.MissionCode));
     }
 
     public async Task AiRecoveredAsync(CancellationToken cancellationToken = default)
@@ -164,15 +231,12 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var codes = await db.Alerts.AsNoTracking().Where(alert => alert.AlertType == "AI_DOWN" && alert.Status != AlertStatus.Resolved)
             .Select(alert => alert.AlertCode).ToListAsync(cancellationToken);
         foreach (var code in codes)
-        {
-            var work = await StartAsync(null, cancellationToken);
-            await using var transaction = await BeginAsync(cancellationToken);
-            var item = await LoadAsync(code, cancellationToken);
-            if (item is null || item.Alert.Status == AlertStatus.Resolved) continue;
-            Close(item, work, "AI dispatcher hoạt động lại, kế hoạch dùng AI", IncidentAction.Notify, "AI dispatcher phản hồi lại, tự đóng sự cố");
-            await FinishAsync(transaction, item, work, created: false, cancellationToken);
-            db.ChangeTracker.Clear();
-        }
+            await ChangeAsync(code, (item, work) =>
+            {
+                if (item.Alert.Status == AlertStatus.Resolved) return Task.FromResult(false);
+                Close(item, work, "AI dispatcher hoạt động lại, kế hoạch dùng AI", IncidentAction.Notify, "AI dispatcher phản hồi lại, tự đóng sự cố");
+                return Task.FromResult(true);
+            }, cancellationToken);
     }
 
     public async Task AdvanceSelfFixAsync(CancellationToken cancellationToken = default)
@@ -180,14 +244,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var codes = await db.Alerts.AsNoTracking().Where(alert => alert.Status != AlertStatus.Resolved && alert.Phase == IncidentPhase.Self)
             .Select(alert => alert.AlertCode).ToListAsync(cancellationToken);
         foreach (var code in codes)
-        {
-            var work = await StartAsync(null, cancellationToken);
-            await using var transaction = await BeginAsync(cancellationToken);
-            var item = await LoadAsync(code, cancellationToken);
-            if (item is not null && item.Alert.Phase == IncidentPhase.Self && item.Alert.Status != AlertStatus.Resolved && await SelfTryAsync(item, work, cancellationToken))
-                await FinishAsync(transaction, item, work, created: false, cancellationToken);
-            db.ChangeTracker.Clear();
-        }
+            await ChangeAsync(code, async (item, work) =>
+                item.Alert.Phase == IncidentPhase.Self && item.Alert.Status != AlertStatus.Resolved && await SelfTryAsync(item, work, cancellationToken), cancellationToken);
     }
 
     public Task<IReadOnlyList<string>> CloseBySystemAsync(Guid robotId, string type, string resolution, string? timeline = null, CancellationToken cancellationToken = default) =>
@@ -209,19 +267,27 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
 
     public async Task RobotClearedAsync(Guid robotId, string error, CancellationToken cancellationToken = default)
     {
-        var codes = await db.Alerts.AsNoTracking().Where(alert => alert.RobotId == robotId && alert.Status != AlertStatus.Resolved && alert.Phase == IncidentPhase.Self)
-            .Select(alert => alert.AlertCode).ToListAsync(cancellationToken);
+        var types = IncidentRules.SelfTypes.ToList();
+        var codes = await db.Alerts.AsNoTracking().Where(alert => alert.RobotId == robotId && alert.Status != AlertStatus.Resolved && types.Contains(alert.AlertType)
+            && (alert.Phase == IncidentPhase.Self || alert.Phase == IncidentPhase.Decide)).Select(alert => alert.AlertCode).ToListAsync(cancellationToken);
         foreach (var code in codes)
-        {
-            var work = await StartAsync(null, cancellationToken);
-            await using var transaction = await BeginAsync(cancellationToken);
-            var item = await LoadAsync(code, cancellationToken);
-            if (item is null || item.Alert.Phase != IncidentPhase.Self || IncidentFlags.Cleared(item.Alert.TimelineEntries)) continue;
-            Note(item.Alert, IncidentTimelineEventType.Suggested, $"{item.Robot?.RobotCode} báo đã gỡ {IncidentRules.TypeName(item.Alert.AlertType).ToLowerInvariant()} ({error})", work,
-                payload: IncidentFlags.ClearedPayload, system: true);
-            await FinishAsync(transaction, item, work, created: false, cancellationToken);
-            db.ChangeTracker.Clear();
-        }
+            await ChangeAsync(code, (item, work) =>
+            {
+                var what = IncidentRules.TypeName(item.Alert.AlertType).ToLowerInvariant();
+                // The tries were used up, but the way is clear before anybody acted: the robot is on its way again.
+                if (item.Alert.Phase == IncidentPhase.Decide && item.Robot is { } robot)
+                {
+                    Command(robot, "RESUME", work);
+                    if (robot.State == RobotState.Error) robot.State = item.Trip is null ? RobotState.Available : RobotState.OnTrip;
+                    work.Robots.Add(robot.RobotCode);
+                    Close(item, work, $"{robot.RobotCode} báo đã hết {what}, tiếp tục chuyến", null);
+                    return Task.FromResult(true);
+                }
+                if (item.Alert.Phase != IncidentPhase.Self || IncidentFlags.Cleared(item.Alert.TimelineEntries)) return Task.FromResult(false);
+                Note(item.Alert, IncidentTimelineEventType.Suggested, $"{item.Robot?.RobotCode} báo đã gỡ {what} ({error})", work,
+                    payload: IncidentFlags.ClearedPayload, system: true);
+                return Task.FromResult(true);
+            }, cancellationToken);
     }
 
     /// <summary>closeInc(…, true) of engine.js for every open incident of this type of the robot, except one handed to a person.</summary>
@@ -231,17 +297,13 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             && alert.Phase != IncidentPhase.Human).Select(alert => alert.AlertCode).ToListAsync(ct);
         var closed = new List<string>();
         foreach (var code in codes)
-        {
-            var work = await StartAsync(null, ct);
-            await using var transaction = await BeginAsync(ct);
-            var item = await LoadAsync(code, ct);
-            // Handled as a broken robot: only the Operator closes it.
-            if (item is null || item.Alert.Status == AlertStatus.Resolved || item.Alert.Phase == IncidentPhase.Human || item.AsFault) continue;
-            await close(item, work);
-            await FinishAsync(transaction, item, work, created: false, ct);
-            db.ChangeTracker.Clear();
-            closed.Add(code);
-        }
+            if (await ChangeAsync(code, async (item, work) =>
+                {
+                    // Handled as a broken robot: only the Operator closes it.
+                    if (item.Alert.Status == AlertStatus.Resolved || item.Alert.Phase == IncidentPhase.Human || item.AsFault) return false;
+                    await close(item, work);
+                    return true;
+                }, ct)) closed.Add(code);
         return closed;
     }
 
@@ -259,8 +321,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         if (proposal == IncidentAction.Reassign)
         {
             var target = alert.ReplacementRobotId is { } id ? await db.Robots.SingleOrDefaultAsync(robot => robot.Id == id, ct) : null;
-            var spare = item.Robot is null ? null : await SpareAsync(item.Robot, ct);
-            if (target is null || spare is null || !await ReadyAsync(target, ct))
+            var spare = await SpareAsync(item, ct);
+            if (target is null || spare is null || !await ReadyAsync(target, item.Trip, ct))
             {
                 await ProposeAsync(item, ct);
                 Note(alert, IncidentTimelineEventType.Suggested, "Robot đề xuất vừa bận, policy đề xuất lại", work, action: alert.SuggestedAction);
@@ -283,12 +345,12 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             if (item.Robot is null) return IncidentCommandError.NoSpareRobot;
             var wanted = (request.RobotId ?? request.TargetRobotId)?.Trim();
             Robot? spare;
-            if (string.IsNullOrEmpty(wanted)) spare = await SpareAsync(item.Robot, ct);
+            if (string.IsNullOrEmpty(wanted)) spare = await SpareAsync(item, ct);
             else
             {
                 spare = await db.Robots.SingleOrDefaultAsync(robot => robot.RobotCode == wanted, ct);
                 if (spare is null) return IncidentCommandError.RobotNotFound;
-                if (spare.Id == item.Robot.Id || spare.RobotTypeId != item.Robot.RobotTypeId || spare.ZoneId != item.Robot.ZoneId || !await ReadyAsync(spare, ct)) spare = null;
+                if (spare.Id == item.Robot.Id || spare.RobotTypeId != item.Robot.RobotTypeId || spare.ZoneId != item.Robot.ZoneId || !await ReadyAsync(spare, item.Trip, ct)) spare = null;
             }
             if (spare is null) return IncidentCommandError.NoSpareRobot;
             (alert.SuggestedAction, alert.ReplacementRobotId) = (IncidentAction.Reassign, spare.Id);
@@ -305,8 +367,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         switch (action)
         {
             case IncidentAction.AsFault:
-                await AsFaultAsync(item, work, ct);
-                return null;
+                return await AsFaultAsync(item, work, request, ct);
             case IncidentAction.BrokerUp:
                 Close(item, work, $"{who} xác nhận MQTT broker đã chạy lại, các robot kết nối lại", action);
                 return null;
@@ -378,6 +439,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         Note(alert, IncidentTimelineEventType.ActionRequested, $"{work.Who} cử {user.FullName} {doing}", work, action: IncidentAction.Human, fromPhase: IncidentPhase.Decide, toPhase: IncidentPhase.Human,
             payload: JsonSerializer.Serialize(new { assignee = user.FullName }));
         alert.Phase = IncidentPhase.Human;
+        // It stopped on its own at an obstacle: it must not drive off when the way is clear while somebody walks up to it.
+        if (item.Robot is { } robot && IncidentRules.SelfTypes.Contains(alert.AlertType)) Halt(robot, work);
         Audit(work, alert, "INCIDENT_HUMAN_SENT");
         work.Toast($"Đã cử {user.FullName} tới xử lý {alert.AlertCode}");
         return null;
@@ -390,7 +453,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var name = alert.AssignedToName ?? string.Empty;
         if (alert.AlertType == "WRONG_SLOT")
         {
-            foreach (var mission in item.Remaining) CompleteByHuman(mission, work, alert);
+            foreach (var mission in item.Remaining) CompleteByHuman(mission, work, ByHand(alert));
             var resolution = $"{name} đã giao bù {string.Join(", ", item.Remaining.Select(mission => mission.MissionCode))} cho đúng khoa (COMPLETED_BY_HUMAN)";
             Note(alert, IncidentTimelineEventType.ActionRequested, $"{work.Who} xác nhận đã giao bù xong", work, action: IncidentAction.HumanDone, fromPhase: IncidentPhase.Human, toPhase: IncidentPhase.Done);
             Done(item, work, resolution, system: false);
@@ -400,7 +463,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         }
         var robot = item.Robot;
         var count = item.Remaining.Count > 0 ? item.Remaining.Count : item.Left.Count;
-        foreach (var mission in item.Remaining) CompleteByHuman(mission, work, alert);
+        foreach (var mission in item.Remaining) CompleteByHuman(mission, work, ByHand(alert));
         if (item.Trip is { } trip)
         {
             foreach (var stop in trip.TripStops.Where(value => value.Status is not (TripStopStatus.Done or TripStopStatus.Skipped))) { stop.Status = TripStopStatus.Done; stop.DepartedAt ??= work.Now; }
@@ -408,7 +471,9 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         }
         var charge = after == IncidentAction.Charge;
         var route = alert.CargoState == IncidentCargoState.Route;
-        var text = $"{name} đã {(route ? "làm nốt chuyến định kỳ" : $"giao tay {count} điểm")} (COMPLETED_BY_HUMAN), thu hồi hàng còn sót trong {robot?.RobotCode}; {robot?.RobotCode} {(charge ? "về sạc" : "chuyển sang bảo trì")}";
+        var done = count == 0 ? $"{name} đã kiểm tra {robot?.RobotCode}, không còn hàng phải giao tay"
+            : $"{name} đã {(route ? "làm nốt chuyến định kỳ" : $"giao tay {count} điểm")} (COMPLETED_BY_HUMAN), thu hồi hàng còn sót trong {robot?.RobotCode}";
+        var text = $"{done}; {robot?.RobotCode} {(charge ? "về sạc" : "chuyển sang bảo trì")}";
         Note(alert, IncidentTimelineEventType.ActionRequested, $"{work.Who} xác nhận đã giao tay xong; robot {(charge ? "về sạc" : "chuyển sang bảo trì")}", work, action: IncidentAction.HumanDone,
             fromPhase: IncidentPhase.Human, toPhase: IncidentPhase.Done, payload: JsonSerializer.Serialize(new { after = DatabaseNames.Of(after) }));
         CutTrip(item, work);
@@ -418,25 +483,71 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
     }
 
     /// <summary>asFault() of engine.js: B4, B5, B6 handled like a broken robot (B1 or B2).</summary>
-    private async Task AsFaultAsync(Case item, Work work, CancellationToken ct)
+    private async Task<IncidentCommandError?> AsFaultAsync(Case item, Work work, ApplyIncidentActionRequest request, CancellationToken ct)
     {
         var alert = item.Alert;
         var robot = item.Robot;
-        item.AsFault = true;
-        if (robot is not null)
-        {
-            Halt(robot, work);
-            item.Trip = await ActiveTripAsync(robot.Id, ct);
-        }
+        if (robot is not null) item.Trip = await ActiveTripAsync(robot.Id, ct);
         TakeCargo(item);
-        alert.TripId = item.Trip?.Id ?? alert.TripId;
         LinkMissions(alert, item.Remaining, work.Now);
+        if (robot is not null && TripCargo.Of(item.Trip).MustBeAsked(robot, item.Unsure) && Answer(item, robot, work, request) is { } error) return error;
+        (item.AsFault, item.Unsure) = (true, false);
+        if (robot is not null) Halt(robot, work);
+        alert.TripId = item.Trip?.Id ?? alert.TripId;
         var cargo = alert.CargoState switch { IncidentCargoState.Onboard => "B2: hàng đã lên robot", IncidentCargoState.Pickup => "B1: hàng còn ở điểm lấy", _ => "không chở hàng" };
         Note(alert, IncidentTimelineEventType.ActionRequested, $"{work.Who} chọn xử lý như robot hỏng ({cargo})", work, action: IncidentAction.AsFault);
+        await SuggestAsync(item, work, ct);
+        await PostProposeAsync(item, work, ct);
+        return null;
+    }
+
+    /// <summary>
+    /// The Operator looked into the robot and says what it could not report: whether it has loaded, and which departments already have their cargo.
+    /// A delivery on the word of a person is COMPLETED_BY_HUMAN: COMPLETED needs the sensor (BR-17).
+    /// </summary>
+    private IncidentCommandError? Answer(Case item, Robot robot, Work work, ApplyIncidentActionRequest request)
+    {
+        var alert = item.Alert;
+        var received = (request.Received ?? []).Select(code => code.Trim()).ToHashSet(StringComparer.Ordinal);
+        if (!DatabaseNames.TryParse(request.Cargo, out IncidentCargoState cargo) || cargo is not (IncidentCargoState.Pickup or IncidentCargoState.Onboard)) return IncidentCommandError.CargoRequired;
+        if (cargo == IncidentCargoState.Pickup)
+        {
+            if (alert.CargoState != IncidentCargoState.Pickup || received.Count > 0) return IncidentCommandError.InvalidRequest;
+            Note(alert, IncidentTimelineEventType.ActionRequested, $"{work.Who} đã xem {robot.RobotCode}: chưa lấy hàng", work, action: IncidentAction.AsFault);
+            return null;
+        }
+        if (received.Any(code => item.Remaining.All(mission => mission.MissionCode != code))) return IncidentCommandError.InvalidRequest;
+
+        var trip = item.Trip!;
+        if (PickupStop(trip) is { } pickup && TripCargo.IsOpen(pickup)) Pass(pickup, work);
+        if (trip.Status == TripStatus.Dispatched) (trip.Status, trip.StartedAt) = (TripStatus.InProgress, trip.StartedAt ?? work.Now);
+        foreach (var mission in item.Remaining.Where(value => value.Status == MissionStatus.Assigned))
+        {
+            (mission.PickedUpAt, mission.OnboardSince) = (mission.PickedUpAt ?? work.Now, work.Now);
+            Move(mission, MissionStatus.InProgress, work, $"{alert.AlertCode}: {work.Who} xác nhận {robot.RobotCode} đã lấy hàng");
+        }
+        foreach (var mission in item.Remaining.Where(value => received.Contains(value.MissionCode)))
+            CompleteByHuman(mission, work, $"{alert.AlertCode}: {work.Who} xác nhận khoa đã nhận hàng");
+        foreach (var stop in trip.TripStops.Where(value => value.Action == TripStopAction.Drop && TripCargo.IsOpen(value)
+            && !trip.Missions.Any(mission => mission.ToLocationId == value.LocationId && TripCargo.IsOpen(mission)))) Pass(stop, work);
+        work.Trips.Add(trip.Id);
+        TakeCargo(item);
+        var left = string.Join(", ", item.Remaining.Select(mission => mission.MissionCode));
+        Note(alert, IncidentTimelineEventType.ActionRequested, received.Count == 0 ? $"{work.Who} đã xem {robot.RobotCode}: hàng đang trong robot"
+            : $"{work.Who} đã xem {robot.RobotCode}: khoa đã nhận {string.Join(", ", received.Order(StringComparer.Ordinal))}{(left.Length == 0 ? ", robot hết hàng" : $", còn trong robot {left}")}",
+            work, action: IncidentAction.AsFault);
+        return null;
+    }
+
+    private static void Pass(TripStop stop, Work work) => (stop.Status, stop.ArrivedAt, stop.DepartedAt) = (TripStopStatus.Done, stop.ArrivedAt ?? work.Now, stop.DepartedAt ?? work.Now);
+
+    /// <summary>The proposal of the policy after the situation changed, with its line on the timeline.</summary>
+    private async Task SuggestAsync(Case item, Work work, CancellationToken ct)
+    {
+        var alert = item.Alert;
         var target = await ProposeAsync(item, ct);
         Note(alert, IncidentTimelineEventType.Suggested, $"Đề xuất: {IncidentRules.ActionLabel(alert.AlertType, alert.SuggestedAction!.Value)}{(target is null ? string.Empty : " → " + target.RobotCode)}",
             work, action: alert.SuggestedAction);
-        await PostProposeAsync(item, work, ct);
     }
 
     // ---------- resolve() of engine.js ----------
@@ -453,7 +564,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             case IncidentAction.Resume:
                 if (robot is not null)
                 {
-                    if (robot.IsConnected) Command(robot, "RESUME", work);
+                    if (robot.IsConnected) Command(robot, "RESUME", work, system ? null : RobotCommands.ByOperator);
                     robot.State = item.Trip is null ? RobotState.Available : RobotState.OnTrip;
                     work.Robots.Add(robot.RobotCode);
                 }
@@ -551,8 +662,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
     private async Task<Robot?> ProposeAsync(Case item, CancellationToken ct, bool ignoreSpare = false)
     {
         var alert = item.Alert;
-        var spare = item.Robot is null || ignoreSpare ? null : await SpareAsync(item.Robot, ct);
-        var action = IncidentRules.Propose(alert.AlertType, Cargo(alert), item.AsFault, item.Robot is not null, spare is not null);
+        var spare = ignoreSpare ? null : await SpareAsync(item, ct);
+        var action = IncidentRules.Propose(alert.AlertType, Cargo(alert), item.AsFault, item.Robot is not null, spare is not null, item.Unsure);
         alert.SuggestedAction = action;
         alert.ReplacementRobotId = action == IncidentAction.Reassign ? spare!.Id : null;
         return action == IncidentAction.Reassign ? spare : null;
@@ -690,7 +801,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var context = await PlanningContext.LoadAsync(db, zone, clock.GetUtcNow().UtcDateTime, ct);
         if (context is null || context.Robots.All(robot => robot.Id != target.Id) || missions.Any(mission => mission.ToLocation is null)) return missions.ToList();
         var list = missions.Select(mission => new PlannerMission(mission.Id, mission.MissionCode, target.RobotTypeId, pickup.MapNodeCode, mission.ToLocation!.MapNodeCode,
-            mission.Priority, mission.DeadlineAt, 0)).ToList();
+            mission.Priority, mission.DeadlineAt, mission.CreatedAt, 0)).ToList();
         var planner = new DispatchPlanner(context.Settings, context.Robots, list, context.Routes.Distance);
         var best = planner.Evaluate(new Dictionary<Guid, List<PlannerMission>> { [target.Id] = list }, fixedOrder: false).Trips.Single().Missions;
         return best.Select(planned => missions.Single(mission => mission.Id == planned.Id)).ToList();
@@ -738,13 +849,28 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         work.Missions.Add(mission.Id);
     }
 
-    private void CompleteByHuman(Mission mission, Work work, Alert alert)
+    /// <summary>The cargo of these waiting missions is still on the robot: they leave the queue and are delivered from it by hand (B2).</summary>
+    private void TakeBack(Case item, Guid tripId, IReadOnlyDictionary<Guid, int>? slots, Work work)
+    {
+        item.Alert.TripId = tripId;
+        foreach (var mission in item.Remaining)
+        {
+            (mission.TripId, mission.PickedUpAt, mission.OnboardSince) = (tripId, work.Now, work.Now);
+            mission.SlotNo = slots is not null && slots.TryGetValue(mission.Id, out var slot) ? slot : null;
+            Move(mission, MissionStatus.InProgress, work, $"Hàng còn trong {item.Robot?.RobotCode}, giao tay từ robot");
+            work.LeftQueue.Add(mission.Id);
+        }
+    }
+
+    private static string ByHand(Alert alert) => $"{alert.AlertCode}: {alert.AssignedToName} giao tay";
+
+    private void CompleteByHuman(Mission mission, Work work, string reason)
     {
         if (mission.Status is MissionStatus.Completed or MissionStatus.CompletedByHuman or MissionStatus.Cancelled) return;
         var from = mission.Status;
         (mission.Status, mission.CompletedAt, mission.OnboardSince, mission.FailReason, mission.FailNote) = (MissionStatus.CompletedByHuman, work.Now, null, null, null);
         mission.Version++;
-        History(mission, from, work, $"{alert.AlertCode}: {alert.AssignedToName} giao tay");
+        History(mission, from, work, reason);
         work.Missions.Add(mission.Id);
     }
 
@@ -768,6 +894,9 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
     private static void CutTrip(Case item, Work work)
     {
         if (item.Robot is { } robot) Command(robot, "CANCEL", work);
+        // The robot is left to a person who empties it: cargo of a failed delivery can be delivered again or cancelled.
+        foreach (var mission in item.Remaining.Concat(item.Trip?.Missions ?? []).Where(value => value is { Status: MissionStatus.DeliveryFailed, OnboardSince: not null }))
+            (mission.OnboardSince, mission.ReturnedAt) = (null, work.Now);
         if (item.Trip is not { Status: TripStatus.Dispatched or TripStatus.InProgress } trip) return;
         trip.Status = item.Alert.CargoState == IncidentCargoState.None ? TripStatus.Completed : TripStatus.Aborted;
         trip.CompletedAt ??= work.Now;
@@ -816,10 +945,13 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var robot = alert.RobotId is { } robotId ? await db.LockRobotAsync(robotId, ct) : null;
         var trip = alert.TripId is { } tripId ? await TripAsync(tripId, ct) : null;
         if (trip is not null && trip.Status is not (TripStatus.Dispatched or TripStatus.InProgress)) trip = null;
+        var missions = await MissionsAsync(alert.AlertMissions.Select(link => link.MissionId).ToList(), ct);
         var item = new Case(alert)
         {
-            Robot = robot, Trip = trip, AsFault = IncidentFlags.AsFault(alert.TimelineEntries), StopLocation = IncidentFlags.Detected(alert.TimelineEntries).StopLocation,
-            Remaining = await MissionsAsync(alert.AlertMissions.Select(link => link.MissionId).ToList(), ct)
+            Robot = robot, Trip = trip, AsFault = IncidentFlags.AsFault(alert.TimelineEntries), Unsure = IncidentFlags.CargoUnsure(alert.TimelineEntries),
+            StopLocation = IncidentFlags.Detected(alert.TimelineEntries).StopLocation, Linked = missions,
+            // Of a robot only what its trip still has to deliver: by now the robot may have delivered some, or another robot has them.
+            Remaining = alert.Category == AlertCategory.Robot ? missions.Where(mission => mission.TripId == alert.TripId && TripCargo.IsOpen(mission)).ToList() : missions
         };
         item.Pickup = trip is null ? null : PickupStop(trip)?.Location;
         if (trip is not null && alert.CargoState == IncidentCargoState.Route)
@@ -834,46 +966,23 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         return missions.OrderBy(mission => mission.SlotNo ?? int.MaxValue).ThenBy(mission => mission.MissionCode, StringComparer.Ordinal).ToList();
     }
 
-    private Task<Trip?> TripAsync(Guid id, CancellationToken ct) => Trips().SingleOrDefaultAsync(trip => trip.Id == id, ct);
+    private Task<Trip?> TripAsync(Guid id, CancellationToken ct) => db.TripsWithCargo().SingleOrDefaultAsync(trip => trip.Id == id, ct);
 
-    private Task<Trip?> ActiveTripAsync(Guid robotId, CancellationToken ct) => Trips()
-        .Where(trip => trip.RobotId == robotId && (trip.Status == TripStatus.Dispatched || trip.Status == TripStatus.InProgress))
-        .OrderByDescending(trip => trip.CreatedAt).FirstOrDefaultAsync(ct);
-
-    private IQueryable<Trip> Trips() => db.Trips.Include(trip => trip.TripStops).ThenInclude(stop => stop.Location)
-        .Include(trip => trip.Missions).ThenInclude(mission => mission.ToLocation).AsSplitQuery();
+    private Task<Trip?> ActiveTripAsync(Guid robotId, CancellationToken ct) => db.TripsWithCargo().OpenOfAsync(robotId, ct);
 
     private static TripStop? PickupStop(Trip trip) => trip.TripStops.OrderBy(stop => stop.Seq).FirstOrDefault(stop => stop.Action == TripStopAction.Pickup);
 
-    /// <summary>cargoOf() of engine.js: onboard = on the robot, pickup = still at the pickup, route = scheduled route, none = nothing to deliver.</summary>
     private static void TakeCargo(Case item)
     {
-        var alert = item.Alert;
-        var trip = item.Trip;
-        (item.Remaining, item.Left, item.Pickup) = ([], [], null);
-        if (trip is null) { alert.CargoState = IncidentCargoState.None; return; }
-        var stops = trip.TripStops.OrderBy(stop => stop.Seq).ToList();
-        if (trip.Kind is TripKind.Waste or TripKind.Clean)
-        {
-            item.Left = stops.Where(stop => stop.Status is not (TripStopStatus.Done or TripStopStatus.Skipped)).ToList();
-            item.Remaining = item.Left.Count > 0 ? trip.Missions.ToList() : [];
-            alert.CargoState = item.Left.Count > 0 ? IncidentCargoState.Route : IncidentCargoState.None;
-            return;
-        }
-        var pickup = PickupStop(trip);
-        item.Pickup = pickup?.Location;
-        item.Remaining = stops.Where(stop => stop.Action == TripStopAction.Drop && stop.Status is not (TripStopStatus.Done or TripStopStatus.Skipped))
-            .SelectMany(stop => trip.Missions.Where(mission => mission.ToLocationId == stop.LocationId && mission.TripId == trip.Id
-                && mission.Status is MissionStatus.Assigned or MissionStatus.InProgress).OrderBy(mission => mission.SlotNo))
-            .Distinct().ToList();
-        alert.CargoState = item.Remaining.Count == 0 ? IncidentCargoState.None
-            : pickup?.Status == TripStopStatus.Done || item.Remaining.Any(mission => mission.OnboardSince is not null) ? IncidentCargoState.Onboard : IncidentCargoState.Pickup;
+        var cargo = TripCargo.Of(item.Trip);
+        item.Alert.CargoState = cargo.State;
+        (item.Remaining, item.Left, item.Pickup) = (cargo.Remaining, cargo.Left, cargo.Pickup);
     }
 
-    private Task<Robot?> SpareAsync(Robot robot, CancellationToken ct) => db.SpareRobotAsync(robot, ct);
+    private async Task<Robot?> SpareAsync(Case item, CancellationToken ct) => item.Robot is { } robot ? await db.SpareRobotAsync(robot, item.Trip, ct) : null;
 
-    private async Task<bool> ReadyAsync(Robot robot, CancellationToken ct) =>
-        PlanningContext.IsReady(robot, await db.MinDispatchBatteryAsync(ct)) && !await db.HasRobotWorkAsync(robot.Id, ct);
+    private async Task<bool> ReadyAsync(Robot robot, Trip? trip, CancellationToken ct) =>
+        PlanningContext.IsReady(robot, await db.MinDispatchBatteryAsync(ct)) && !await db.HasRobotWorkAsync(robot.Id, ct) && await db.LastsForRestAsync(robot, trip, ct);
 
     private static string HumanMode(Alert alert) => alert.AlertType == "WRONG_SLOT" ? "fix" : alert.CargoState switch
     {
@@ -943,6 +1052,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         if (work.ActorId is null && toasts is not null)
             foreach (var message in work.Messages) await toasts.ToastAsync(floor, message.Message, message.Kind, "SC-16", ct);
         if (work.Requeued && plans is not null && alert.ZoneId is { } zoneId) await DraftAfterRequeueAsync(alert, zoneId, ct);
+        if (plans is not null && floor is not null)
+            foreach (var id in work.LeftQueue) await plans.RefreshDraftAsync(null, floor, "Lập lại vì có đơn rời hàng chờ", id, ct);
     }
 
     /// <summary>REQUEUE of resolve(): without a draft the system drafts one for the missions sent back.</summary>
@@ -977,7 +1088,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
                 .Select(mission => new { mission.Id, mission.Status, mission.SlotNo, RobotId = mission.Trip == null ? (Guid?)null : mission.Trip.RobotId }).ToListAsync(ct);
             foreach (var mission in missions)
                 await missionRealtime.PublishTaskUpdatedAsync(floor, new MissionRealtimeUpdate(mission.Id, DatabaseNames.Of(mission.Status), mission.RobotId, mission.SlotNo, alert.AlertCode), ct);
-            if (missions.Any(mission => mission.Status == MissionStatus.Rescheduled))
+            if (work.LeftQueue.Count > 0 || missions.Any(mission => mission.Status == MissionStatus.Rescheduled))
                 await missionRealtime.PublishQueueChangedAsync(floor, await db.CountWaitingAsync(alert.ZoneId!.Value, ct), ct);
         }
         if (tripRealtime is not null)
@@ -999,10 +1110,14 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         public Robot? Robot { get; init; }
         public Trip? Trip { get; set; }
         public List<Mission> Remaining { get; set; } = [];
+        /// <summary>All missions the incident has been about, delivered or not.</summary>
+        public IReadOnlyList<Mission> Linked { get; init; } = [];
         /// <summary>Stops of a scheduled route not passed yet.</summary>
         public List<TripStop> Left { get; set; } = [];
         public Location? Pickup { get; set; }
         public bool AsFault { get; set; }
+        /// <summary>Nobody has said yet where the cargo is after messages of the robot got lost.</summary>
+        public bool Unsure { get; set; }
         public string? StopLocation { get; init; }
     }
 
@@ -1020,6 +1135,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         public HashSet<Guid> Trips { get; } = [];
         public HashSet<string> Robots { get; } = new(StringComparer.Ordinal);
         public bool Requeued { get; set; }
+        /// <summary>Missions that waited and no longer do: a draft with them is planned again.</summary>
+        public List<Guid> LeftQueue { get; } = [];
         public void Toast(string message, string kind = "") => Messages.Add(new IncidentMessage(message, kind));
     }
 }

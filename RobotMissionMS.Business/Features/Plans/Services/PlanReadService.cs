@@ -32,8 +32,8 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
         var plans = db.DispatchPlans.AsNoTracking().Include(value => value.Zone).Include(value => value.Trips).Include(value => value.Tasks).Include(value => value.ReleasedByUser).AsQueryable();
         if (floor is not null) plans = plans.Where(value => value.Zone.Code == floor);
         if (statuses is not null) plans = plans.Where(value => statuses.Contains(value.Status));
-        if (query.From is { } from) plans = plans.Where(value => value.CreatedAt >= from);
-        if (query.To is { } to) plans = plans.Where(value => value.CreatedAt < to.AddDays(1));
+        if (query.From is { } from) plans = plans.Where(value => value.CreatedAt >= VietnamTime.RangeStart(from));
+        if (query.To is { } to) plans = plans.Where(value => value.CreatedAt < VietnamTime.RangeEnd(to));
         var total = await plans.CountAsync(cancellationToken);
         var items = await plans.OrderByDescending(value => value.ReleasedAt ?? value.CreatedAt).ThenBy(value => value.Id).Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(cancellationToken);
         var results = await ResultsAsync(items.Where(value => value.Status == DispatchPlanStatus.Released).Select(value => value.Id).ToList(), cancellationToken);
@@ -135,8 +135,8 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
         if (statuses is not null) trips = trips.Where(value => statuses.Contains(value.Status));
         if (kinds is not null) trips = trips.Where(value => kinds.Contains(value.Kind));
         if (Text(query.RobotId) is { } robot) trips = Guid.TryParse(robot, out var robotId) ? trips.Where(value => value.RobotId == robotId) : trips.Where(value => value.Robot.RobotCode == robot);
-        if (query.From is { } from) trips = trips.Where(value => value.CreatedAt >= from);
-        if (query.To is { } to) trips = trips.Where(value => value.CreatedAt < to.AddDays(1));
+        if (query.From is { } from) trips = trips.Where(value => value.CreatedAt >= VietnamTime.RangeStart(from));
+        if (query.To is { } to) trips = trips.Where(value => value.CreatedAt < VietnamTime.RangeEnd(to));
         return trips;
     }
 
@@ -226,8 +226,10 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
         {
             if (running.Contains(id)) return "Đang chạy";
             var mine = missions.Where(value => value.PlanId == id).ToList();
-            var failed = mine.Count(value => value.Status == MissionStatus.DeliveryFailed);
-            return $"{mine.Count(value => value.Status == MissionStatus.Completed)}/{mine.Count} hoàn thành" + (failed > 0 ? $" · {failed} không thành công" : string.Empty);
+            var (byRobot, byHuman, failed) = (Count(MissionStatus.Completed), Count(MissionStatus.CompletedByHuman), Count(MissionStatus.DeliveryFailed));
+            return $"{byRobot + byHuman}/{mine.Count} hoàn thành" + (byHuman > 0 ? $" · {byHuman} người giao tay" : string.Empty) + (failed > 0 ? $" · {failed} không thành công" : string.Empty);
+
+            int Count(MissionStatus status) => mine.Count(value => value.Status == status);
         });
     }
 

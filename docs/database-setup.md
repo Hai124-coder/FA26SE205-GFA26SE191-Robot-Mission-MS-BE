@@ -39,8 +39,10 @@ thêm `--single-transaction`.
 | 026_outbox_delivery_ack | Outbox `DELIVERED`, `DeliveredAt`, `ResendCount` (COMMAND_DONE, gửi lại), lệnh `SKIP` | CHƯA | CHƯA |
 | 027_map_background_image | `MapVersions.BackgroundImagePath` từ varchar(500) thành text (ảnh nền tầng là data URL ≤ 2 MB, SC-03) | CHƯA | CHƯA |
 | 028_robot_type_home_label_mode_commands | Cột `RobotTypes.HomeLabel` (nhãn nơi về nghỉ và sạc, SC-05), lệnh outbox `SUSPEND`, `ACTIVATE` | CHƯA | CHƯA |
+| 029_trip_battery_and_due_times | 5 dòng `SystemSettings` (chỉ dữ liệu): pin mỗi mét, pin dự trữ, hạn ngầm của đơn không ghi hạn | CHƯA | CHƯA |
 | Seeder `--apply` | Dữ liệu nền, tài khoản mẫu | **Đã chạy** 30/11/2026 | Không chạy |
 | Seeder `--demo` | Dữ liệu vận hành mẫu | **Đã chạy** 30/11/2026 | Không chạy |
+| Seeder `--history` | 14 ngày vận hành trước đó | Chưa chạy | Không chạy |
 
 026 mới chỉ chạy trên database cục bộ (Docker `rmms-pg`, 06/12/2026). 027 mới chỉ chạy trên database cục bộ (06/12/2026, đã duyệt); database nào chưa có 027 thì ảnh nền dài hơn 500 ký tự
 lưu lỗi. 028 mới chỉ chạy trên database cục bộ (06/12/2026, đã duyệt); database nào chưa có 028 thì EF lỗi khi đọc `RobotTypes`
@@ -48,6 +50,9 @@ và outbox từ chối lệnh tạm ngưng, kích hoạt lại.
 
 Phiên 7d (SC-15 Lịch định kỳ, SC-18 phiên sạc, SC-19 Lịch sử nhiệm vụ, 06/12/2026) **không cần script mới**: mã lịch `LD-…` dùng
 cột `ScheduleCode` và sequence của 020, nhiệm vụ sinh từ lịch lấy mã `NV-…` từ `MissionCode_seq` của 024.
+
+029 chưa chạy ở database nào (22/12/2026). Thiếu 029 thì backend vẫn chạy và dùng đúng các số mặc định trong script; chạy rồi mới chỉnh
+được trong bảng cấu hình.
 
 Cập nhật bảng này ngay sau mỗi lần chạy. Code của nhánh này cần 016–021, 023, 024, 025, 026, 027 và 028: **phải chạy script trước khi triển khai code**,
 nếu không EF sẽ đọc cột chưa có. Chiều ngược lại an toàn: code cũ vẫn chạy được trên schema mới.

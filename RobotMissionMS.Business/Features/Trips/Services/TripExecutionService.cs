@@ -17,7 +17,10 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
     /// <summary>How long the robot waits at the pickup for the cargo to be taken back before it goes home anyway.</summary>
     public const int ReturnWaitSeconds = 60;
 
-    public async Task<TripExecutionResult> ApplyAsync(TripExecutionEvent input, CancellationToken cancellationToken = default)
+    public Task<TripExecutionResult> ApplyAsync(TripExecutionEvent input, CancellationToken cancellationToken = default) =>
+        db.RetryOnConflictAsync(() => ApplyOnceAsync(input, cancellationToken), cancellationToken);
+
+    private async Task<TripExecutionResult> ApplyOnceAsync(TripExecutionEvent input, CancellationToken cancellationToken)
     {
         if (input.TripId == Guid.Empty || input.RobotId == Guid.Empty || input.OccurredAt == default) return TripExecutionResult.Failure(TripExecutionError.InvalidEvent);
         await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionWithRetryAsync(IsolationLevel.Serializable, cancellationToken) : null;

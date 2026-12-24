@@ -17,6 +17,10 @@ public sealed class ApplyIncidentActionRequest
     /// <summary>FAIL and GO_ON.</summary>
     [StringLength(500)] public string? Reason { get; init; }
     [StringLength(2000)] public string? Note { get; init; }
+    /// <summary>AS_FAULT when decision.cargoCheck is given: where the Operator saw the cargo, PICKUP or ONBOARD.</summary>
+    [StringLength(20)] public string? Cargo { get; init; }
+    /// <summary>AS_FAULT with ONBOARD: missions the departments already took from the robot.</summary>
+    [MaxLength(50)] public IReadOnlyList<string>? Received { get; init; }
 }
 
 /// <summary>
@@ -44,6 +48,12 @@ public sealed record RaiseIncidentRequest
     public bool IgnoreSpare { get; init; }
     /// <summary>Raised by the system from what the robot reported: nothing is raised while the robot has an open incident of the same type.</summary>
     public bool SkipIfOpen { get; init; }
+    /// <summary>Messages of the robot got lost (STALLED), so the database may be wrong about the cargo: the Operator says where it is before anything is handed over.</summary>
+    public bool CargoUnsure { get; init; }
+    /// <summary>A trip closed without the robot, whose cargo is still on it: the missions leave the queue and go back to that trip.</summary>
+    public Guid? ClosedTripId { get; init; }
+    /// <summary>With ClosedTripId: the compartment of each mission.</summary>
+    public IReadOnlyDictionary<Guid, int>? Slots { get; init; }
     /// <summary>The robot already stands still on its own (OBSTACLE reported by Webots): no STOP is sent.</summary>
     public bool RobotStopped { get; init; }
     public IReadOnlyList<string>? Notes { get; init; }

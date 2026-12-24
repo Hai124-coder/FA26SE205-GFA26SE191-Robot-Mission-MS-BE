@@ -12,6 +12,7 @@ internal static class IncidentFlags
 {
     public static bool AsFault(IEnumerable<AlertTimelineEntry> entries) => Chose(entries, IncidentAction.AsFault) || Detected(entries).AsFault == true;
     public static bool WaitConn(IEnumerable<AlertTimelineEntry> entries) => Chose(entries, IncidentAction.WaitConn);
+    public static bool CargoUnsure(IEnumerable<AlertTimelineEntry> entries) => Detected(entries).CargoUnsure == true && !Chose(entries, IncidentAction.AsFault);
 
     public static bool SelfFailed(IEnumerable<AlertTimelineEntry> entries) =>
         entries.Any(entry => entry.EventType == IncidentTimelineEventType.PhaseChanged && entry.FromPhase == IncidentPhase.Self && entry.ToPhase == IncidentPhase.Decide);
@@ -37,6 +38,7 @@ internal static class IncidentFlags
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    /// <summary>StopLocation: department of A1 and A4. SelfFixSucceeds: how the robot's own tries end (B3, B7). AsFault: raised as a broken robot (B6 under 10 %).</summary>
-    public sealed record Detection(string? StopLocation, bool? SelfFixSucceeds, bool? AsFault);
+    /// <summary>StopLocation: department of A1 and A4. SelfFixSucceeds: how the robot's own tries end (B3, B7). AsFault: raised as a broken robot (B6 under 10 %).
+    /// CargoUnsure: messages of the robot got lost before it was raised.</summary>
+    public sealed record Detection(string? StopLocation, bool? SelfFixSucceeds, bool? AsFault, bool? CargoUnsure = null);
 }

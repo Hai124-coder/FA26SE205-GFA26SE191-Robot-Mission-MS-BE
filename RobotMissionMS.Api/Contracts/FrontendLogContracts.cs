@@ -92,7 +92,7 @@ public static class FrontendLogContractMapper
         ["MISSION_REPEATED_FAILURE"] = "Giao không thành công", ["ROBOT_ROUTE_STARTED"] = "Robot nhận chuyến", ["ROBOT_ROUTE_COMPLETED"] = "Robot xong chuyến, về trạm",
         ["ROBOT_PICKUP_COMPLETED"] = "Robot lấy hàng", ["ROBOT_CONNECTED"] = "Robot kết nối",
         ["ROBOT_DISCONNECTED"] = "Mất tín hiệu", ["ROBOT_RECONNECTED"] = "Kết nối lại",
-        ["ROBOT_STOP_QUEUED"] = "Gửi lệnh dừng robot", ["ROBOT_RESUME_QUEUED"] = "Gửi lệnh chạy tiếp",
+        ["ROBOT_STOP_QUEUED"] = "Dừng khẩn robot", ["ROBOT_RESUME_QUEUED"] = "Cho robot chạy tiếp",
         ["ROBOT_NOT_RECEIVED"] = "Khoa chưa lấy hàng", ["ROBOT_DELIVERY_FAILED"] = "Hết giờ chờ khoa lấy hàng",
         ["ROBOT_PICKUP_SHORT"] = "Điểm lấy chưa đủ hàng", ["ROBOT_PICKUP_FAILED"] = "Hết giờ chờ ở điểm lấy",
         ["ROBOT_BATTERY_LOW"] = "Pin yếu", ["ROBOT_BATTERY_CRITICAL"] = "Hết pin giữa đường", ["ROBOT_RECOVERED"] = "Robot tự xử lý xong",

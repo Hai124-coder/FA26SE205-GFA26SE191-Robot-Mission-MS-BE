@@ -18,6 +18,7 @@ public enum RobotControlCommandError
     RobotNotFound,
     FloorForbidden,
     RobotNotConnected,
+    OpenIncident,
 }
 
 public sealed record RobotControlCommandResult(

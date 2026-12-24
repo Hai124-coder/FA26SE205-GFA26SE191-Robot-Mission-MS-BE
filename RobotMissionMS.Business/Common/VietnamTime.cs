@@ -18,6 +18,15 @@ public static partial class VietnamTime
     public static DateTime Today(TimeSpan time, DateTime nowUtc) => StartOfDay(nowUtc) + time;
 
     /// <summary>
+    /// The from and to of a list. A value without a time zone ("2026-12-24") is a time of the hospital, and a last day counts as a whole.
+    /// Compare with &gt;= RangeStart and &lt; RangeEnd.
+    /// </summary>
+    public static DateTime RangeStart(DateTime from) =>
+        from.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(from - Offset, DateTimeKind.Utc) : from.ToUniversalTime();
+
+    public static DateTime RangeEnd(DateTime to) => RangeStart(to.TimeOfDay == TimeSpan.Zero ? to.AddDays(1) : to);
+
+    /// <summary>
     /// A deadline written as a clock time only ("00:30"). It means today, unless that moment is more than 12 hours ago:
     /// a file sent at 23:50 with deadline 00:30 means 00:30 tomorrow, while 17:00 read at 23:50 is really late.
     /// </summary>

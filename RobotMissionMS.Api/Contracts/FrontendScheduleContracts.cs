@@ -56,7 +56,8 @@ public static class FrontendScheduleMapper
                 "NO_STOPS" => "không chạy (tầng chưa có điểm đi qua)",
                 _ => "không chạy"
             },
-            _ => "không chạy (hết ngày, chưa có robot)"
+            _ when schedule.LastFailureReason == "EXPIRED" => "không chạy (hết ngày, chưa có robot)",
+            _ => "không chạy (đã qua giờ khi nạp dữ liệu mẫu)"
         };
         return $"{when} · {result}";
     }

@@ -447,7 +447,7 @@ Các API ghi lên bản nháp (`PATCH`, `DELETE`) bắt buộc gửi header `If-
 
 `POST /plans/current/release` cũng bắt buộc `If-Match`. Backend khóa lại từng robot và kiểm tra trạng thái, kết nối và pin tối thiểu 20%, rồi tạo `Trip`/`TripStop`, chuyển nhiệm vụ sang `ASSIGNED` có lịch sử trạng thái, robot sang `ON_TRIP`, kế hoạch sang `RELEASED` và một lệnh outbox `PENDING` cho mỗi chuyến trong cùng transaction. Snapshot lệnh dùng topic `rmms/v1/{robotCode}/order`, `orderId` là `TripCode`, và giữ nguyên điểm dừng/ngăn tại thời điểm phát hành. Khi dữ liệu robot hoặc nhiệm vụ đã thay đổi, API trả `409 PLAN_STALE` và không ghi dở dang.
 
-Worker MQTT lấy từng lệnh bằng khóa `FOR UPDATE SKIP LOCKED`, gửi QoS 1 rồi chuyển lệnh sang `SENT`. Lỗi gửi được thử lại với thời gian chờ tăng dần; sau số lần `Mqtt:MaxAttempts`, lệnh thành `FAILED`, phát cảnh báo `MQTT_DISPATCH_FAILED` và ghi activity log. Trạng thái `SENT` chỉ khẳng định broker đã nhận publish; robot phải xử lý lặp an toàn theo `orderId` (`TripCode`) vì QoS 1 có thể gửi trùng khi có lỗi mạng.
+Worker MQTT lấy từng lệnh bằng khóa `FOR UPDATE SKIP LOCKED`, gửi QoS 1 rồi chuyển lệnh sang `SENT`. Lỗi gửi được thử lại với thời gian chờ tăng dần; sau số lần `Mqtt:MaxAttempts`, lệnh thành `FAILED`; lệnh làm robot đổi việc thì mở sự cố `FAULT`, lệnh khác chỉ ghi activity log. Mất broker thì không lấy lệnh nào ra gửi và không đếm lần (`mqtt-webots-contract.md` mục 5). Trạng thái `SENT` chỉ khẳng định broker đã nhận publish; robot phải xử lý lặp an toàn theo `orderId` (`TripCode`) vì QoS 1 có thể gửi trùng khi có lỗi mạng.
 
 `GET /trips` và `GET /trips/{id}` trả thêm `dispatch` cho lệnh `DISPATCH_TRIP` của chuyến: `status`, `attemptCount`, `nextAttemptAt`, `sentAt`, `updatedAt`. `dispatch` là `null` nếu chuyến chưa phát hành hoặc chưa có dữ liệu outbox. API không trả MQTT topic, payload, thông tin khóa worker hoặc lỗi kỹ thuật thô.
 
@@ -487,7 +487,7 @@ Nội dung gửi lên POST /incidents/{id}/actions:
 | REQUEUE | B1 | — | Nhiệm vụ về hàng chờ ưu tiên cao (RESCHEDULED) |
 | RESUME | B4 | — | Đường đã thông, robot chạy tiếp |
 | WAIT_CONN | B5 | — | Chờ robot kết nối lại; kết nối lại thì tự đóng |
-| AS_FAULT | B4, B5, B6 | — | Coi như robot hỏng, tính lại đề xuất theo B1/B2 |
+| AS_FAULT | B4, B5, B6 | `cargo`, `received` khi `decision.cargoCheck` khác null | Coi như robot hỏng, tính lại đề xuất theo B1/B2. Robot mất mạng thì phải trả lời hàng đang ở đâu (`incident-contract.md`) |
 | BROKER_UP | E4 | — | Xác nhận broker chạy lại, kết nối lại các robot |
 | MAINTENANCE, CHARGE | Robot rảnh báo lỗi | — | Gửi robot đi bảo trì hoặc về sạc |
 | NOTIFY | B6 15%, E1, E3 | note (tuỳ chọn) | Ghi nhận, đóng cảnh báo |

@@ -36,7 +36,9 @@ public static class FrontendRobotMapper
         var battery = synced?.Battery ?? robot.Battery;
         var state = DisplayState(robot, synced, live?.Charged == true);
         var display = connected || state == "waiting" ? state : "offline";
-        var (label, tone) = StatePresentation(display);
+        // Emergency stop pressed by a person: only RESUME ends it. A robot stopped by an incident is ERROR in the database and goes on from there.
+        var operatorStopped = display == "fault" && synced?.Error == "OPERATOR_STOP" && robot.State != "ERROR" && (robot.IncidentPhase != "SELF" || synced.StoppedByPerson);
+        var (label, tone) = operatorStopped ? ("Dừng khẩn", "crit") : StatePresentation(display);
         var waiting = connected ? Await(synced, catalog) : null;
         return new FrontendRobot(robot.RobotCode, robot.Type, robot.TypeName, Color(robot.Type), robot.Floor,
             robot.HomeCode ?? string.Empty, robot.HomeName ?? string.Empty, robot.Slots, battery, battery < catalog.LowBatteryPercent,
@@ -45,7 +47,7 @@ public static class FrontendRobotMapper
             robot.SuspendRequested || state == "suspended", display == "charging" ? robot.HomeCode : null, false,
             robot.ActiveTripCode, Activity(robot, synced, display, waiting, catalog), waiting,
             FrontendIncidentMapper.ToFrontendRobotIncident(robot.IncidentCode, robot.IncidentType, robot.IncidentPhase), null,
-            synced?.NextNodeId, synced?.AtStopSeq, live?.State is null ? robot.LastHeartbeatAt : live.LastSeenAt, robot.Note);
+            synced?.NextNodeId, synced?.AtStopSeq, live?.State is null ? robot.LastHeartbeatAt : live.LastSeenAt, robot.Note, operatorStopped);
     }
 
     /// <summary>MAINTENANCE and INACTIVE are decisions of people and only known to the database; the rest is what the robot does now.</summary>
@@ -104,7 +106,7 @@ public static class FrontendRobotMapper
             "moving" when state?.NextNodeId is { } next => $"Tới: {Name(next, catalog)}{trip}",
             "stopped" when state?.AtNodeId is { } at => $"{(state.Wait?.Expect == "LOAD" ? "Chờ xếp hàng tại" : "Tại")}: {Name(at, catalog)}{trip}",
             "returning" => $"Về trạm: {home}{trip}",
-            "fault" => state?.Error switch { "OPERATOR_STOP" => "Dừng theo lệnh Operator", "BATTERY_CRITICAL" => "Hết pin, chờ người tới", _ => "Robot báo lỗi" } + trip,
+            "fault" => state?.Error switch { "OPERATOR_STOP" => "Đứng yên, chờ cho chạy tiếp", "BATTERY_CRITICAL" => "Hết pin, chờ người tới", _ => "Robot báo lỗi" } + trip,
             "idle" when robot.ActiveTripCode is not null => $"Chuyến {robot.ActiveTripCode} chưa chạy trên robot",
             _ => home
         };

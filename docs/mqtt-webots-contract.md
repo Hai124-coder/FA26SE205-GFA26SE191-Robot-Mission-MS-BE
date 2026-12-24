@@ -2,7 +2,7 @@
 
 ## 1. Mục đích và phạm vi
 
-> **Chuẩn là `contracts/mqtt.md` v1.2 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
+> **Chuẩn là `contracts/mqtt.md` v1.4 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
 > và phải khớp với chuẩn. Thư mục `webots/` trong repo này chỉ để tham khảo.
 
 Tài liệu này mô tả hợp đồng giữa backend RMMS, broker MQTT và controller Webots. Nó cụ thể hóa phần MQTT trong
@@ -142,6 +142,10 @@ trên `command` để có `commandId` chống lặp (v0.7).
 
 - `STOP`: dừng ngay, giữ lệnh đang dở; robot báo `ERROR`, `error: OPERATOR_STOP`.
 - `RESUME`: chạy tiếp lệnh đang dở (quyết định 14).
+- `by: "OPERATOR"` trong `STOP`, `RESUME` (v1.4, `RobotCommands.ByOperator`): người ra lệnh. Robot dừng theo lệnh của người thì bỏ qua
+  `RESUME` không có `by`, nên `RESUME` tự gửi khi robot vượt xong vật cản (`SelfTryAsync`) không gỡ được dừng khẩn. `order` mới tới lúc
+  đó thì robot giữ lệnh và đứng yên. `state.stoppedBy: "OPERATOR"` cho biết người đang giữ robot, kể cả khi sự cố vật cản còn mở
+  (`RobotStateMessage.StoppedByPerson`); hết vật cản thì robot vẫn gửi `RECOVERED` để sự cố tự đóng, còn robot đứng chờ người.
 - `CANCEL`: bỏ lệnh đang dở, đứng yên `IDLE`, xoá lỗi (`STOP` hay `BATTERY_CRITICAL`).
 - `CONFIRM`: thôi chờ cảm biến ở điểm dừng, đi tiếp (`STOP_DONE` với `by: OPERATOR`).
 - `EXTEND` + `seconds`: sau khi hết giờ chờ, chờ thêm.
@@ -149,8 +153,8 @@ trên `command` để có `commandId` chống lặp (v0.7).
 - `INIT`: trạng thái đầu, xem mục 6. Có `mode` (v1.1): `ACTIVE`, `SUSPENDED`, `MAINTENANCE` theo database.
 - `SUSPEND` (v1.1): `POST /robots/{code}/suspend`. Robot làm nốt chuyến đang có rồi về trạm, không nhận `order` mới.
 - `MAINTENANCE` (v1.1): `POST /robots/{code}/maintenance` (chỉ khi robot không có chuyến). Robot bỏ lệnh, thôi sạc, đứng yên `IDLE`.
-- `ACTIVATE` (v1.1): `POST /robots/{code}/resume` và `back-to-service`. Robot nhận `order` lại; đang `ERROR` thì về `IDLE`, xoá lỗi.
-  Cả ba chỉ ghi khi robot đang kết nối (`RobotAdminService.Command`); robot mất kết nối nhận lại qua `mode` của `INIT`. Script 028 nới
+- `ACTIVATE` (v1.1): `POST /robots/{code}/resume` và `back-to-service`. Robot nhận `order` lại; đang `ERROR` thì về `IDLE`, xoá lỗi;
+  đang đứng giữa đường thì về trạm (v1.4). Cả ba chỉ ghi khi robot đang kết nối (`RobotAdminService.Command`); robot mất kết nối nhận lại qua `mode` của `INIT`. Script 028 nới
   CHECK `RobotCommandOutbox_CommandType_check` cho `SUSPEND`, `ACTIVATE`.
 - `CHARGE` (v0.9): bỏ lệnh đang dở, xoá lỗi, về trạm nhà (`RETURNING`), tới trạm luôn chuyển `CHARGING` dù pin đã cao. Nút Sạc
   (`POST /robots/{id}/charge`) và sự cố "giao tay xong, robot về sạc" / "Gửi robot về trạm sạc" ghi lệnh này cùng transaction với
@@ -172,15 +176,19 @@ gửi theo thứ tự (`NextAttemptAt` tăng dần), ví dụ `STOP` trước `C
 - `commandId` phải là UUID. Controller chỉ xử lý một lần trong cửa sổ các ID
   gần nhất.
 
-Endpoint `POST /api/v1/robots/{code}/commands` là endpoint kiểm thử/điều khiển khẩn cấp (`STOP`, `RESUME`). `suspend`, `resume`,
+Nút Dừng khẩn / Chạy tiếp (SC-13, SC-14) gọi `POST /api/v1/robots/{code}/commands` (`STOP`, `RESUME`). Dừng khẩn không mở sự cố, `Robot.State`
+trong database giữ nguyên; `RESUME` bị từ chối `ROBOTS_OPEN_INCIDENT` khi robot đang `ERROR` vì sự cố (cho chạy tiếp ở màn Sự cố). Ghi xong lệnh thì
+`RobotCommandOutboxSignal` gọi worker gửi ngay, không chờ vòng 2 giây. `suspend`, `resume`,
 `maintenance`, `back-to-service` gửi `SUSPEND`, `ACTIVATE`, `MAINTENANCE` (phiên 7b); `charge` gửi `CHARGE` (phiên 6c).
 
 Giao chắc chắn (v0.9, `contracts/mqtt.md` 2e): robot trả `COMMAND_DONE {command, commandId}` cho **mọi** lệnh có `commandId`
 (order là `ORDER`), kể cả khi nhận trùng. `RobotEventWorker` đặt dòng outbox `DELIVERED` (`DeliveredAt`) theo `commandId` và đúng
 robot. Dòng `SENT` quá `Mqtt:AckTimeoutSeconds` (15) mà robot đang kết nối thì về `PENDING` để gửi lại (`ResendCount`), tối đa
-`Mqtt:MaxResends` (3) lần; quá số lần thì `FAILED`: `DISPATCH_TRIP`, `STOP`, `CANCEL`, `CHARGE`, `SKIP` tạo sự cố `FAULT` (B1/B2,
-không tạo thêm khi robot đã có sự cố mở), lệnh khác chỉ ghi nhật ký `MQTT_COMMAND_UNCONFIRMED`. Dòng tạo quá 10 phút không gửi lại.
-Robot mất kết nối thì không đếm (B5 xử lý). `INIT` gửi thẳng, không theo dõi.
+`Mqtt:MaxResends` (3) lần. `DISPATCH_TRIP` gửi lại chừng nào chuyến còn `DISPATCHED` và robot còn `ON_TRIP`; lệnh khác gửi quá 10 phút thì
+thôi (`RobotCommands.RepeatMinutes`). Quá số lần, hoặc broker từ chối quá `Mqtt:MaxAttempts` lần, thì `FAILED`: `DISPATCH_TRIP`, `STOP`,
+`CANCEL`, `CHARGE`, `SKIP` tạo sự cố `FAULT` (B1/B2, không tạo thêm khi robot đã có sự cố mở), lệnh khác chỉ ghi nhật ký
+`MQTT_COMMAND_UNCONFIRMED` hoặc `MQTT_COMMAND_FAILED`. Robot mất kết nối thì không đếm (B5 xử lý); mất broker thì không lấy dòng nào ra
+gửi, không đếm, broker chạy lại thì gửi tiếp theo thứ tự (`RobotLiveStore.IsBrokerLost`). `INIT` gửi thẳng, không theo dõi.
 
 ## 6. `state`, `event`, `connection`
 
@@ -198,8 +206,18 @@ Dạng tin, quy tắc và bảng xử lý: `contracts/mqtt.md` mục 2 tới 3. 
   `by: TIMER` điểm dừng không biết ngăn (lệnh không có `compartments`, robot rác, robot lau), robot đứng cứng 5 giây, hoặc điểm
   `RETURN` hết 60 giây mà hàng còn trên robot. Điểm giao `by: SENSOR` có `button` (A2, v0.8).
 - `COMMAND_DONE`: đánh dấu outbox `DELIVERED` (mục 5, phiên 6c). Outbox `SENT` nghĩa là broker đã nhận.
-- `event` có `orderId`. STARTED (tin `MOVING` đầu tiên của một `orderId`), ARRIVED, RETURNED (kèm `status` mới) và FAULTED (`ERROR`
-  với mã khác `OPERATOR_STOP`, `BATTERY_CRITICAL`) do backend tự suy từ `state`, không nhận từ broker.
+- `event` có `orderId`. STARTED (tin `MOVING` đầu tiên của một `orderId`), ARRIVED, RETURNED (kèm `status` mới; robot thành
+  `IDLE`/`CHARGING` từ bất kỳ trạng thái nào khác) và FAULTED (`ERROR` với mã khác `OPERATOR_STOP`, `BATTERY_CRITICAL`) do backend tự suy
+  từ `state`, không nhận từ broker.
+- STALLED (v1.3): robot báo rảnh, không có `orderId`, mà database còn chuyến của nó quá 15 giây (`RobotLiveStore.TakeStalled`, chạy trong
+  `RobotConnectionMonitor`). `RobotEventWorker` đóng chuyến nếu mọi điểm dừng đã xong, không thì `RobotIncidentDetector.StalledAsync` mở
+  `FAULT` với `CargoUnsure`: đề xuất "Coi như robot hỏng", hệ thống không tự giao lại cho robot khác khi chưa có người xem hàng.
+- Nối broker sau khi `RobotLiveStore` nạp xong robot (`Loaded`), để không bỏ `event` broker trả ngay lúc nối (v1.3).
+- Tin của chuyến đã đóng (v1.3, `IClosedTripService`): `STOP_DONE by: SENSOR` ở điểm giao → nhiệm vụ COMPLETED, rời hàng chờ; robot có mạng
+  lại mà vẫn chạy lệnh cũ → `CANCEL` mới và hàng còn trong ngăn được giao tay; không còn lệnh mà trong ngăn còn hàng (v1.4) cũng vậy. Chi
+  tiết ở `incident-contract.md`.
+- Ngăn còn hàng của chuyến trước (v1.4): `state.compartments[].taskId` là việc cũ, robot không coi là đã lấy hàng của chuyến mới.
+- Robot kẹt (v1.4): tự thử lại một lần (`RECOVERED`), kẹt lại ở đúng chỗ đó thì giữ `OBSTACLE`; sau 3 lần thử của backend Operator chọn B1/B2.
 - Tạo và đóng sự cố theo event: `Api/Mqtt/RobotIncidentDetector`, bảng ở `contracts/mqtt.md` 2d. Mất kết nối và mất broker:
   `Api/Mqtt/RobotConnectionMonitor` (chạy mỗi 500 ms trong `RobotHeartbeatMonitorWorker`). Robot chưa báo lần nào từ khi backend chạy
   thì không tạo `DISCONNECTED`; mất broker thì một `BROKER_DOWN`, không tạo `DISCONNECTED` từng robot.

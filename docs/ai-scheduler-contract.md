@@ -1,7 +1,8 @@
-# AI scheduler contract – phía backend (v0.2, 05/12/2026)
+# AI scheduler contract – phía backend (v0.3, 22/12/2026)
 
-Hợp đồng đầy đủ: `contracts/ai-api.md` của repo Simulator-AI (v0.2). Hai file phải sửa cùng nhau. Cách chấm và luật theo
-`src/legacy/engine.js` của frontend (`optimize`, `evaluate`, `bestSeq`, `fits`).
+Hợp đồng đầy đủ: `contracts/ai-api.md` của repo Simulator-AI (v0.3). Hai file phải sửa cùng nhau. Cách tính chuyến và luật ghép theo
+`src/legacy/engine.js` của frontend (`optimize`, `evaluate`, `bestSeq`, `fits`); từ v0.3 thêm hai điều engine.js không có: việc khẩn
+luôn đi trước và robot phải đủ pin cho cả chuyến.
 
 ## Cấu hình
 
@@ -22,23 +23,27 @@ Mỗi lần một tầng (BR-12).
 
 | Trường | Lấy từ |
 | --- | --- |
-| `robots` | robot sẵn sàng của `PlanningContext` có trạm nhà và có ngăn; `node` là nút của trạm nhà |
+| `robots` | robot sẵn sàng của `PlanningContext` có trạm nhà và có ngăn; `node` là nút của trạm nhà, `battery` là `Robots.Battery` |
 | `busyRobots` | robot cùng tầng chưa sẵn sàng nhưng có giờ rảnh dự kiến (`availableAt`) |
-| `tasks` | nhiệm vụ chờ có điểm lấy hàng; `priority` theo FinalDB, `robotType` là `RobotTypes.TypeCode`, `slots` 1, `deadline` nếu có |
+| `tasks` | nhiệm vụ chờ có điểm lấy hàng; `priority` theo FinalDB, `robotType` là `RobotTypes.TypeCode`, `slots` 1, `deadline` là hạn của đơn; không ghi hạn thì giờ tạo + `Scheduler.UrgentDueMinutes` (15), `HighDueMinutes` (60), `NormalDueMinutes` (180) |
 | `distances` | mọi cặp nút liên quan từ `MapRoutes` (Dijkstra trên bản đồ đã phát hành, bỏ cạnh khoá), làm tròn 2 chữ số |
-| `config` | trọng số, GRACE, β, thời gian dừng, ngưỡng pin từ `PlannerSettings`; `onePickupPerTrip` true |
+| `config` | trọng số, GRACE, β, thời gian dừng, ngưỡng pin từ `PlannerSettings`; `batteryPerMeter`, `reserveBattery` từ `TripBattery` (`Battery.TripPercentPerMeter` 0.15, `Battery.TripReservePercent` 15); `onePickupPerTrip` true |
 
 ## Nhận về (`AiPlanning.Assign`)
 
 Backend chỉ đọc `plans[].robotId` và `plans[].stops` (thứ tự `taskIds` trong các DELIVER). Kế hoạch bị bỏ (coi như AI hỏng) khi:
 robot không sẵn sàng hoặc có hai lần; nhiệm vụ lạ, trùng, được giao mà không được lấy, hoặc số lấy khác số giao; `DispatchPlanner.Fits`
-không đạt (BR-10, BR-11, BR-13). Đạt thì backend tự tính chuyến bằng `DispatchPlanner.Evaluate` như `compose()` của engine và ghi
-`Source = AI`.
+không đạt (BR-10, BR-11, BR-13), hoặc pin robot không đủ cho cả chuyến kể cả đường về (BR-12, `TripBattery.Lasts`). Đạt thì backend tự
+tính chuyến bằng `DispatchPlanner.Evaluate` như `compose()` của engine và ghi `Source = AI`.
+
+Pin được kiểm lại ở mọi chỗ giao việc: Operator kéo đơn sang robot (`409 BR-12_BATTERY_SHORT`), lúc phát lệnh (kế hoạch cũ → `PLAN_STALE`,
+soạn lại), chọn robot thay thế khi sự cố B1, và chuyến định kỳ (tính cả vòng).
 
 ## Dự phòng
 
 `HttpAiScheduler` trả null khi: `aiDown` của `/dev/state` bật (không gọi HTTP), lỗi mạng, quá giờ, mã lỗi, JSON sai, thiếu `plans`.
-Null hoặc kế hoạch bị bỏ → `DispatchPlanner.Fallback` (BR-15), `Source = FALLBACK`, và `AiDownReporter` mở sự cố `AI_DOWN` sau khi
+Null hoặc kế hoạch bị bỏ → `DispatchPlanner.Fallback` (BR-15: việc khẩn trước, rồi điểm cao trước; chỉ robot đủ pin),
+`Source = FALLBACK`, và `AiDownReporter` mở sự cố `AI_DOWN` sau khi
 commit (`IncidentCommandService.RaiseAsync` trả sự cố đang mở thay vì tạo thêm). Kế hoạch AI trở nên cũ trong lúc chờ khoá (robot hay
 nhiệm vụ vừa đổi) thì cũng dùng dự phòng nhưng không mở sự cố. Lần sau AI trả kế hoạch dùng được thì sự cố `AI_DOWN` đang mở tự đóng
 (`IncidentCommandService.AiRecoveredAsync`, hệ thống đóng, dòng thời gian "AI dispatcher phản hồi lại, tự đóng sự cố").

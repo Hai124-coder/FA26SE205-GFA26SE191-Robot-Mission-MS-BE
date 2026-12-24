@@ -20,6 +20,9 @@ public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, Rob
     {
         if (!settings.Enabled) { logger.LogInformation("MQTT subscriber is disabled."); return; }
         if (string.IsNullOrWhiteSpace(settings.Host)) { logger.LogError("MQTT subscriber is enabled but Mqtt:Host is empty."); return; }
+        // The broker hands over the events of the time the backend was down as soon as it connects: the robots must be known by then.
+        try { await store.Loaded.WaitAsync(stoppingToken); }
+        catch (OperationCanceledException) { return; }
         client.ApplicationMessageReceivedAsync += HandleAsync;
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -104,9 +107,7 @@ public sealed class RobotMqttSubscriberWorker(IOptions<MqttOptions> options, Rob
     private void HandleEvent(string code, string payload)
     {
         var item = JsonSerializer.Deserialize<RobotEventMessage>(payload, RobotMessageJson.Options);
-        // STARTED, ARRIVED, RETURNED, RECONNECTED, FAULTED and RESTARTED are derived by the backend and never accepted from the wire.
-        if (item is null || item.RobotId != code || item.Timestamp == default || string.IsNullOrWhiteSpace(item.Type)
-            || item.Type is "STARTED" or "ARRIVED" or "RETURNED" or "RECONNECTED" or "FAULTED" or "RESTARTED")
+        if (item is null || item.RobotId != code || item.Timestamp == default || string.IsNullOrWhiteSpace(item.Type) || item.IsDerived)
         {
             logger.LogWarning("Rejected invalid event of {RobotCode}.", code);
             return;

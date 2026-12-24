@@ -68,8 +68,10 @@ public sealed class ScheduleRunProcessor(
 
         if (late && run.LateAlertId is null)
         {
-            run.LateAlertId = await RaiseLateAsync(run, name, maxWaitMinutes, now, cancellationToken);
+            var alertId = await RaiseLateAsync(run, name, maxWaitMinutes, now, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
+            // Written straight to the row: the incident service may have started its work over, and then the run is no longer tracked.
+            await db.MissionScheduleRuns.Where(x => x.Id == run.Id).ExecuteUpdateAsync(set => set.SetProperty(x => x.LateAlertId, alertId), cancellationToken);
             if (activityRealtime is not null)
                 await activityRealtime.PublishAsync(floor, new ActivityRealtimeEvent(now, "SCHEDULE_RUN_LATE", $"ScheduleRun:{run.Id:D}", null), cancellationToken);
         }
@@ -81,7 +83,7 @@ public sealed class ScheduleRunProcessor(
     /// <summary>E1 through the incident service, like every other incident: timeline, proposal "Ghi nhận", incident.created and a toast.</summary>
     private async Task<Guid> RaiseLateAsync(MissionScheduleRun run, string name, int maxWaitMinutes, DateTime now, CancellationToken ct)
     {
-        var why = $"lịch {name} chờ quá {maxWaitMinutes} phút, chưa có robot rảnh";
+        var why = $"lịch {name} chờ quá {maxWaitMinutes} phút, chưa có robot rảnh và đủ pin";
         if (incidents is not null)
         {
             var raised = await incidents.RaiseAsync(new RaiseIncidentRequest { Type = "SCHEDULE_LATE", Alert = true, ZoneId = run.Schedule.ZoneId, ScenarioCode = "E1", Why = why }, ct);
