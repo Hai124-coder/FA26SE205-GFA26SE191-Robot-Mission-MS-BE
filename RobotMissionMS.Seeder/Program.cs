@@ -4,10 +4,10 @@ using Npgsql;
 using RobotMissionMS.DataAccess.Persistence;
 using RobotMissionMS.Seeder;
 
-if (args.Length != 1 || args[0] is not ("--preview" or "--apply" or "--demo" or "--create-admin" or "--export-maps"))
+if (args.Length != 1 || args[0] is not ("--preview" or "--apply" or "--demo" or "--history" or "--create-admin" or "--export-maps"))
 {
-    Console.WriteLine("Usage: dotnet run --project RobotMissionMS.Seeder -- --preview|--apply|--demo|--create-admin|--export-maps");
-    Console.WriteLine("Requires DOTNET_ENVIRONMENT=Development. Preview validates inserts then rolls back. --demo needs --apply first.");
+    Console.WriteLine("Usage: dotnet run --project RobotMissionMS.Seeder -- --preview|--apply|--demo|--history|--create-admin|--export-maps");
+    Console.WriteLine("Requires DOTNET_ENVIRONMENT=Development. Preview validates inserts then rolls back. --demo needs --apply first and adds the last 14 days too; --history adds only those 14 days to a database that already has the demo data.");
     return args.Length == 1 && args[0] == "--help" ? 0 : 1;
 }
 if (Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") != "Development")
@@ -54,8 +54,9 @@ try
     // Serializes concurrent runs of this seeder until commit/rollback.
     await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(726667, 1)");
     if (args[0] == "--demo") await new DemoDataSeeder(db).RunAsync();
+    if (args[0] is "--demo" or "--history") await new HistoryDataSeeder(db).RunAsync();
     else await new ReferenceDataSeeder(db, config["Seeder:DefaultPassword"]).RunAsync();
-    if (args[0] is "--apply" or "--demo")
+    if (args[0] is "--apply" or "--demo" or "--history")
     {
         await transaction.CommitAsync();
         Console.WriteLine("Committed successfully.");

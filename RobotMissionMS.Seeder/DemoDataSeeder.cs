@@ -12,7 +12,7 @@ namespace RobotMissionMS.Seeder;
 /// mock clock 09:12 equals the moment of the run. No RobotCommandOutbox row is written: no robot receives a command.
 /// Nothing is left running: every trip is finished and NV-0110 waits for a plan, so the robots match a freshly started Webots.
 /// </summary>
-internal sealed class DemoDataSeeder(RobotMissionDbContext db)
+public sealed class DemoDataSeeder(RobotMissionDbContext db)
 {
     private const int MockNow = 9 * 3600 + 12 * 60;
     private static readonly TimeSpan Vietnam = TimeSpan.FromHours(7);
@@ -348,7 +348,7 @@ internal sealed class DemoDataSeeder(RobotMissionDbContext db)
     ];
 
     // Layout accepted by the current ExcelImportParser (header on row 4, _RMMS with two keys).
-    private static byte[] Workbook((string Request, string Dest, string Item, int Qty, string Priority, int? Deadline, string Note)[] rows, DateTime receivedUtc)
+    internal static byte[] Workbook((string Request, string Dest, string Item, int Qty, string Priority, int? Deadline, string Note)[] rows, DateTime receivedUtc)
     {
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("YeuCau");

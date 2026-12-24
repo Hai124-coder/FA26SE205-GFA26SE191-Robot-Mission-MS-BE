@@ -11,5 +11,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="ClosedXML" Version="0.105.0" />
     <ProjectReference Include="..\RobotMissionMS.DataAccess\RobotMissionMS.DataAccess.csproj" />
+    <!-- The history (HistoryDataSeeder) is planned and worded by the services of the system. -->
+    <ProjectReference Include="..\RobotMissionMS.Business\RobotMissionMS.Business.csproj" />
   </ItemGroup>
 </Project>
