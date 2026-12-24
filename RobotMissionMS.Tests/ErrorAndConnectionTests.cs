@@ -44,6 +44,46 @@ public sealed class ErrorAndConnectionTests(ApiFixture api)
         Assert.DoesNotContain(sentences, text => text.StartsWith("The ", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_day_of_a_filter_is_a_day_of_the_hospital()
+    {
+        // 23:30 on 05/05 and 00:30 on 06/05 in Vietnam: the same day in UTC.
+        await api.DbAsync(async db =>
+        {
+            db.ActivityLogs.AddRange(new[] { 16.5, 17.5 }.Select(hour => new ActivityLog
+            {
+                Action = "NIGHT_SHIFT", TargetObject = $"hour {hour:0}", DisplayText = $"ca đêm {hour:0}", EventKind = "info",
+                Timestamp = new DateTime(2020, 5, 5, 0, 0, 0, DateTimeKind.Utc).AddHours(hour)
+            }));
+            await db.SaveChangesAsync();
+        });
+        var supervisor = await api.LoginAsync("Supervisor1");
+        async Task<int> Lines(string range) => (int)(await supervisor.GetAsync($"/logs?{range}")).Body!["total"]!;
+        Assert.Equal(1, await Lines("from=2020-05-05&to=2020-05-05"));
+        Assert.Equal(1, await Lines("from=2020-05-06&to=2020-05-06"));
+        Assert.Equal(2, await Lines("from=2020-05-05&to=2020-05-06"));
+        Assert.Equal(1, await Lines("from=2020-05-05T00:00:00Z&to=2020-05-05T17:00:00Z"));
+        var csv = System.Text.Encoding.UTF8.GetString(await supervisor.DownloadAsync("/logs/export?from=2020-05-05&to=2020-05-05"));
+        Assert.Contains("2020-05-05 23:30:00", csv);
+        Assert.DoesNotContain("2020-05-06", csv);
+        (await supervisor.GetAsync("/logs?from=2020-05-06&to=2020-05-05")).IsProblem(400, "ACTIVITY_LOG_INVALID_QUERY");
+    }
+
+    [Theory]
+    [InlineData("/logs"), InlineData("/tasks"), InlineData("/plans"), InlineData("/trips"), InlineData("/charging-sessions")]
+    public async Task Every_list_takes_days(string path)
+    {
+        var supervisor = await api.LoginAsync("Supervisor1");
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
+        async Task<int> Total(string range)
+        {
+            var reply = await supervisor.GetAsync($"{path}?{range}");
+            Assert.Equal(200, reply.Status);
+            return (int?)reply.Body!["total"] ?? 0;                  // /plans and /trips have no total
+        }
+        Assert.Equal(await Total(string.Empty), await Total($"from={today:yyyy-MM-dd}") + await Total($"to={today.AddDays(-1):yyyy-MM-dd}"));
+    }
+
     [Theory]
     [InlineData("lock"), InlineData("delete")]
     public async Task Locking_or_deleting_an_account_closes_its_connections(string how)

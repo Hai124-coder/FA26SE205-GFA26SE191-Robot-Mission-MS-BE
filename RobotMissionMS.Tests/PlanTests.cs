@@ -73,6 +73,46 @@ public sealed class PlanTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task BR09_an_urgent_mission_goes_before_an_older_one_with_a_higher_score()
+    {
+        var old = await AddAsync(priority: "HIGH");
+        var urgent = await AddAsync(priority: "URGENT");
+        await api.DbAsync(db => db.Missions.Where(mission => mission.MissionCode == old).ExecuteUpdateAsync(set => set
+            .SetProperty(mission => mission.CreatedAt, DateTime.UtcNow.AddHours(-2)).SetProperty(mission => mission.DeadlineAt, DateTime.UtcNow.AddMinutes(20))));
+        await RobotAsync("MED-02", robot => robot.IsConnected = false);
+        var queue = (await oper.GetAsync("/tasks/queue")).Body!["items"]!;
+        Assert.Equal([urgent, old], Ids(queue));
+        Assert.Equal((60, 75), ((int)queue[0]!["score"]!["total"]!, (int)queue[1]!["score"]!["total"]!));
+        var plan = await PlanAsync();
+        Assert.Equal([urgent], Ids(Trip(plan, "MED-01")["tasks"]));
+        Assert.Equal([old], Ids(plan["waiting"]));
+    }
+
+    [Fact]
+    public async Task BR12_a_robot_takes_no_trip_its_battery_does_not_last_for()
+    {
+        var code = await AddAsync(department: "F2-PEDS");
+        await RobotAsync("MED-02", robot => robot.IsConnected = false);
+        await PlanAsync();
+        var distance = await api.DbAsync(db => db.DispatchPlanTrips.Select(trip => trip.EstimatedDistanceM!.Value).SingleAsync());
+        var needed = (int)Math.Ceiling((double)distance * 0.15 + 15 - 0.05);
+        Assert.InRange(needed, 30, 60);   // well over the 20 % of the dispatch minimum
+
+        await RobotAsync("MED-01", robot => robot.Battery = needed - 1);
+        var plan = await PlanAsync();
+        Assert.Empty(plan["trips"]!.AsArray());
+        Assert.Equal([code], Ids(plan["waiting"]));
+        (await oper.PatchAsync($"/plans/current/tasks/{code}", new { robotId = "MED-01" })).IsProblem(409, "BR-12_BATTERY_SHORT",
+            $"MED-01 còn {needed - 1}% pin, chuyến này cần ít nhất {needed}% để giao hết và về tới trạm (BR-12)");
+
+        await RobotAsync("MED-01", robot => robot.Battery = needed);
+        Assert.Equal([code], Ids(Trip(await PlanAsync(), "MED-01")["tasks"]));
+        await RobotAsync("MED-01", robot => robot.Battery = needed - 1);
+        (await oper.PostAsync("/plans/current/release")).IsProblem(409, "PLAN_STALE");
+        Assert.Empty(await api.DbAsync(db => db.Trips.ToListAsync()));
+    }
+
+    [Fact]
     public async Task Only_ready_robots_get_trips()
     {
         await AddAsync();
@@ -241,6 +281,54 @@ public sealed class PlanTests(ApiFixture api) : IAsyncLifetime
         await PlanAsync();
         Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
         Assert.Equal("MED-02", (await api.DbAsync(db => db.Trips.Include(trip => trip.Robot).SingleAsync())).Robot.RobotCode);
+    }
+
+    [Fact]
+    public async Task A_plan_made_again_while_the_operator_reads_is_not_released_unseen()
+    {
+        await AddAsync();
+        var seen = (await PlanAsync())["version"]!.ToString();
+        await AddAsync(priority: "URGENT");
+        var robot = await api.DbAsync(db => db.Robots.SingleAsync(value => value.RobotCode == "MED-02"));
+        await api.ServiceAsync<IPlanCommandService, bool>(async service => { await service.AutoDraftAsync(robot.Id); return true; });
+
+        // Both drafts are at number 1: only the plan code tells them apart.
+        var fresh = (await oper.GetAsync("/plans/current")).Body!["version"]!.ToString();
+        Assert.Equal((".1", ".1"), (seen[^2..], fresh[^2..]));
+        Assert.NotEqual(seen, fresh);
+        (await oper.SendIfMatchAsync(HttpMethod.Post, "/plans/current/release", seen)).IsProblem(409, "PLAN_CHANGED",
+            "Kế hoạch vừa thay đổi sau khi bạn mở. Hãy xem lại bản mới rồi bấm lại.");
+        Assert.Empty(await api.DbAsync(db => db.Trips.ToListAsync()));
+        Assert.Empty(await api.DbAsync(db => db.RobotCommandOutbox.ToListAsync()));
+
+        Assert.Equal(200, (await oper.SendIfMatchAsync(HttpMethod.Post, "/plans/current/release", fresh)).Status);
+    }
+
+    [Fact]
+    public async Task Every_change_of_a_plan_gives_it_a_new_version_and_refuses_the_old_one()
+    {
+        var code = await AddAsync();
+        await AddAsync();
+        var first = (await PlanAsync())["version"]!.ToString();
+        var edited = await oper.SendIfMatchAsync(HttpMethod.Patch, $"/plans/current/tasks/{code}/priority", first, new { priority = "HIGH" });
+        Assert.Equal(200, edited.Status);
+        var second = edited.Text("version")!;
+        Assert.NotEqual(first, second);
+
+        foreach (var old in new[] { first, "L-1.1", "1", "abc" })
+        {
+            (await oper.SendIfMatchAsync(HttpMethod.Patch, $"/plans/current/tasks/{code}", old, new { robotId = (string?)null })).IsProblem(409, "PLAN_CHANGED");
+            (await oper.SendIfMatchAsync(HttpMethod.Patch, $"/plans/current/tasks/{code}/priority", old, new { priority = "URGENT" })).IsProblem(409, "PLAN_CHANGED");
+            (await oper.SendIfMatchAsync(HttpMethod.Delete, "/plans/current/trips/MED-01", old)).IsProblem(409, "PLAN_CHANGED");
+            (await oper.SendIfMatchAsync(HttpMethod.Delete, "/plans/current", old)).IsProblem(409, "PLAN_CHANGED");
+            (await oper.SendIfMatchAsync(HttpMethod.Post, "/plans/current/release", old)).IsProblem(409, "PLAN_CHANGED");
+        }
+        Assert.Equal(second, (await oper.GetAsync("/plans/current")).Text("version"));
+
+        // The number alone and a request without the header still mean the current draft.
+        var moved = await oper.SendIfMatchAsync(HttpMethod.Patch, $"/plans/current/tasks/{code}", second.Split('.')[1], new { robotId = (string?)null });
+        Assert.Equal(200, moved.Status);
+        Assert.Equal(200, (await oper.DeleteAsync("/plans/current")).Status);
     }
 
     [Fact]

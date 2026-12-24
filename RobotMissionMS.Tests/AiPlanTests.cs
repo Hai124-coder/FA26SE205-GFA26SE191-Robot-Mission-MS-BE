@@ -79,6 +79,23 @@ public sealed class AiPlanTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(new[] { urgent, ward, peds }.Order(), request.Tasks.Select(task => task.TaskId).Order());
         Assert.All(request.Tasks, task => Assert.Equal("F2-PHARM", task.Pickup));
         Assert.True(request.Distances["F2-CS-PH"]["F2-PHARM"] > 0);
+        // BR-12: the AI checks the battery for the whole trip. A mission without a deadline is due by its age and priority.
+        Assert.Equal((90, 20d, 0.15, 15d), (request.Robots[0].Battery, request.Config.MinBattery, request.Config.BatteryPerMeter, request.Config.ReserveBattery));
+        var created = await api.DbAsync(db => db.Missions.ToDictionaryAsync(mission => mission.MissionCode, mission => mission.CreatedAt));
+        Assert.Equal([(urgent, 15d), (ward, 180d), (peds, 60d)], new[] { urgent, ward, peds }.Select(code =>
+            (code, (request.Tasks.Single(task => task.TaskId == code).Deadline!.Value - created[code]).TotalMinutes)));
+    }
+
+    [Fact]
+    public async Task An_AI_plan_the_battery_does_not_last_for_is_not_used()
+    {
+        await AddAsync(department: "F2-PEDS");
+        await api.DbAsync(db => db.Robots.Where(robot => robot.RobotCode == "MED-01").ExecuteUpdateAsync(set => set.SetProperty(robot => robot.Battery, 24)));
+        AnswerAllTo("MED-01");
+        var plan = await PlanAsync();
+        Assert.Equal("FALLBACK", plan["source"]!.ToString());
+        Assert.Equal(["MED-02"], Robots(plan));
+        Assert.Equal(24, api.Ai.Requests.Single().Robots.Single(robot => robot.RobotId == "MED-01").Battery);
     }
 
     [Fact]
@@ -172,7 +189,7 @@ public sealed class HttpAiSchedulerTests
 {
     private static readonly AiPlanRequest Request = new(new DateTime(2026, 12, 5, 1, 0, 0, DateTimeKind.Utc),
         new AiPlanConfig(new Dictionary<string, double> { ["NORMAL"] = 1, ["HIGH"] = 3, ["URGENT"] = 6 }, 60, 0.005, 60, 20),
-        [new AiPlanRobot("MED-01", "MED_CART", "F2-CS-PH", 1, 4)], [],
+        [new AiPlanRobot("MED-01", "MED_CART", "F2-CS-PH", 1, 4, 90)], [],
         [new AiPlanTask("NV-0001", "URGENT", "MED_CART", "F2-PHARM", "F2-ICU", 1, null)],
         new Dictionary<string, Dictionary<string, double>> { ["F2-CS-PH"] = new() { ["F2-PHARM"] = 7.2 } });
 

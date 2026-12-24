@@ -88,7 +88,13 @@ public sealed class LogsTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(("→ robot", 419), (shown[1].Dir, shown[1].Payload.GetProperty("n").GetInt32()));
         Assert.DoesNotContain(shown, entry => entry.Topic.EndsWith("/state"));
         Assert.Contains(log.Recent(80, includeState: true), entry => entry.Topic.EndsWith("/state"));
-        Assert.Equal(MqttMessageLog.Capacity, log.Recent(1000, includeState: true).Count);
+
+        for (var index = 0; index < 3 * MqttMessageLog.Capacity; index++) // the robots report every second, nobody sends an order
+            log.Add(new MqttMessageEntry(at.AddMinutes(10), "rmms/v1/MED-01/state", $"{{\"n\":{index}}}"));
+        Assert.Equal(("rmms/v1/MED-01/event", "rmms/v1/MED-01/order"), (log.Recent(80, includeState: false)[0].Topic, log.Recent(80, includeState: false)[1].Topic));
+        var all = log.Recent(5000, includeState: true);
+        Assert.Equal(MqttMessageLog.Capacity, all.Count(entry => MqttMessageLog.IsState(entry.Topic)));
+        Assert.Equal(3 * MqttMessageLog.Capacity - 1, all[0].ToFrontend().Payload.GetProperty("n").GetInt32());
     }
 
     [Fact]

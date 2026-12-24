@@ -96,6 +96,7 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal("done", done.Body!["incident"]!["phase"]!["key"]!.ToString());
         Assert.StartsWith($"{name} đã giao tay 1 điểm (COMPLETED_BY_HUMAN)", done.Body["incident"]!["resolution"]!["text"]!.ToString());
         Assert.Equal(MissionStatus.CompletedByHuman, (await MissionAsync(trip.Missions.Single().Id)).Status);
+        Assert.Equal("1/1 hoàn thành · 1 người giao tay", (await oper.GetAsync("/plans")).Body!["items"]![0]!["result"]!.ToString());
         Assert.Equal(TripStatus.Aborted, await api.DbAsync(db => db.Trips.Where(value => value.Id == trip.Id).Select(value => value.Status).SingleAsync()));
         Assert.Equal(RobotState.Maintenance, (await RobotAsync(trip.Robot.RobotCode)).State);
         Assert.Equal(["STOP", "CANCEL"], await CommandsAsync(trip.Robot.RobotCode));
@@ -190,6 +191,18 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task B1_a_free_robot_whose_battery_does_not_last_for_the_trip_is_not_given_it()
+    {
+        var trip = await DispatchAsync();
+        // 20 % is the dispatch minimum, but this short trip and the way home need 21 %.
+        await api.DbAsync(db => db.Robots.Where(robot => robot.RobotCode != trip.Robot.RobotCode).ExecuteUpdateAsync(set => set.SetProperty(robot => robot.Battery, 20)));
+        var code = await RaiseAsync(new RaiseIncidentRequest { Type = "FAULT", RobotId = trip.RobotId, StopRobot = true });
+        var detail = await DetailAsync(code);
+        Assert.Equal(("REQUEUE", "decide"), (detail["decision"]!["proposal"]!["action"]!.ToString(), detail["phase"]!["key"]!.ToString()));
+        Assert.Equal(1, await api.DbAsync(db => db.Trips.CountAsync()));
+    }
+
+    [Fact]
     public async Task B1_without_a_free_robot_goes_back_to_the_queue_with_a_new_draft()
     {
         var trip = await DispatchAsync();
@@ -262,6 +275,152 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         await api.ServiceAsync<IIncidentCommandService, bool>(async service => { await service.RobotReconnectedAsync(trip.RobotId); return true; });
         Assert.Equal(AlertStatus.Open, (await AlertAsync(code)).Status);
     }
+
+    // ---------- B5 handled as broken: the robot may have gone on, so the Operator says where the cargo is ----------
+
+    [Fact]
+    public async Task A_lost_robot_is_handled_as_broken_only_with_the_place_of_its_cargo()
+    {
+        var (trip, code) = await LostAsync(loaded: false);
+        var missions = trip.Missions.Select(mission => mission.MissionCode).Order().ToList();
+        var detail = await DetailAsync(code);
+        var check = detail["decision"]!["cargoCheck"]!;
+        Assert.Equal(("Phòng thuốc", true), (check["pickupName"]!.ToString(), (bool)check["canBeAtPickup"]!));
+        Assert.Equal(missions, check["tasks"]!.AsArray().Select(task => task!["id"]!.ToString()).Order());
+        Assert.Equal("Hồi sức tích cực", check["tasks"]!.AsArray().Single(task => task!["id"]!.ToString() == Of(trip, "F2-ICU").MissionCode)!["departmentName"]!.ToString());
+        Assert.StartsWith("Theo tin cuối cùng của robot: ", string.Concat(detail["cargoNote"]!.AsArray().Select(part => part!["text"]!.ToString())));
+
+        (await ActAsync(code, new { action = "AS_FAULT" })).IsProblem(400, "VALIDATION", "Hệ thống không có tin mới từ robot: chọn hàng đang ở đâu trước khi xử lý như robot hỏng");
+        (await ActAsync(code, new { action = "AS_FAULT", cargo = "ROUTE" })).IsProblem(400, "VALIDATION");
+        (await ActAsync(code, new { action = "AS_FAULT", cargo = "PICKUP", received = missions })).IsProblem(400, "VALIDATION");
+        (await ActAsync(code, new { action = "AS_FAULT", cargo = "ONBOARD", received = new[] { "NV-9999" } })).IsProblem(400, "VALIDATION");
+        Assert.Empty(await CommandsAsync(trip.Robot.RobotCode));
+        Assert.Equal(MissionStatus.Assigned, (await MissionAsync(trip.Missions.First().Id)).Status);
+
+        var reply = await ActAsync(code, new { action = "AS_FAULT", cargo = "PICKUP" });
+        Assert.Equal(200, reply.Status);
+        detail = reply.Body!["incident"]!;
+        Assert.Equal(("B5 → B1", "REQUEUE"), (detail["doc"]!["code"]!.ToString(), detail["decision"]!["proposal"]!["action"]!.ToString()));
+        Assert.Null(detail["decision"]!["cargoCheck"]);
+        Assert.Contains($"Trần Thị Mai đã xem {trip.Robot.RobotCode}: chưa lấy hàng", Texts(detail));
+        Assert.Contains("Trần Thị Mai chọn xử lý như robot hỏng (B1: hàng còn ở điểm lấy)", Texts(detail));
+        Assert.Equal(["STOP"], await CommandsAsync(trip.Robot.RobotCode));
+    }
+
+    [Fact]
+    public async Task What_a_lost_robot_already_delivered_is_not_delivered_again_by_hand()
+    {
+        var (trip, code) = await LostAsync(loaded: true);
+        var (given, left) = (Of(trip, "F2-ICU"), Of(trip, "F2-WARD-A"));
+        Assert.False((bool)(await DetailAsync(code))["decision"]!["cargoCheck"]!["canBeAtPickup"]!);
+        (await ActAsync(code, new { action = "AS_FAULT", cargo = "PICKUP" })).IsProblem(400, "VALIDATION");
+
+        var detail = (await ActAsync(code, new { action = "AS_FAULT", cargo = "ONBOARD", received = new[] { given.MissionCode } })).Body!["incident"]!;
+        Assert.Equal(("B5 → B2", "HUMAN"), (detail["doc"]!["code"]!.ToString(), detail["decision"]!["proposal"]!["action"]!.ToString()));
+        Assert.Contains($"Trần Thị Mai đã xem {trip.Robot.RobotCode}: khoa đã nhận {given.MissionCode}, còn trong robot {left.MissionCode}", Texts(detail));
+        Assert.Equal([left.MissionCode], detail["remaining"]!.AsArray().Select(task => task!["id"]!.ToString()));
+        Assert.Equal((MissionStatus.CompletedByHuman, MissionStatus.InProgress), ((await MissionAsync(given.Id)).Status, (await MissionAsync(left.Id)).Status));
+        Assert.Equal($"{code}: Trần Thị Mai xác nhận khoa đã nhận hàng", await ReasonAsync(given.Id));
+
+        var name = detail["decision"]!["operators"]![0]!["name"]!.ToString();
+        Assert.Equal(200, (await ActAsync(code, new { action = "ACCEPT", assignee = name })).Status);
+        var done = (await ActAsync(code, new { action = "HUMAN_DONE", after = "MAINTENANCE" })).Body!["incident"]!;
+        Assert.StartsWith($"{name} đã giao tay 1 điểm (COMPLETED_BY_HUMAN)", done["resolution"]!["text"]!.ToString());
+        Assert.Equal((MissionStatus.CompletedByHuman, $"{code}: {name} giao tay"), ((await MissionAsync(left.Id)).Status, await ReasonAsync(left.Id)));
+        Assert.Equal(TripStatus.Aborted, await TripStatusAsync(trip.Id));
+    }
+
+    [Fact]
+    public async Task Nobody_is_sent_when_every_department_has_its_cargo()
+    {
+        var (trip, code) = await LostAsync(loaded: true);
+        var detail = (await ActAsync(code, new { action = "AS_FAULT", cargo = "ONBOARD", received = trip.Missions.Select(mission => mission.MissionCode) })).Body!["incident"]!;
+        Assert.Equal("MAINTENANCE", detail["decision"]!["proposal"]!["action"]!.ToString());
+        Assert.Empty(detail["remaining"]!.AsArray());
+        Assert.Equal(200, (await ActAsync(code, new { action = "ACCEPT" })).Status);
+        Assert.Equal((TripStatus.Completed, RobotState.Maintenance), (await TripStatusAsync(trip.Id), (await RobotAsync(trip.Robot.RobotCode)).State));
+        Assert.All(trip.Missions, mission => Assert.Equal(MissionStatus.CompletedByHuman, MissionAsync(mission.Id).Result.Status));
+        Assert.True(await api.DbAsync(db => db.TripStops.Where(stop => stop.TripId == trip.Id).AllAsync(stop => stop.Status == TripStopStatus.Done && stop.DepartedAt != null)));
+    }
+
+    [Fact]
+    public async Task Cargo_loaded_while_the_robot_was_lost_is_taken_from_the_robot_not_from_the_store()
+    {
+        // A free robot of the same type is there: with the last message (cargo at the pickup) it would get the trip and fetch the cargo again.
+        var (trip, code) = await LostAsync(loaded: false, spare: true);
+        var detail = (await ActAsync(code, new { action = "AS_FAULT", cargo = "ONBOARD" })).Body!["incident"]!;
+        Assert.Equal(("decide", "HUMAN", 2), (detail["phase"]!["key"]!.ToString(), detail["decision"]!["proposal"]!["action"]!.ToString(), detail["remaining"]!.AsArray().Count));
+        Assert.Contains($"Trần Thị Mai đã xem {trip.Robot.RobotCode}: hàng đang trong robot", Texts(detail));
+        Assert.Equal(1, await api.DbAsync(db => db.Trips.CountAsync()));
+        Assert.All(await api.DbAsync(db => db.Missions.AsNoTracking().ToListAsync()), mission =>
+            Assert.True(mission is { Status: MissionStatus.InProgress, OnboardSince: not null, PickedUpAt: not null }));
+        Assert.Equal((TripStatus.InProgress, TripStopStatus.Done), (await TripStatusAsync(trip.Id),
+            await api.DbAsync(db => db.TripStops.Where(stop => stop.TripId == trip.Id && stop.Action == TripStopAction.Pickup).Select(stop => stop.Status).SingleAsync())));
+    }
+
+    [Fact]
+    public async Task An_open_incident_follows_what_the_robot_did_while_it_was_lost()
+    {
+        var (trip, code) = await LostAsync(loaded: false);
+        Assert.Equal(200, (await ActAsync(code, new { action = "AS_FAULT", cargo = "PICKUP" })).Status);
+        // It had loaded after all, and its STOP is too old to be repeated.
+        await ApplyAsync(trip, TripExecutionEventType.PickupCompleted, 1);
+        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 1);
+        await SentAsync("STOP", minutesAgo: 11);
+        for (var i = 0; i < 2; i++) await BackAsync(trip); // noticed twice (event and monitor)
+
+        var detail = await DetailAsync(code);
+        Assert.Equal(("decide", "B5 → B2", "HUMAN"), (detail["phase"]!["key"]!.ToString(), detail["doc"]!["code"]!.ToString(), detail["decision"]!["proposal"]!["action"]!.ToString()));
+        Assert.Single(Texts(detail), $"{trip.Robot.RobotCode} có mạng lại, vẫn xử lý như robot hỏng. Trong lúc mất mạng robot đã lấy hàng, hàng đang trong robot");
+        Assert.Equal(["STOP", "STOP"], await CommandsAsync(trip.Robot.RobotCode));
+    }
+
+    [Fact]
+    public async Task Cargo_of_a_failed_delivery_is_free_again_once_the_robot_is_given_up()
+    {
+        var trip = await DispatchAsync();
+        await AtDepartmentAsync(trip);
+        var mission = trip.Missions.Single();
+        await ApplyAsync(trip, TripExecutionEventType.DeliveryFailed, mission: mission.Id);
+        (await oper.PostAsync($"/tasks/{mission.MissionCode}/redeliver")).IsProblem(409, "CARGO_ON_ROBOT");
+        var code = await RaiseAsync(new RaiseIncidentRequest { Type = "FAULT", RobotId = trip.RobotId, StopRobot = true });
+        Assert.Equal("MAINTENANCE", (await DetailAsync(code))["decision"]!["proposal"]!["action"]!.ToString());
+        Assert.Equal(200, (await ActAsync(code, new { action = "ACCEPT" })).Status);
+        Assert.Equal(200, (await oper.PostAsync($"/tasks/{mission.MissionCode}/redeliver")).Status);
+    }
+
+    /// <summary>One robot with cargo for ICU and WARD-A loses its connection, before or after the pickup. spare: another one is free.</summary>
+    private async Task<(Trip Trip, string Code)> LostAsync(bool loaded, bool spare = false)
+    {
+        await ConnectAsync("MED-02", false);
+        var codes = new List<string>();
+        foreach (var department in new[] { "F2-ICU", "F2-WARD-A" })
+            codes.Add((await oper.PostAsync("/requests", new { department, itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Body!["tasks"]![0]!["id"]!.ToString());
+        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
+        // Without the AI every trip gets one mission: both are put on the robot by hand.
+        foreach (var mission in codes) await oper.PatchAsync($"/plans/current/tasks/{mission}", new { robotId = "MED-01" });
+        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        var trip = await api.DbAsync(db => db.Trips.Include(value => value.Robot).Include(value => value.Missions).ThenInclude(mission => mission.ToLocation).SingleAsync());
+        Assert.Equal(("MED-01", 2), (trip.Robot.RobotCode, trip.Missions.Count));
+        if (loaded)
+        {
+            await ApplyAsync(trip, TripExecutionEventType.PickupCompleted, 1);
+            await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 1);
+        }
+        await ConnectAsync("MED-01", false);
+        if (spare) await ConnectAsync("MED-02", true);
+        return (trip, await RaiseAsync(new RaiseIncidentRequest { Type = "DISCONNECTED", RobotId = trip.RobotId }));
+    }
+
+    private Task<int> ConnectAsync(string robot, bool connected) => api.DbAsync(db => db.Robots.Where(value => value.RobotCode == robot)
+        .ExecuteUpdateAsync(set => set.SetProperty(value => value.IsConnected, connected)));
+    private Task<int> SentAsync(string command, int minutesAgo) => api.DbAsync(db => db.RobotCommandOutbox.Where(row => row.CommandType == command)
+        .ExecuteUpdateAsync(set => set.SetProperty(row => row.Status, RobotCommandOutboxStatus.Sent).SetProperty(row => row.SentAt, DateTime.UtcNow.AddMinutes(-minutesAgo))));
+    private Task<bool> BackAsync(Trip trip) => api.ServiceAsync<IIncidentCommandService, bool>(async service => { await service.RobotReconnectedAsync(trip.RobotId); return true; });
+    private Task<TripStatus> TripStatusAsync(Guid id) => api.DbAsync(db => db.Trips.Where(trip => trip.Id == id).Select(trip => trip.Status).SingleAsync());
+    private Task<string?> ReasonAsync(Guid mission) => api.DbAsync(db => db.MissionStatusHistories.Where(line => line.MissionId == mission).OrderByDescending(line => line.ChangedAt)
+        .Select(line => line.Reason).FirstAsync());
+    private static Mission Of(Trip trip, string department) => trip.Missions.Single(mission => mission.ToLocation!.Code == department);
 
     [Fact]
     public async Task A1_go_on_fails_the_compartment_and_lets_the_robot_go()
@@ -380,6 +539,33 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(RobotState.Charging, (await RobotAsync("MED-01")).State);
         Assert.Equal("Gửi robot về trạm sạc", (await AlertAsync(code)).ResolutionNote);
         Assert.Equal(["STOP", "CANCEL", "CHARGE"], await CommandsAsync("MED-01"));
+    }
+
+    [Theory]
+    [InlineData("BROKER_DOWN", "robot tự nối lại")]
+    [InlineData("AI_DOWN", "thuật toán dự phòng")]
+    [InlineData("SCHEDULE_LATE", "robot rảnh đầu tiên")]
+    public async Task An_incident_of_the_system_does_not_send_a_robot_to_maintenance(string type, string expected)
+    {
+        var code = await RaiseAsync(new RaiseIncidentRequest { Type = type });
+        var why = (await oper.GetAsync($"/incidents/{code}")).Body!["decision"]!["why"]!.ToString();
+        Assert.Contains(expected, why);
+        Assert.DoesNotContain("bảo trì", why);
+    }
+
+    [Fact]
+    public async Task The_numbers_of_today_leave_out_the_incidents_of_earlier_days()
+    {
+        var earlier = await RaiseAsync(new RaiseIncidentRequest { Type = "AI_DOWN" });
+        Assert.Equal(200, (await ActAsync(earlier, new { action = "NOTIFY" })).Status);
+        await api.DbAsync(db => db.Alerts.Where(alert => alert.AlertCode == earlier).ExecuteUpdateAsync(set => set
+            .SetProperty(alert => alert.CreatedAt, alert => alert.CreatedAt.AddDays(-2)).SetProperty(alert => alert.ResolvedAt, alert => alert.ResolvedAt!.Value.AddDays(-2))));
+        var today = await RaiseAsync(new RaiseIncidentRequest { Type = "SCHEDULE_LATE" });
+        Assert.Equal(200, (await ActAsync(today, new { action = "NOTIFY" })).Status);
+
+        var list = (await oper.GetAsync("/incidents?filter=all")).Body!;
+        Assert.Equal([today, earlier], list["items"]!.AsArray().Select(value => value!["id"]!.ToString()).ToList());
+        Assert.Equal((0, 1, 1, 1), ((int)list["stats"]!["open"]!, (int)list["stats"]!["resolved"]!, (int)list["stats"]!["byOperator"]!, (int)list["stats"]!["total"]!));
     }
 
     [Fact]

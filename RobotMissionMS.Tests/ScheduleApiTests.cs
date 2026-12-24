@@ -130,6 +130,19 @@ public sealed class ScheduleApiTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(1, await api.DbAsync(db => db.Trips.CountAsync()));
     }
 
+    [Theory]
+    [InlineData("EXPIRED", "không chạy (hết ngày, chưa có robot)")]
+    [InlineData("Demo: the slot had passed when the demo data was created.", "không chạy (đã qua giờ khi nạp dữ liệu mẫu)")]
+    public async Task A_cancelled_run_says_whether_the_day_ended_or_its_time_was_already_over(string reason, string text)
+    {
+        var waste = await CreateAsync("WASTE_COLLECTION", "07:00");
+        await oper.PostAsync($"/schedules/{waste}/run");
+        await api.DbAsync(db => db.MissionScheduleRuns.ExecuteUpdateAsync(set => set
+            .SetProperty(run => run.Status, ScheduleRunStatus.Cancelled).SetProperty(run => run.FailureReason, reason)));
+        var schedule = (await oper.GetAsync("/schedules")).Body!["items"]!.AsArray().Single(item => S(item!, "id") == waste)!;
+        Assert.EndsWith($" · {text}", S(schedule, "last"));
+    }
+
     [Fact]
     public async Task An_operator_sees_its_floor_and_a_supervisor_every_floor()
     {
