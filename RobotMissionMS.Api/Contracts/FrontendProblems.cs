@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Auth.Services;
 using RobotMissionMS.Business.Features.Catalog.Services;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
@@ -165,6 +166,7 @@ public static class FrontendProblems
         PlanCommandError.PlanStale => PlanStale,
         PlanCommandError.NoAssignedTasks => new(409, "PLAN_EMPTY", "Kế hoạch chưa có chuyến nào"),
         PlanCommandError.FloorMaintenance => FloorMaintenance,
+        PlanCommandError.PlanningPaused => FloorMaintenance with { Detail = "Tầng đang bảo trì, chưa lập kế hoạch được. Nhiệm vụ vẫn nằm ở Hàng chờ." },
         PlanCommandError.NoRoute => NoRoute,
         _ => throw new ArgumentOutOfRangeException(nameof(result))
     };
@@ -237,8 +239,12 @@ public static class FrontendProblems
         IncidentCommandError.NoSpareRobot => new(409, "NO_SPARE_ROBOT", "Không có robot cùng loại đang rảnh và đủ pin"),
         IncidentCommandError.CargoRequired => new(400, "VALIDATION", "Hệ thống không có tin mới từ robot: chọn hàng đang ở đâu trước khi xử lý như robot hỏng"),
         IncidentCommandError.RobotNotFound => new(404, "NOT_FOUND", "Không có robot này"),
+        IncidentCommandError.RobotOffline => new(409, "ROBOTS_OFFLINE", "Robot đang mất kết nối nên chưa nhận được lệnh chạy tiếp"),
         _ => throw new ArgumentOutOfRangeException(nameof(error))
     };
+
+    public static FrontendProblem RequestDuplicate(SimilarRequest similar) => new(409, "REQUEST_DUPLICATE",
+        $"Đơn giống hệt vừa được tạo lúc {VietnamTime.Clock(similar.CreatedAt)} ({similar.RequestCode}). Nếu khoa cần thêm thật thì bấm “Vẫn tạo đơn mới”.");
 
     public static readonly FrontendProblem FloorMaintenance = new(409, "FLOOR_MAINTENANCE", "Tầng đang bảo trì, chưa phát chuyến mới");
     public static readonly FrontendProblem NoRoute = new(409, "MAP_NO_ROUTE", "Không còn đường tới một điểm dừng vì có đoạn đường đang khoá. Hãy lập lại kế hoạch.");

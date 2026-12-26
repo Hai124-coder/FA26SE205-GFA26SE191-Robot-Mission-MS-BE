@@ -88,14 +88,18 @@ public static class IncidentRules
         if (type == "NO_ROUTE" && !asFault) return [IncidentAction.Resume, IncidentAction.AsFault];
         if (type == "BROKER_DOWN") return [IncidentAction.BrokerUp];
         if (SystemTypes.Contains(type)) return [IncidentAction.Notify];
-        return cargo switch
-        {
-            IncidentCargoState.Onboard => [IncidentAction.Human],
-            IncidentCargoState.Pickup => [IncidentAction.Requeue, IncidentAction.Human],
-            IncidentCargoState.Route => [IncidentAction.Reassign, IncidentAction.Human],
-            _ => [IncidentAction.Maintenance, IncidentAction.Charge]
-        };
+        // B3 the robot could not solve: somebody has cleared the way, so it goes on with its trip and its cargo.
+        if (SelfTypes.Contains(type) && !asFault) return [IncidentAction.Resume, .. ByCargo(cargo)];
+        return ByCargo(cargo);
     }
+
+    private static IReadOnlyList<IncidentAction> ByCargo(IncidentCargoState cargo) => cargo switch
+    {
+        IncidentCargoState.Onboard => [IncidentAction.Human],
+        IncidentCargoState.Pickup => [IncidentAction.Requeue, IncidentAction.Human],
+        IncidentCargoState.Route => [IncidentAction.Reassign, IncidentAction.Human],
+        _ => [IncidentAction.Maintenance, IncidentAction.Charge]
+    };
 
     /// <summary>Messages of the robot got lost: B1 and B2 wait until the Operator has looked where the cargo is (asked with AS_FAULT).</summary>
     private static bool Look(IncidentCargoState cargo, bool unsure) => unsure && cargo is IncidentCargoState.Pickup or IncidentCargoState.Onboard;

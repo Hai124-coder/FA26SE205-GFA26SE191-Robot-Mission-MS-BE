@@ -6,7 +6,8 @@ using RobotMissionMS.Business.Features.Requests.Services;
 namespace RobotMissionMS.Api.Contracts;
 
 /// <summary>Form of a single request. The quantity comes from a text box, so it may be a string, a number or empty.</summary>
-public sealed record FrontendRequestForm(string? Department, string? ItemCode, JsonElement Quantity, string? Priority, string? Deadline, string? Note)
+public sealed record FrontendRequestForm(string? Department, string? ItemCode, JsonElement Quantity, string? Priority, string? Deadline, string? Note,
+    bool? ConfirmDuplicate = null)
 {
     public RequestRowInput ToInput() => RequestRowRules.FromForm(Department, ItemCode, FrontendJson.Text(Quantity), Priority, Deadline, Note);
 }

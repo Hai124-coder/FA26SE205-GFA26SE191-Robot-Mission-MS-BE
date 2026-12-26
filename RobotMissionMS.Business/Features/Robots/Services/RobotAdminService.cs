@@ -39,6 +39,10 @@ public sealed partial class RobotAdminService(RobotMissionDbContext db) : IRobot
     public const int NoteMaxLength = 80;
     private static readonly TripStatus[] Running = [TripStatus.Dispatched, TripStatus.InProgress];
     private static readonly TripStatus[] Busy = [TripStatus.Planned, TripStatus.Dispatched, TripStatus.InProgress];
+    private static readonly Dictionary<string, LocationKind> HomeRooms = new()
+    {
+        ["MED_CART"] = LocationKind.Pharmacy, ["SUPPLY_CART"] = LocationKind.Storage, ["WASTE_CART"] = LocationKind.WasteStation
+    };
     private static readonly CultureInfo Vietnamese = CultureInfo.GetCultureInfo("vi-VN");
 
     [GeneratedRegex("^[A-Z0-9][A-Z0-9_-]{1,19}$")]
@@ -401,9 +405,31 @@ public sealed partial class RobotAdminService(RobotMissionDbContext db) : IRobot
         if (string.IsNullOrWhiteSpace(home)) return null;
         var kind = type.HomeStationType == "CLEAN" ? LocationKind.CleanStation : LocationKind.Charger;
         var code = home.Trim();
-        return await db.ChargingStations.Include(station => station.Location)
+        var station = await db.ChargingStations.Include(station => station.Location)
             .SingleOrDefaultAsync(station => station.Location.Code == code && station.Location.ZoneId == zone.Id && station.Location.IsActive
                 && station.Location.Kind == kind, cancellationToken);
+        if (station is null || kind == LocationKind.CleanStation) return station;
+        return await RestsInItsRoomAsync(type, station.Location, cancellationToken) ? station : null;
+    }
+
+    /// <summary>
+    /// Each type rests in the room it works from: medicine in the pharmacy, supplies in the storage, waste in the waste room (hygiene).
+    /// A floor whose map does not draw that room has nothing to compare; only the waste room stays closed to the other types.
+    /// </summary>
+    private async Task<bool> RestsInItsRoomAsync(RobotType type, Location point, CancellationToken cancellationToken)
+    {
+        if (!HomeRooms.TryGetValue(type.TypeCode, out var own)) return true;
+        var kinds = HomeRooms.Values.ToArray();
+        var rooms = await db.Locations.AsNoTracking().Where(room => room.ZoneId == point.ZoneId && room.IsActive && kinds.Contains(room.Kind) && room.RectX != null
+                && room.RectY != null && room.RectW != null && room.RectH != null)
+            .Select(room => new { room.Kind, Left = room.RectX!.Value, Bottom = room.RectY!.Value, Width = room.RectW!.Value, Height = room.RectH!.Value }).ToListAsync(cancellationToken);
+        var at = await db.MapNodes.AsNoTracking().Where(node => node.Code == point.MapNodeCode && node.MapVersion.ZoneId == point.ZoneId
+                && node.MapVersion.Status == MapVersionStatus.Published)
+            .Select(node => new { X = (double)node.CoordX, Y = (double)node.CoordY }).SingleOrDefaultAsync(cancellationToken);
+        if (at is null) return true;
+        var inside = rooms.Where(room => at.X >= room.Left && at.X <= room.Left + room.Width && at.Y >= room.Bottom && at.Y <= room.Bottom + room.Height)
+            .Select(room => room.Kind).ToList();
+        return rooms.Any(room => room.Kind == own) ? inside.Contains(own) : !inside.Contains(LocationKind.WasteStation);
     }
 
     // robotFresh() of engine.js: no task, trip or incident yet.

@@ -66,7 +66,7 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
         {
             Id = summary.Id, Type = summary.Type, Category = summary.Category, RobotCode = summary.RobotCode, Open = summary.Open, DetectedAt = summary.DetectedAt,
             Severity = summary.Severity, Phase = summary.Phase, Cargo = summary.Cargo, AsFault = summary.AsFault, SelfFailed = summary.SelfFailed,
-            RobotExists = alert.Robot is { DecommissionedAt: null }, ResolvedAt = alert.ResolvedAt, Resolution = alert.ResolutionNote,
+            RobotExists = alert.Robot is { DecommissionedAt: null }, RobotConnected = alert.Robot is { IsConnected: true }, ResolvedAt = alert.ResolvedAt, Resolution = alert.ResolutionNote,
             ResolvedBy = alert.ResolvedByUser?.FullName ?? (alert.Status == AlertStatus.Resolved ? SystemName : null),
             Proposal = alert.SuggestedAction, ProposalTarget = alert.SuggestedAction == IncidentAction.Reassign ? alert.ReplacementRobot?.RobotCode : null,
             ProposalTargetBattery = alert.SuggestedAction == IncidentAction.Reassign ? alert.ReplacementRobot?.Battery : null, HasSpare = hasSpare,

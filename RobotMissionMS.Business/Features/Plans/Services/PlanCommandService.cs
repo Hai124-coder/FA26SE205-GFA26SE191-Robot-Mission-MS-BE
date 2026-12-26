@@ -40,6 +40,8 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
             .SingleOrDefaultAsync(cancellationToken);
         if (zone is null) return PlanCommandResult.Failure(PlanCommandError.FloorNotFound);
         if (!zone.IsActive) return PlanCommandResult.Failure(PlanCommandError.FloorInactive);
+        // D4: the map of a floor under maintenance may still change, so no plan is made on it. The missions stay in the queue.
+        if (zone.OperationMode != ZoneMode.Normal) return PlanCommandResult.Failure(PlanCommandError.PlanningPaused);
 
         var now = clock.GetUtcNow().UtcDateTime;
         var context = await PlanningContext.LoadAsync(db, zone, now, cancellationToken);
@@ -85,15 +87,15 @@ public sealed class PlanCommandService(RobotMissionDbContext db, TimeProvider? t
         var draft = await db.DispatchPlans.Include(plan => plan.Tasks).AsNoTracking()
             .SingleOrDefaultAsync(plan => plan.Zone.Code == floor && plan.Status == DispatchPlanStatus.Draft, cancellationToken);
         if (draft is null || missionId is { } id && draft.Tasks.All(task => task.MissionId != id)) return;
-        if (await db.CountWaitingAsync(draft.ZoneId, cancellationToken) > 0) await CreateDraftAsync(userId, floor, cancellationToken, reason);
-        else await DiscardCurrentAsync(userId, floor, PlanVersion.Of(draft), cancellationToken);
+        var made = await db.CountWaitingAsync(draft.ZoneId, cancellationToken) > 0 ? await CreateDraftAsync(userId, floor, cancellationToken, reason) : null;
+        if (made is null or { Error: PlanCommandError.PlanningPaused }) await DiscardCurrentAsync(userId, floor, PlanVersion.Of(draft), cancellationToken);
         await PublishDraftAsync(floor, cancellationToken);
     }
 
     public async Task AutoDraftAsync(Guid robotId, CancellationToken cancellationToken = default)
     {
         var robot = await db.Robots.AsNoTracking().Include(value => value.Zone).SingleOrDefaultAsync(value => value.Id == robotId, cancellationToken);
-        if (robot is null || robot.State != RobotState.Available) return;
+        if (robot is null || robot.State != RobotState.Available || robot.Zone.OperationMode != ZoneMode.Normal) return;
         var waiting = await db.Missions.AsNoTracking().CountAsync(mission => mission.ZoneId == robot.ZoneId
             && (mission.Status == MissionStatus.Pending || mission.Status == MissionStatus.Rescheduled), cancellationToken);
         if (!await db.Missions.AnyAsync(mission => mission.ZoneId == robot.ZoneId && mission.MissionType.RobotTypeId == robot.RobotTypeId

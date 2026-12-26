@@ -54,5 +54,5 @@ public enum PlanCommandError
 {
     InvalidRequest, FloorNotFound, FloorInactive, QueueConfigurationInvalid, NoCurrentPlan, TaskNotFound, TripNotFound, PriorityInvalid,
     NoPendingTasks, RobotNotInPlan, SlotFull, PickupMismatch, BatteryShort, MapNotPublished, VersionConflict, PlanStale, NoAssignedTasks,
-    FloorMaintenance, NoRoute
+    FloorMaintenance, NoRoute, PlanningPaused
 }

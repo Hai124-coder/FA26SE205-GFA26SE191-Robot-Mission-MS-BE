@@ -27,6 +27,7 @@ public class IncidentSummaryResponse
     public required IncidentCargoState Cargo { get; init; }
     public bool AsFault { get; init; }
     public bool SelfFailed { get; init; }
+    public bool RobotConnected { get; init; }
 }
 
 public sealed class IncidentDetailResponse : IncidentSummaryResponse

@@ -564,7 +564,9 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             case IncidentAction.Resume:
                 if (robot is not null)
                 {
-                    if (robot.IsConnected) Command(robot, "RESUME", work, system ? null : RobotCommands.ByOperator);
+                    // The command would never arrive: the incident stays open instead of leaving a robot that stands still with nobody watching.
+                    if (!robot.IsConnected) return IncidentCommandError.RobotOffline;
+                    Command(robot, "RESUME", work, system ? null : RobotCommands.ByOperator);
                     robot.State = item.Trip is null ? RobotState.Available : RobotState.OnTrip;
                     work.Robots.Add(robot.RobotCode);
                 }

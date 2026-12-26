@@ -112,12 +112,12 @@ public static class FrontendIncidentMapper
                 note = proposal == IncidentAction.Requeue ? "không còn robot cùng loại rảnh trên tầng (BR-24); có thể thay bằng cử người tới giao tay"
                     : proposal == IncidentAction.Human && incident.Cargo == IncidentCargoState.Route ? "không còn robot cùng loại rảnh" : null
             },
-            why = Why(incident),
+            why = (incident.Options.Contains(IncidentAction.Resume) && IncidentRules.SelfTypes.Contains(incident.Type) ? "Đường đã thông thì cho robot chạy tiếp: robot giữ nguyên hàng và đi nốt chuyến. " : string.Empty) + Why(incident),
             options = incident.Options.Where(action => action != proposal).Select(action => new
             {
                 action = DatabaseNames.Of(action), label = IncidentRules.ActionLabel(incident.Type, action),
-                disabled = action == IncidentAction.Reassign && !incident.HasSpare,
-                disabledReason = action == IncidentAction.Reassign && !incident.HasSpare ? "Không có robot cùng loại đang rảnh và đủ pin" : null
+                disabled = Disabled(incident, action) is not null,
+                disabledReason = Disabled(incident, action)
             }).ToList(),
             humanTask = incident.Type == "WRONG_SLOT" ? "gọi khoa xác nhận rồi mang hàng bị lấy nhầm giao bù cho đúng khoa" : incident.Cargo switch
             {
@@ -170,6 +170,13 @@ public static class FrontendIncidentMapper
                     + "Không phản hồi thì robot đứng chờ tại chỗ.";
         }
     }
+
+    private static string? Disabled(IncidentDetailResponse incident, IncidentAction action) => action switch
+    {
+        IncidentAction.Reassign when !incident.HasSpare => "Không có robot cùng loại đang rảnh và đủ pin",
+        IncidentAction.Resume when !incident.RobotConnected => "Robot đang mất kết nối nên chưa nhận được lệnh chạy tiếp",
+        _ => null
+    };
 
     // cargoWhy() of engine.js.
     private static string Why(IncidentDetailResponse incident) => incident.Type switch

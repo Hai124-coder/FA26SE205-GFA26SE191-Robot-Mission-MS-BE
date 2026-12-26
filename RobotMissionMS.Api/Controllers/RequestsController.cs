@@ -26,12 +26,15 @@ public sealed class RequestsController(IRequestService requests, ITaskReadServic
         return Ok((await requests.PreviewAsync(floor, form.ToInput(), cancellationToken)).ToFrontend());
     }
 
+    /// <summary>The same Idempotency-Key with the same form gives the same order; without one every call is a new order.</summary>
     [HttpPost]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
-    public async Task<ActionResult<FrontendRequestDetail>> Create([FromBody] FrontendRequestForm form, CancellationToken cancellationToken)
+    public async Task<ActionResult<FrontendRequestDetail>> Create([FromBody] FrontendRequestForm form, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        CancellationToken cancellationToken)
     {
         if (OperatorFloor is not { } floor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
-        var created = await requests.CreateAsync(ActorId, floor, form.ToInput(), cancellationToken);
+        var created = await requests.CreateAsync(ActorId, floor, form.ToInput(), idempotencyKey, form.ConfirmDuplicate == true, cancellationToken);
+        if (created.Similar is { } similar) return FrontendProblems.RequestDuplicate(similar).ToResult();
         if (created.RequestCode is not { } code) return FrontendProblems.InvalidRequestRow(created.Row.ErrorText()!).ToResult();
         var result = await tasks.GetByRequestAsync(code, floor, cancellationToken);
         return Created($"/api/v1/requests/{code}", new FrontendRequestDetail(code, result.Response!.Select(task => task.ToFrontend()).ToList()));
