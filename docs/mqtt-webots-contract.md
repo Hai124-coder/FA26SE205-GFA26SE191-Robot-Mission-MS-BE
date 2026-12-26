@@ -3,7 +3,7 @@
 ## 1. Mục đích và phạm vi
 
 > **Chuẩn là `contracts/mqtt.md` v1.4 của repo Simulator-AI** (quyết định 11, docs/06 mục 6.3). File này tóm tắt phần backend
-> và phải khớp với chuẩn. Thư mục `webots/` trong repo này chỉ để tham khảo.
+> và phải khớp với chuẩn. World và controller chỉ có ở repo Simulator-AI (`simulator/`).
 
 Tài liệu này mô tả hợp đồng giữa backend RMMS, broker MQTT và controller Webots. Nó cụ thể hóa phần MQTT trong
 `docs/rmms-v8-system-scope.md` và `docs/rmms-v8-backend-api-updated.md`.
@@ -102,7 +102,7 @@ bản đồ Webots phù hợp với bản đồ đã phát hành.
 hành (`MapRoutes`), bỏ các cạnh `IsBlocked`, từ trạm nhà qua các điểm dừng (`stopSeq`) và từ điểm cuối về trạm nhà; toạ độ theo mét,
 làm tròn 2 chữ số. Có ở phát lệnh kế hoạch, chuyến định kỳ, giao lại B1 và lệnh `RETURN` (`addStop` kèm `path`/`returnPath` từ điểm
 dừng cuối). Phát kế hoạch hoặc chuyến định kỳ có điểm không tới được (cạnh đang khoá) bị từ chối `MAP_NO_ROUTE`; B1 và `RETURN` khi đó
-gửi không có `path`, robot tự tìm đường. Tầng đang bảo trì không phát chuyến mới (`FLOOR_MAINTENANCE`, lịch định kỳ lỗi
+gửi không có `path`, robot tự tìm đường. Tầng đang bảo trì không lập kế hoạch và không phát chuyến mới (`FLOOR_MAINTENANCE`, lịch định kỳ lỗi
 `FLOOR_MAINTENANCE`). Bản đồ phát hành mới không được dời điểm đang có quá 0,05 m hay đổi kích thước tầng (`MAP_WORLD_MISMATCH`), nên
 toạ độ trong `path` luôn khớp world Webots.
 
@@ -217,7 +217,8 @@ Dạng tin, quy tắc và bảng xử lý: `contracts/mqtt.md` mục 2 tới 3. 
   lại mà vẫn chạy lệnh cũ → `CANCEL` mới và hàng còn trong ngăn được giao tay; không còn lệnh mà trong ngăn còn hàng (v1.4) cũng vậy. Chi
   tiết ở `incident-contract.md`.
 - Ngăn còn hàng của chuyến trước (v1.4): `state.compartments[].taskId` là việc cũ, robot không coi là đã lấy hàng của chuyến mới.
-- Robot kẹt (v1.4): tự thử lại một lần (`RECOVERED`), kẹt lại ở đúng chỗ đó thì giữ `OBSTACLE`; sau 3 lần thử của backend Operator chọn B1/B2.
+- Robot kẹt (v1.4): tự thử lại một lần (`RECOVERED`), kẹt lại ở đúng chỗ đó thì giữ `OBSTACLE`; sau 3 lần thử của backend Operator chọn B1/B2,
+  hoặc "Đường đã thông" → `RESUME` `by: OPERATOR`: robot chạy tiếp ngay, kể cả khi đang bị dừng khẩn.
 - Tạo và đóng sự cố theo event: `Api/Mqtt/RobotIncidentDetector`, bảng ở `contracts/mqtt.md` 2d. Mất kết nối và mất broker:
   `Api/Mqtt/RobotConnectionMonitor` (chạy mỗi 500 ms trong `RobotHeartbeatMonitorWorker`). Robot chưa báo lần nào từ khi backend chạy
   thì không tạo `DISCONNECTED`; mất broker thì một `BROKER_DOWN`, không tạo `DISCONNECTED` từng robot.

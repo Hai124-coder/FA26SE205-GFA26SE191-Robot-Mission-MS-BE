@@ -273,6 +273,40 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_operator_says_the_way_is_clear_and_the_robot_goes_on_with_its_cargo()
+    {
+        var (trip, _) = await StartedAsync();
+        Send(trip, "FAULTED", error: "OBSTACLE");
+        var alert = await OpenAsync("OBSTACLE");
+        // While the robot still tries by itself there is nothing to decide.
+        (await oper.PostAsync($"/incidents/{alert.AlertCode}/actions", new { action = "RESUME" })).IsProblem(409, "ACTION_NOT_ALLOWED");
+        foreach (var seconds in new[] { 9, 8, 8 }) await AdvanceAsync(seconds);
+        var before = await api.DbAsync(db => db.Missions.Where(value => value.TripId == trip.Id).OrderBy(value => value.MissionCode)
+            .Select(value => new { value.MissionCode, value.Status, value.OnboardSince }).ToListAsync());
+        var option = (await oper.GetAsync($"/incidents/{alert.AlertCode}")).Body!["decision"]!["options"]!.AsArray().Single(value => value!["action"]!.ToString() == "RESUME")!;
+        Assert.Equal(("Đường đã thông, cho robot chạy tiếp", false), (option["label"]!.ToString(), option["disabled"]!.GetValue<bool>()));
+
+        // Without a connection the command would be lost, so the incident stays open.
+        await ConnectAsync(false);
+        option = (await oper.GetAsync($"/incidents/{alert.AlertCode}")).Body!["decision"]!["options"]!.AsArray().Single(value => value!["action"]!.ToString() == "RESUME")!;
+        Assert.True(option["disabled"]!.GetValue<bool>());
+        (await oper.PostAsync($"/incidents/{alert.AlertCode}/actions", new { action = "RESUME" })).IsProblem(409, "ROBOTS_OFFLINE");
+        Assert.Equal(0, await CommandCountAsync("RESUME"));
+
+        await ConnectAsync(true);
+        Assert.Equal(200, (await oper.PostAsync($"/incidents/{alert.AlertCode}/actions", new { action = "RESUME" })).Status);
+        Assert.Equal("Operator xác nhận đã gỡ vật cản trên đường, MED-01 tiếp tục chuyến", (await ClosedAsync(alert.Id)).ResolutionNote);
+        var command = await api.DbAsync(db => db.RobotCommandOutbox.SingleAsync(value => value.CommandType == "RESUME"));
+        Assert.Contains("OPERATOR", command.PayloadJson);
+        Assert.Equal(RobotState.OnTrip, (await RobotAsync("MED-01")).State);
+        Assert.Equal(TripStatus.InProgress, await api.DbAsync(db => db.Trips.Where(value => value.Id == trip.Id).Select(value => value.Status).SingleAsync()));
+        Assert.Equal(before, await api.DbAsync(db => db.Missions.Where(value => value.TripId == trip.Id).OrderBy(value => value.MissionCode)
+            .Select(value => new { value.MissionCode, value.Status, value.OnboardSince }).ToListAsync()));
+
+        Task ConnectAsync(bool on) => api.DbAsync(db => db.Robots.Where(value => value.RobotCode == "MED-01").ExecuteUpdateAsync(set => set.SetProperty(value => value.IsConnected, on)));
+    }
+
+    [Fact]
     public async Task A_robot_waits_for_the_person_sent_to_it_even_when_the_way_is_clear_again()
     {
         var (trip, _) = await StartedAsync();

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Enums;
 using Xunit;
 
@@ -274,6 +275,11 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
             Assert.Equal("MAINTENANCE", (await admin.PostAsync("/floors/F2/maintenance", new { enabled = true })).Body!["operationMode"]!.ToString());
             Assert.Equal("MAINTENANCE", (await admin.GetAsync("/floors")).Body!["items"]!.AsArray().Single(item => item!["code"]!.ToString() == "F2")!["mode"]!.ToString());
             (await oper.PostAsync("/plans/current/release")).IsProblem(409, "FLOOR_MAINTENANCE", "Tầng đang bảo trì, chưa phát chuyến mới");
+            // No new plan either: the draft made before the maintenance stays as it is and no robot makes one by itself.
+            (await oper.PostAsync("/plans")).IsProblem(409, "FLOOR_MAINTENANCE", "Tầng đang bảo trì, chưa lập kế hoạch được. Nhiệm vụ vẫn nằm ở Hàng chờ.");
+            var robot = await api.DbAsync(db => db.Robots.Where(value => value.RobotCode == "MED-01").Select(value => value.Id).SingleAsync());
+            await api.ServiceAsync<IPlanCommandService, bool>(async service => { await service.AutoDraftAsync(robot); return true; });
+            Assert.Equal(1, await api.DbAsync(db => db.DispatchPlans.CountAsync()));
             await admin.PostAsync("/floors/F2/maintenance", new { enabled = false });
 
             var locked = await admin.PatchAsync($"/floors/F2/edges/{Uri.EscapeDataString("F2-ICU~J:F2-ICU")}", new { blocked = true, reason = "Sửa sàn" });

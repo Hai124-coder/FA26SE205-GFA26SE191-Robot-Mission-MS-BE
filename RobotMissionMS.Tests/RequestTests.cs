@@ -36,6 +36,46 @@ public sealed class RequestTests(ApiFixture api)
     }
 
     [Fact]
+    public async Task The_same_form_sent_again_makes_one_order_and_another_one_is_asked_about_first()
+    {
+        await api.ClearOperationsAsync();
+        var oper = await api.LoginAsync("Operator1");
+        Task<int> Orders() => api.DbAsync(db => db.Requests.CountAsync());
+        var form = Form("20");
+
+        // Three clicks on one form, at the same moment and again later: one order, everybody gets its code.
+        var clicks = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => oper.SendKeyedAsync("/requests", "form-1", form)));
+        Assert.All(clicks, reply => Assert.Equal(201, reply.Status));
+        var code = Assert.Single(clicks.Select(reply => reply.Text("requestCode")).Distinct())!;
+        Assert.Equal((201, code), await CodeAsync(oper.SendKeyedAsync("/requests", "form-1", form)));
+        Assert.Equal(1, await Orders());
+
+        // Another tab with the same goods is asked about; the Operator may confirm it, and only then there are two.
+        var asked = await oper.SendKeyedAsync("/requests", "form-2", form);
+        asked.IsProblem(409, "REQUEST_DUPLICATE");
+        Assert.Contains(code, asked.Text("detail"));
+        Assert.Equal(1, await Orders());
+        Assert.Equal(201, (await oper.SendKeyedAsync("/requests", "form-2", new { department = "F2-ICU", itemCode = "TH-NACL", quantity = "20", priority = "NORMAL", confirmDuplicate = true })).Status);
+        Assert.Equal(2, await Orders());
+
+        // Other goods, amounts or departments are never asked about, also under a key that was already used.
+        Assert.Equal(201, (await oper.SendKeyedAsync("/requests", "form-1", Form("19"))).Status);
+        Assert.Equal(201, (await oper.SendKeyedAsync("/requests", "form-3", Form("20", department: "F2-WARD-A"))).Status);
+        Assert.Equal(4, await Orders());
+
+        // Three tabs at the same moment: one order, two questions.
+        var tabs = await Task.WhenAll(Enumerable.Range(0, 3).Select(tab => oper.SendKeyedAsync("/requests", $"tab-{tab}", Form("7"))));
+        Assert.Equal([201, 409, 409], tabs.Select(reply => reply.Status).Order());
+        Assert.Equal(5, await Orders());
+
+        // Two minutes later the department may simply need it again.
+        await api.DbAsync(db => db.Missions.ExecuteUpdateAsync(set => set.SetProperty(mission => mission.CreatedAt, mission => mission.CreatedAt.AddMinutes(-3))));
+        Assert.Equal(201, (await oper.SendKeyedAsync("/requests", "form-4", form)).Status);
+
+        static async Task<(int, string?)> CodeAsync(Task<ApiReply> reply) => ((await reply).Status, (await reply).Text("requestCode"));
+    }
+
+    [Fact]
     public async Task Fifty_bottles_are_split_into_six_full_compartments_and_a_rest()
     {
         var oper = await api.LoginAsync("Operator1");

@@ -94,6 +94,26 @@ public sealed class RobotAdminTests(ApiFixture api) : IAsyncLifetime
         finally { await admin.PutAsync("/robot-types/MED_CART", MedCart); }
     }
 
+    [Theory]
+    [InlineData("F2")]
+    [InlineData("F3")]
+    public async Task A_robot_rests_only_in_the_room_its_type_works_from(string floor)
+    {
+        var code = "TST-" + Random.Shared.Next(100, 999);
+        foreach (var (type, own, room) in new[] { ("MED_CART", "CS-PH", "Phòng thuốc"), ("SUPPLY_CART", "CS-ST", "Kho vật tư"), ("WASTE_CART", "CS-WS", "Trạm rác") })
+            foreach (var other in new[] { "CS-PH", "CS-ST", "CS-WS", "CLEAN" }.Where(point => point != own))
+                (await admin.PostAsync("/robots", new { id = code, type, floor, home = $"{floor}-{other}" }))
+                    .IsProblem(400, "ROBOTS_HOME_INVALID", $"Chọn điểm “{room}” của tầng {floor}");
+
+        Assert.Equal(201, (await admin.PostAsync("/robots", new { id = code, type = "WASTE_CART", floor, home = $"{floor}-CS-WS" })).Status);
+        try
+        {
+            (await admin.PutAsync($"/robots/{code}", new { type = "WASTE_CART", floor, home = $"{floor}-CS-PH" })).IsProblem(400, "ROBOTS_HOME_INVALID");
+            (await admin.PutAsync($"/robots/{code}", new { type = "MED_CART", floor, home = $"{floor}-CS-WS" })).IsProblem(400, "ROBOTS_HOME_INVALID");
+        }
+        finally { Assert.Equal(204, (await admin.DeleteAsync($"/robots/{code}")).Status); }
+    }
+
     [Fact]
     public async Task A_new_robot_waits_for_its_first_connection_and_a_deleted_code_is_not_reused()
     {

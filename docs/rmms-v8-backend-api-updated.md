@@ -258,7 +258,7 @@ Màn SC-05 Robot (Admin), SC-14 Chi tiết robot, SC-13 Bản đồ trực tiế
 | GET | /robots/{id} | Tất cả | Chi tiết: trạng thái, từng ngăn (nhiệm vụ, cảm biến báo còn hàng hay trống), chuyến hiện tại, sự cố đang mở |
 | GET | /robots/{id}/history | Tất cả | Chuyến, sự cố, lần sạc trong khoảng thời gian from, to |
 | POST | /robots | Admin | Thêm robot: mã, loại, tầng, trạm nhà, ghi chú. Robot mới là INACTIVE, isConnected = false tới khi gửi trạng thái đầu tiên |
-| PUT | /robots/{id} | Admin | Sửa trạm nhà, ghi chú |
+| PUT | /robots/{id} | Admin | Sửa trạm nhà, ghi chú. Trạm phải nằm trong phòng của loại robot: thuốc ở Phòng thuốc, vật tư ở Kho vật tư, rác ở Trạm rác (400 `ROBOTS_HOME_INVALID`) |
 | DELETE | /robots/{id} | Admin | Cho robot ngừng hoạt động (xoá mềm, giữ lịch sử); từ chối nếu đang ON_TRIP |
 | POST | /robots/{id}/suspend | Operator, Admin | Tạm ngưng: robot làm nốt chuyến đang chạy rồi thành INACTIVE |
 | POST | /robots/{id}/resume | Operator, Admin | INACTIVE → AVAILABLE |
@@ -329,7 +329,7 @@ Màn SC-10 Tạo nhiệm vụ. Import đi theo 2 bước: tải lên để kiể
 | Method | Endpoint | Vai trò | Mô tả |
 | --- | --- | --- | --- |
 | POST | /requests/preview | Operator | Xem trước một đơn lẻ: khoa, mã hàng, số lượng → hợp lệ không, sẽ chia thành mấy ngăn, khối lượng hàng từng ngăn tính từ danh mục |
-| POST | /requests | Operator | Tạo đơn lẻ. Trả mã yêu cầu YC-xxxx và các nhiệm vụ đã tạo (PENDING) |
+| POST | /requests | Operator | Tạo đơn lẻ. Trả mã yêu cầu YC-xxxx và các nhiệm vụ đã tạo (PENDING). Header `Idempotency-Key`: gửi lại đúng form đó thì trả đơn cũ, không tạo thêm. Mã khác mà cùng khoa, món, số lượng với đơn trong 2 phút qua → 409 `REQUEST_DUPLICATE`, gửi lại kèm `confirmDuplicate: true` nếu cần thêm thật. Không gửi header thì mỗi lần gọi là một đơn mới |
 | GET | /requests/{requestCode} | Tất cả | Một yêu cầu và mọi nhiệm vụ tách từ nó |
 | GET | /imports/template | Operator | Tải file mẫu .xlsx “RMMS-YC v3” sinh từ danh mục hiện tại (sheet YeuCau, DanhMuc, _RMMS) |
 | POST | /imports | Operator | multipart/form-data, field file (.xlsx), tối đa 10 MiB. Đọc và kiểm tra từng dòng, lưu lô ở trạng thái DRAFT. File phải có sheet `YeuCau`, `DanhMuc`, `_RMMS`, metadata `maxRows = 600`, và 1–600 dòng có dữ liệu. Với Operator, dòng của khoa ở tầng khác bị loại, lý do “Operator tầng X nhập dòng này”. Mã yêu cầu được chuẩn hóa thành chữ hoa và dòng trùng trong file hoặc với mã đã có bị loại với `REQUEST_CODE_DUPLICATE`. Trả bảng dòng: hợp lệ không, lý do (C1, C3), cách chia ngăn; mẫu `RMMS-YC` cũ trả cảnh báo |
@@ -485,7 +485,7 @@ Nội dung gửi lên POST /incidents/{id}/actions:
 | HUMAN_DONE | Sau HUMAN | after: MAINTENANCE hoặc CHARGE (không cần cho A4) | Nhiệm vụ COMPLETED_BY_HUMAN, đóng sự cố |
 | REASSIGN | B1, chuyến định kỳ | targetRobotId (tuỳ chọn) | Giao cả chuyến cho robot cùng loại |
 | REQUEUE | B1 | — | Nhiệm vụ về hàng chờ ưu tiên cao (RESCHEDULED) |
-| RESUME | B4 | — | Đường đã thông, robot chạy tiếp |
+| RESUME | B3 (robot tự xử lý không được), B4 | — | Đường đã thông, robot giữ nguyên hàng và chạy tiếp chuyến. Robot mất kết nối: 409 ROBOTS_OFFLINE, sự cố vẫn mở |
 | WAIT_CONN | B5 | — | Chờ robot kết nối lại; kết nối lại thì tự đóng |
 | AS_FAULT | B4, B5, B6 | `cargo`, `received` khi `decision.cargoCheck` khác null | Coi như robot hỏng, tính lại đề xuất theo B1/B2. Robot mất mạng thì phải trả lời hàng đang ở đâu (`incident-contract.md`) |
 | BROKER_UP | E4 | — | Xác nhận broker chạy lại, kết nối lại các robot |

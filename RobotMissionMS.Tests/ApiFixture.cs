@@ -245,6 +245,8 @@ public sealed class ApiClient(HttpClient http)
     public Task<ApiReply> PostAsync(string path, object? body = null) => SendAsync(HttpMethod.Post, path, body);
     /// <summary>A write that names the version of the data it was made for (If-Match).</summary>
     public Task<ApiReply> SendIfMatchAsync(HttpMethod method, string path, string version, object? body = null) => SendAsync(method, path, body, version);
+    /// <summary>A form that names itself (Idempotency-Key), so that the same form sent again is recognised.</summary>
+    public Task<ApiReply> SendKeyedAsync(string path, string key, object body) => SendAsync(HttpMethod.Post, path, body, key: key);
     public Task<ApiReply> PutAsync(string path, object body) => SendAsync(HttpMethod.Put, path, body);
     public Task<ApiReply> PatchAsync(string path, object body) => SendAsync(HttpMethod.Patch, path, body);
     public Task<ApiReply> DeleteAsync(string path) => SendAsync(HttpMethod.Delete, path, null);
@@ -260,10 +262,11 @@ public sealed class ApiClient(HttpClient http)
         return await ReadAsync(response);
     }
 
-    private async Task<ApiReply> SendAsync(HttpMethod method, string path, object? body, string? ifMatch = null)
+    private async Task<ApiReply> SendAsync(HttpMethod method, string path, object? body, string? ifMatch = null, string? key = null)
     {
         using var request = new HttpRequestMessage(method, "/api/v1" + path);
         if (ifMatch is not null) request.Headers.TryAddWithoutValidation("If-Match", $"\"{ifMatch}\"");
+        if (key is not null) request.Headers.Add("Idempotency-Key", key);
         if (body is not null) request.Content = JsonContent.Create(body);
         using var response = await http.SendAsync(request);
         return await ReadAsync(response);
