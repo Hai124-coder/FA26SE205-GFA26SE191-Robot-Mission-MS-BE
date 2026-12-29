@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Trips.Services;
 using RobotMissionMS.DataAccess.Entities;
 using Xunit;
@@ -89,6 +90,59 @@ public sealed class TaskHistoryTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(1, Count((await oper.GetAsync($"/tasks?view=history&q={code}")).Body!, "all"));
         Assert.Equal(0, Count((await oper.GetAsync("/tasks?view=history&from=2020-01-01&to=2020-01-02")).Body!, "all"));
         (await oper.GetAsync("/tasks?view=history&from=2026-12-06&to=2026-12-01")).IsProblem(400, "VALIDATION");
+    }
+
+    [Fact]
+    public async Task A_row_of_another_day_carries_its_date_and_is_found_by_the_day_filter()
+    {
+        var code = await AddAsync();
+        var trip = await ReleaseAsync();
+        await ApplyAsync(trip, TripExecutionEventType.PickupCompleted, 1);
+        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 1);
+        await ApplyAsync(trip, TripExecutionEventType.Arrived, 2);
+        await ApplyAsync(trip, TripExecutionEventType.CompartmentEmpty, 2, trip.Missions.Single().Id);
+        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 2);
+        await ApplyAsync(trip, TripExecutionEventType.Completed);
+        var ofToday = await AddAsync();
+        Assert.Equal(200, (await oper.PostAsync($"/tasks/{ofToday}/cancel", new { reason = "Khoa báo không cần nữa" })).Status);
+        await api.DbAsync(async db =>
+        {
+            await db.Missions.Where(value => value.MissionCode == code).ExecuteUpdateAsync(set => set
+                .SetProperty(value => value.CreatedAt, value => value.CreatedAt.AddDays(-1)).SetProperty(value => value.CompletedAt, value => value.CompletedAt!.Value.AddDays(-1)));
+            await db.Trips.Where(value => value.Id == trip.Id).ExecuteUpdateAsync(set => set.SetProperty(value => value.CreatedAt, value => value.CreatedAt.AddDays(-1))
+                .SetProperty(value => value.DispatchedAt, value => value.DispatchedAt!.Value.AddDays(-1)).SetProperty(value => value.CompletedAt, value => value.CompletedAt!.Value.AddDays(-1)));
+            await db.ActivityLogs.Where(value => value.TargetObject == $"Trip:{trip.Id:D}").ExecuteUpdateAsync(set => set.SetProperty(value => value.Timestamp, value => value.Timestamp.AddDays(-1)));
+        });
+        var yesterday = VietnamTime.Local(DateTime.UtcNow.AddDays(-1));
+        var dated = $"^{yesterday:dd'/'MM} [0-2][0-9]:[0-5][0-9]$";
+        const string clock = "^[0-2][0-9]:[0-5][0-9]$";
+
+        Assert.Equal(ofToday, Assert.Single((await oper.GetAsync("/tasks?view=history")).Body!["items"]!.AsArray())!["id"]!.ToString());
+        var row = Assert.Single((await oper.GetAsync($"/tasks?view=history&from={yesterday:yyyy-MM-dd}&to={yesterday:yyyy-MM-dd}")).Body!["items"]!.AsArray())!;
+        Assert.Equal(code, row["id"]!.ToString());
+        Assert.Matches(dated, row["createdAt"]!.ToString());
+        Assert.Matches(dated, row["doneAt"]!.ToString());
+        Assert.Equal(1, Count((await oper.GetAsync($"/tasks?view=history&from={yesterday:yyyy-MM-dd}&q={code}")).Body!, "all"));
+        Assert.Matches(dated, (await oper.GetAsync($"/tasks/{code}/timeline")).Body!["items"]![0]!["t"]!.ToString());
+
+        var ended = Assert.Single((await oper.GetAsync("/trips")).Body!["finished"]!.AsArray())!;
+        Assert.Matches(dated, ended["start"]!.ToString());
+        Assert.Matches(dated, ended["end"]!.ToString());
+        var log = (await (await api.LoginAsync("Supervisor1")).GetAsync("/logs")).Body!["items"]!.AsArray();
+        Assert.Contains(log, line => System.Text.RegularExpressions.Regex.IsMatch(line!["t"]!.ToString(), dated));
+        Assert.Matches(clock, log[0]!["t"]!.ToString());
+    }
+
+    [Fact]
+    public async Task The_log_says_why_a_mission_was_cancelled()
+    {
+        var (first, second) = (await AddAsync(), await AddAsync());
+        Assert.Equal(200, (await oper.PostAsync($"/tasks/{first}/cancel", new { reason = "Khoa báo không cần nữa" })).Status);
+        Assert.Equal(200, (await oper.PostAsync($"/tasks/{second}/cancel", new { reason = new string('a', 1000) })).Status); // as long as the column of the log
+        var lines = (await (await api.LoginAsync("Supervisor1")).GetAsync("/logs?act=Huỷ nhiệm vụ")).Body!["items"]!.AsArray().Select(line => line!["obj"]!.ToString()).ToList();
+        Assert.Equal(2, lines.Count);
+        Assert.StartsWith($"Operator huỷ {second}: aaa", lines[0]);
+        Assert.Equal($"Operator huỷ {first}: Khoa báo không cần nữa", lines[1]);
     }
 
     [Fact]

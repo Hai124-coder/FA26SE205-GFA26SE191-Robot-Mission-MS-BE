@@ -25,7 +25,7 @@ public sealed class IncidentsController(IIncidentCommandService commands, IIncid
     public async Task<IActionResult> List([FromQuery] string? filter, CancellationToken cancellationToken)
     {
         if (OperatorWithoutFloor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
-        return Ok((await incidents.GetIncidentsAsync(filter, OperatorFloor, cancellationToken)).ToFrontend());
+        return Ok((await incidents.GetIncidentsAsync(filter, OperatorFloor, cancellationToken)).ToFrontend(clock.GetUtcNow().UtcDateTime));
     }
 
     [HttpGet("stats")]

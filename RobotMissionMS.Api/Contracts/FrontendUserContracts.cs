@@ -1,3 +1,4 @@
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Users.DTOs;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -51,10 +52,10 @@ public static class FrontendUserContractMapper
     }
 
     /// <summary>Expects User, User.Role and User.Zone to be loaded.</summary>
-    public static FrontendResetRequest ToFrontend(this PasswordResetRequest request) => new(
+    public static FrontendResetRequest ToFrontend(this PasswordResetRequest request, DateTime now) => new(
         request.RequestCode, request.User.Username, request.User.FullName, request.User.Role.Name,
         request.User.Role.Name == "OPERATOR" ? ShortFloorName(request.User.Zone?.Name) : null,
-        request.Note ?? string.Empty, Local(request.RequestedAt).ToString("HH':'mm"), request.Status switch
+        request.Note ?? string.Empty, VietnamTime.When(request.RequestedAt, now), request.Status switch
         {
             PasswordResetRequestStatus.Open => "OPEN",
             PasswordResetRequestStatus.Done => "DONE",

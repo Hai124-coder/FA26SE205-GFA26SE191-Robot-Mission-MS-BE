@@ -10,6 +10,17 @@ public static partial class VietnamTime
     public static DateTimeOffset Local(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToOffset(Offset);
     public static string Clock(DateTime utc) => Local(utc).ToString("HH':'mm");
 
+    /// <summary>"14:03" for a moment of today, "28/12 14:03" for one of another day: a row always tells its day.</summary>
+    public static string When(DateTime utc, DateTime nowUtc, bool seconds = false)
+    {
+        var at = Local(utc);
+        return (at.Date == Local(nowUtc).Date ? string.Empty : at.ToString("dd'/'MM' '")) + at.ToString(seconds ? "HH':'mm':'ss" : "HH':'mm");
+    }
+
+    /// <summary>"17:00" for a deadline of today, "08:00 sáng mai" for tomorrow (<see cref="NextDeadline"/> only gives mornings), "28/12 17:00" for another day.</summary>
+    public static string Due(DateTime utc, DateTime nowUtc) =>
+        Local(utc).Date == Local(nowUtc).Date.AddDays(1) ? $"{Clock(utc)} sáng mai" : When(utc, nowUtc);
+
     /// <summary>UTC instant of the start of the local day that contains the given instant.</summary>
     public static DateTime StartOfDay(DateTime utc) => DateTime.SpecifyKind(Local(utc).Date - Offset, DateTimeKind.Utc);
 

@@ -25,13 +25,14 @@ public interface IImportService
     /// <param name="includeImported">Rows an earlier file has created already: true creates them again, false leaves them out, null refuses the commit so that the operator is asked.</param>
     Task<ImportCommit> CommitAsync(string code, Guid userId, string floor, bool? includeImported = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ImportHistoryItem>> ListAsync(string? floor, DateOnly? date, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<InboxFile>> ListHospitalFilesAsync(CancellationToken cancellationToken = default);
+    /// <param name="floor">Only files with rows for this floor, and files no floor can be told from.</param>
+    Task<IReadOnlyList<InboxFile>> ListHospitalFilesAsync(string? floor, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Drafts keep what was typed; every read checks the rows again because a deadline may have passed in the meantime.</summary>
 public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser parser, IRequestCatalogRepository catalog, MissionWriter writer,
     TimeProvider clock, IPlanCommandService plans, IMissionRealtimePublisher missionRealtime, IActivityRealtimePublisher activityRealtime,
-    IOperationsRealtimePublisher realtime) : IImportService
+    IOperationsRealtimePublisher realtime, HospitalFileFloors fileFloors) : IImportService
 {
     public const long MaximumUploadBytes = 10 * 1024 * 1024;
 
@@ -149,7 +150,7 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
         foreach (var (entity, row) in batch.BatchRows.Join(rows, entity => entity.RowNo, row => row.Input.RowNo, (entity, row) => (entity, row)))
         {
             SetResult(entity, row, now);
-            if (row.IsValid && includeImported != true && imported.TryGetValue(row.Input.RowNo, out var before)) SetSkipped(entity, before);
+            if (row.IsValid && includeImported != true && imported.TryGetValue(row.Input.RowNo, out var before)) SetSkipped(entity, before, now);
         }
         SetTotals(batch, rows.Count, created);
         var skipped = rows.Count(row => row.IsValid) - created.Count;
@@ -164,7 +165,7 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
 
         await missionRealtime.PublishQueueChangedAsync(floor, await db.CountWaitingAsync(zoneId, cancellationToken), cancellationToken);
         await activityRealtime.PublishAsync(floor, new ActivityRealtimeEvent(now, "IMPORT_COMMITTED", target, userId), cancellationToken);
-        // The inbox is shared by every floor.
+        // A file can have rows for more than one floor.
         if (batch.HospitalFileId is not null) await realtime.PublishAsync("import.received", null, new { }, cancellationToken);
         return new ImportCommit(batch.BatchCode, batch.FileName ?? string.Empty, created.Count, skipped, rows.Count - created.Count - skipped, missions.Count);
     }
@@ -183,14 +184,16 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
     }
 
     /// <summary>Files of today, and older files nobody has imported yet.</summary>
-    public async Task<IReadOnlyList<InboxFile>> ListHospitalFilesAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<InboxFile>> ListHospitalFilesAsync(string? floor, CancellationToken cancellationToken = default)
     {
         var now = Now;
         var today = VietnamTime.StartOfDay(now);
-        return await db.HospitalFiles.AsNoTracking().Where(file => file.ReceivedAt <= now && (file.ReceivedAt >= today || file.ImportedBatchId == null))
+        var files = await db.HospitalFiles.AsNoTracking().Where(file => file.ReceivedAt <= now && (file.ReceivedAt >= today || file.ImportedBatchId == null))
             .OrderByDescending(file => file.ReceivedAt).ThenByDescending(file => file.FileCode)
-            .Select(file => new InboxFile(file.FileCode, file.FileName, file.SenderName, file.ReceivedAt, file.RowCount, file.ImportedBatchId != null))
+            .Select(file => new { file.Id, Row = new InboxFile(file.FileCode, file.FileName, file.SenderName, file.ReceivedAt, file.RowCount, file.ImportedBatchId != null) })
             .ToListAsync(cancellationToken);
+        var floors = await fileFloors.OfAsync(db, files.Select(file => file.Id).ToList(), cancellationToken);
+        return files.Where(file => floor is null || !floors.Contains(file.Id) || floors[file.Id].Contains(floor)).Select(file => file.Row).ToList();
     }
 
     private async Task MarkImportedAsync(Guid fileId, Guid batchId, Guid userId, DateTime now, CancellationToken cancellationToken)
@@ -259,11 +262,11 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
     }
 
     /// <summary>A good row that is not created again must not count as imported from this file later.</summary>
-    private static void SetSkipped(BatchRow entity, ImportedRow before)
+    private static void SetSkipped(BatchRow entity, ImportedRow before, DateTime now)
     {
         entity.IsValid = false;
         entity.ErrorCode = "ALREADY_IMPORTED";
-        entity.ErrorMessage = $"Đã nhập lúc {VietnamTime.Clock(before.At)} từ {before.FileName}, không tạo lại";
+        entity.ErrorMessage = $"Đã nhập lúc {VietnamTime.When(before.At, now)} từ {before.FileName}, không tạo lại";
         entity.SplitQuantities = "[]";
         entity.MissionsToCreate = 0;
     }

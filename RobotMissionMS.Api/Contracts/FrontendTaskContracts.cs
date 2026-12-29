@@ -18,7 +18,7 @@ public sealed record FrontendTaskResponse(FrontendTask Task);
 public sealed record FrontendTaskMutation(FrontendTask Task, bool Changed);
 public sealed record FrontendTask(string Id, string? RequestCode, int Part, int Parts, string Type, string TypeName,
     string? ItemCode, string ItemText, int? Quantity, string? Unit, int? CapPerSlot, decimal WeightKg, string Note,
-    string UserNote, string? Department, string? DepartmentName, string Floor, string Priority, string? Deadline,
+    string UserNote, string? Department, string? DepartmentName, string Floor, string Priority, string? Deadline, string? DeadlineText,
     bool Late, long WaitedSeconds, FrontendScore? Score, string Status, string StatusLabel, string StatusTone,
     string? RobotId, int? Slot, string FailReason, int FailCount, bool Onboard, IReadOnlyList<string> Actions);
 public sealed record FrontendScore(int Level, int Deadline, int Wait, int Requeue, int Total);
@@ -27,7 +27,7 @@ public sealed record FrontendTasksResponse(IReadOnlyList<FrontendTask> Items, in
 /// <summary>SC-19: tabs of pgMHist with their counts and the rows of the chosen tab.</summary>
 public sealed record FrontendTaskHistory(string Tab, IReadOnlyList<FrontendQueueFilter> Tabs, IReadOnlyList<FrontendHistoryTask> Items);
 public sealed record FrontendHistoryTask(string Id, string? RequestCode, int Part, int Parts, string Type, string TypeName, string ItemText,
-    string UserNote, string? Department, string? DepartmentName, string Floor, string Priority, string? Deadline, string Status, string StatusLabel,
+    string UserNote, string? Department, string? DepartmentName, string Floor, string Priority, string? Deadline, string? DeadlineText, string Status, string StatusLabel,
     string StatusTone, string? RobotId, int? Slot, int FailCount, string CreatedAt, string? DoneAt, string? PickupName, string CancelReason, string FailReason);
 public sealed record FrontendTimeline(IReadOnlyList<FrontendTimelineItem> Items);
 public sealed record FrontendTimelineItem(string T, string Text, string Detail);
@@ -58,11 +58,11 @@ public static class FrontendTaskContractMapper
         return new FrontendTask(task.MissionCode, task.RequestCode, task.PartNo, task.PartCount, task.MissionType, task.MissionTypeName, task.ItemCode,
             item ?? (note.Length > 0 ? note : task.MissionTypeName), task.Quantity, task.Unit, task.MaxQtyPerSlot, task.WeightKg ?? 0,
             item is null ? note : note.Length > 0 ? $"{item} · {note}" : item, item is null ? string.Empty : note, task.Department, task.DepartmentName, task.Floor,
-            task.Priority, task.DeadlineAt is { } deadline ? VietnamTime.Clock(deadline) : null, task.IsLate, task.WaitedSeconds, ToFrontend(task.Score),
+            task.Priority, task.DeadlineAt is { } deadline ? VietnamTime.Clock(deadline) : null, task.DeadlineText, task.IsLate, task.WaitedSeconds, ToFrontend(task.Score),
             task.Status, label, tone, task.RobotCode, task.SlotNo, task.FailNote ?? string.Empty, task.FailCount, task.IsOnboard, task.Actions);
     }
 
-    public static FrontendTaskHistory ToFrontend(this IReadOnlyList<TaskHistoryItem> history, string? tab)
+    public static FrontendTaskHistory ToFrontend(this IReadOnlyList<TaskHistoryItem> history, string? tab, DateTime now)
     {
         var tabs = new List<(string Key, string Label, Func<TaskHistoryItem, bool> Match)>
         {
@@ -73,21 +73,21 @@ public static class FrontendTaskContractMapper
         };
         var selected = tabs.FirstOrDefault(value => value.Key == tab, tabs[0]);
         return new FrontendTaskHistory(selected.Key, tabs.Select(value => new FrontendQueueFilter(value.Key, value.Label, history.Count(value.Match))).ToList(),
-            history.Where(selected.Match).Select(ToFrontend).ToList());
+            history.Where(selected.Match).Select(item => ToFrontend(item, now)).ToList());
     }
 
-    private static FrontendHistoryTask ToFrontend(TaskHistoryItem item)
+    private static FrontendHistoryTask ToFrontend(TaskHistoryItem item, DateTime now)
     {
         var task = item.Task.ToFrontend();
         var waiting = task.Status is "PENDING" or "RESCHEDULED";
         return new FrontendHistoryTask(task.Id, task.RequestCode, task.Part, task.Parts, task.Type, task.TypeName, task.ItemText, task.UserNote, task.Department,
-            task.DepartmentName, task.Floor, task.Priority, task.Deadline, task.Status, task.StatusLabel, task.StatusTone, task.RobotId, task.Slot, task.FailCount,
-            VietnamTime.Clock(item.CreatedAt), item.DoneAt is { } done && !waiting ? VietnamTime.Clock(done) : null, item.PickupName,
+            task.DepartmentName, task.Floor, task.Priority, task.Deadline, task.DeadlineText, task.Status, task.StatusLabel, task.StatusTone, task.RobotId, task.Slot, task.FailCount,
+            VietnamTime.When(item.CreatedAt, now), item.DoneAt is { } done && !waiting ? VietnamTime.When(done, now) : null, item.PickupName,
             item.CancelReason ?? string.Empty, item.LastFailNote ?? string.Empty);
     }
 
     /// <summary>The sentences of mTimeline.</summary>
-    public static FrontendTimeline ToFrontend(this IReadOnlyList<TaskTimelineEvent> events) => new(events.Select(item =>
+    public static FrontendTimeline ToFrontend(this IReadOnlyList<TaskTimelineEvent> events, DateTime now) => new(events.Select(item =>
     {
         var (text, detail) = item.Event switch
         {
@@ -103,7 +103,7 @@ public static class FrontendTaskContractMapper
             "CANCELLED" => ("Huỷ (CANCELLED)", item.Detail),
             _ => ("Hoàn thành (COMPLETED)", null)
         };
-        return new FrontendTimelineItem(VietnamTime.Clock(item.At), text, detail ?? string.Empty);
+        return new FrontendTimelineItem(VietnamTime.When(item.At, now), text, detail ?? string.Empty);
     }).ToList());
 
     private static FrontendScore? ToFrontend(QueueScore? score) =>

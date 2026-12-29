@@ -426,7 +426,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         if (found.Count == 0) return IncidentCommandError.AssigneeRequired;
         var user = found.FirstOrDefault(value => alert.ZoneId is null || value.ZoneId == alert.ZoneId);
         if (user is null) return IncidentCommandError.AssigneeOtherFloor;
-        var mode = HumanMode(alert);
+        // Emptied by the department since the incident was raised: somebody still has to look after the robot.
+        var mode = alert.CargoState is IncidentCargoState.Onboard or IncidentCargoState.Pickup && item.Remaining.Count == 0 ? "none" : HumanMode(alert);
         (alert.AssignedToUserId, alert.AssignedToName, alert.AssignedAt) = (user.Id, user.FullName, work.Now);
         foreach (var mission in item.Remaining.Where(value => value.Status == MissionStatus.Assigned)) Move(mission, MissionStatus.InProgress, work, $"{alert.AlertCode}: {user.FullName} giao tay");
         var doing = mode switch
@@ -434,6 +435,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             "deliver" => "tới chỗ robot, lấy hàng trong robot và giao các điểm còn lại bằng tay",
             "pickup" => "tới điểm lấy hàng, lấy hàng và giao tay",
             "fix" => "gọi khoa xác nhận rồi mang hàng bị lấy nhầm giao bù cho đúng khoa",
+            "none" => "tới kiểm tra robot, không còn hàng phải giao tay",
             _ => "tới làm nốt các điểm còn lại của chuyến định kỳ"
         };
         Note(alert, IncidentTimelineEventType.ActionRequested, $"{work.Who} cử {user.FullName} {doing}", work, action: IncidentAction.Human, fromPhase: IncidentPhase.Decide, toPhase: IncidentPhase.Human,
@@ -441,7 +443,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         alert.Phase = IncidentPhase.Human;
         // It stopped on its own at an obstacle: it must not drive off when the way is clear while somebody walks up to it.
         if (item.Robot is { } robot && IncidentRules.SelfTypes.Contains(alert.AlertType)) Halt(robot, work);
-        Audit(work, alert, "INCIDENT_HUMAN_SENT");
+        Audit(work, alert, "INCIDENT_HUMAN_SENT", text: $"{alert.AlertCode}{(item.Robot is { } at ? $" · {at.RobotCode}" : string.Empty)}: cử {user.FullName} {doing}");
         work.Toast($"Đã cử {user.FullName} tới xử lý {alert.AlertCode}");
         return null;
     }
@@ -474,7 +476,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var done = count == 0 ? $"{name} đã kiểm tra {robot?.RobotCode}, không còn hàng phải giao tay"
             : $"{name} đã {(route ? "làm nốt chuyến định kỳ" : $"giao tay {count} điểm")} (COMPLETED_BY_HUMAN), thu hồi hàng còn sót trong {robot?.RobotCode}";
         var text = $"{done}; {robot?.RobotCode} {(charge ? "về sạc" : "chuyển sang bảo trì")}";
-        Note(alert, IncidentTimelineEventType.ActionRequested, $"{work.Who} xác nhận đã giao tay xong; robot {(charge ? "về sạc" : "chuyển sang bảo trì")}", work, action: IncidentAction.HumanDone,
+        var confirmed = count == 0 ? "đã kiểm tra, không còn hàng phải giao" : route ? "đã làm nốt các điểm còn lại" : "đã giao tay xong";
+        Note(alert, IncidentTimelineEventType.ActionRequested, $"{work.Who} xác nhận {confirmed}; robot {(charge ? "về sạc" : "chuyển sang bảo trì")}", work, action: IncidentAction.HumanDone,
             fromPhase: IncidentPhase.Human, toPhase: IncidentPhase.Done, payload: JsonSerializer.Serialize(new { after = DatabaseNames.Of(after) }));
         CutTrip(item, work);
         await AfterAsync(item, work, charge, ct);
@@ -1026,8 +1029,11 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         db.AlertTimelineEntries.Add(entry);
     }
 
-    private static void Audit(Work work, Alert alert, string action, bool system = false) =>
-        work.Audits.Add(new ActivityLog { UserId = system ? null : work.ActorId, Timestamp = work.Now, Action = action, TargetObject = $"Alert:{alert.AlertCode}", ZoneId = alert.ZoneId });
+    private static void Audit(Work work, Alert alert, string action, bool system = false, string? text = null) =>
+        work.Audits.Add(new ActivityLog
+        {
+            UserId = system ? null : work.ActorId, Timestamp = work.Now, Action = action, TargetObject = $"Alert:{alert.AlertCode}", ZoneId = alert.ZoneId, DisplayText = text
+        });
 
     private async Task<Work> StartAsync(Guid? actorId, CancellationToken ct)
     {

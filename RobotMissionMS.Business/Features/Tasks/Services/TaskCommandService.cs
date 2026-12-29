@@ -74,7 +74,10 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         var now = clock.GetUtcNow().UtcDateTime;
         var reason = ClientText.Clean(request.Reason) is { Length: > 0 } text ? ClientText.Limit(text, MaxReasonLength) : "Không ghi lý do";
         AddHistory(mission, MissionStatus.Cancelled, userId, reason, now);
-        db.ActivityLogs.Add(Log("TASK_CANCELLED", mission, userId, now));
+        var log = Log("TASK_CANCELLED", mission, userId, now);
+        log.EventKind = "info";
+        log.DisplayText = ClientText.Limit($"Operator huỷ {mission.MissionCode}: {reason}", MaxReasonLength); // the column is as long as a reason
+        db.ActivityLogs.Add(log);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         await plans.RefreshDraftAsync(userId, floor, "Lập lại vì có nhiệm vụ bị huỷ", mission.Id, cancellationToken);

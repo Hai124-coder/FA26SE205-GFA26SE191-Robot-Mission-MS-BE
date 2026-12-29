@@ -242,7 +242,7 @@ public sealed class ScheduleAndCommandTests(ApiFixture api) : IAsyncLifetime
         });
         Assert.Empty((await oper.GetAsync("/hospital-files")).Body!["items"]!.AsArray());
         var worker = new HospitalFileArrivalWorker(api.Services.GetRequiredService<IServiceScopeFactory>(), api.Services.GetRequiredService<IOperationsRealtimePublisher>(),
-            api.Services.GetRequiredService<IToastPublisher>(), api.Clock, NullLogger<HospitalFileArrivalWorker>.Instance);
+            api.Services.GetRequiredService<IToastPublisher>(), api.Clock, api.Services.GetRequiredService<HospitalFileFloors>(), NullLogger<HospitalFileArrivalWorker>.Instance);
         await using var hub = api.Hub(oper.AccessToken);
         var events = new ConcurrentQueue<string>();
         hub.On<JsonElement>("import.received", item => events.Enqueue(item.GetProperty("data").GetProperty("fileName").GetString()!));
@@ -256,6 +256,35 @@ public sealed class ScheduleAndCommandTests(ApiFixture api) : IAsyncLifetime
         await WaitAsync(() => events.Count >= 2);
         await Task.Delay(300);
         Assert.Equal(["yeu-cau.xlsx", "Bệnh viện gửi file mới: yeu-cau.xlsx (Khoa Dược, 4 dòng)"], events);
+    }
+
+    [Fact]
+    public async Task Only_the_floor_a_hospital_file_is_for_is_told()
+    {
+        var third = await api.DbAsync(db => db.Locations.Where(location => location.Zone.Code == "F3" && location.Kind == LocationKind.Dept && location.IsActive).Select(location => location.Code).FirstAsync());
+        var content = ImportTests.Book(["", third, "TH-NACL", 5, "Thường", "", ""]);
+        await api.DbAsync(async db =>
+        {
+            db.HospitalFiles.Add(new HospitalFile { Id = Guid.NewGuid(), FileName = "tang-3.xlsx", SenderName = "Khoa Dược", Content = content, SizeBytes = content.Length, ContentType = "application/octet-stream", RowCount = 1, ReceivedAt = DateTime.UtcNow.AddSeconds(30) });
+            await db.SaveChangesAsync();
+        });
+        var worker = new HospitalFileArrivalWorker(api.Services.GetRequiredService<IServiceScopeFactory>(), api.Services.GetRequiredService<IOperationsRealtimePublisher>(),
+            api.Services.GetRequiredService<IToastPublisher>(), api.Clock, api.Services.GetRequiredService<HospitalFileFloors>(), NullLogger<HospitalFileArrivalWorker>.Instance);
+        var heard = new ConcurrentQueue<string>();
+        await using var second = api.Hub(oper.AccessToken);
+        await using var upstairs = api.Hub((await api.LoginAsync("Operator2")).AccessToken);
+        foreach (var (hub, floor) in new[] { (second, "F2"), (upstairs, "F3") })
+        {
+            hub.On<JsonElement>("toast", item => heard.Enqueue($"{floor}: {item.GetProperty("data").GetProperty("message").GetString()}"));
+            hub.On<JsonElement>("import.received", _ => heard.Enqueue($"{floor}: import.received"));
+            await hub.StartAsync();
+            await hub.InvokeAsync("JoinFloor", floor);
+        }
+        api.Clock.Offset += TimeSpan.FromMinutes(1);
+        await worker.RunOnceAsync(default);
+        await WaitAsync(() => heard.Count >= 2);
+        await Task.Delay(300);
+        Assert.Equal(["F3: import.received", "F3: Bệnh viện gửi file mới: tang-3.xlsx (Khoa Dược, 1 dòng)"], heard);
     }
 
     // ---------- Helpers ----------

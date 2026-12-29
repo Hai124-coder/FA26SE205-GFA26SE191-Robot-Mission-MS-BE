@@ -7,7 +7,12 @@ namespace RobotMissionMS.Business.Features.Trips.Services;
 /// <summary>Sentences of the operation feed, same words as emit() in engine.js.</summary>
 internal static class TripEvents
 {
+    public const string StopsCompleted = "TRIP_STOPS_COMPLETED";
     private static readonly CultureInfo Vietnamese = CultureInfo.GetCultureInfo("vi-VN");
+
+    /// <summary>What the people on duty are told when the last stop is done: how many missions were delivered, not only that the robot is free.</summary>
+    public static string Finished(Trip trip) =>
+        $"{trip.Robot.RobotCode} xong chuyến {trip.TripCode}: giao được {trip.Missions.Count(mission => mission.Status is MissionStatus.Completed or MissionStatus.CompletedByHuman)}/{trip.Missions.Count} đơn, đang về trạm";
 
     public static string NoRecipient(Trip trip, Mission mission, DateTime at)
     {
@@ -52,10 +57,10 @@ internal static class TripEvents
                     yield return Event("MISSION_CARGO_RETURNED", "warn", $"{robot} đã trả {handed.Count} ngăn về {stop.Location.Name} ({string.Join(", ", handed.Select(value => value.MissionCode))}). "
                         + "Operator chọn giao lại hoặc huỷ ở Hàng chờ (A1).");
                 if (trip.TripStops.All(value => value.Status is TripStopStatus.Done or TripStopStatus.Skipped))
-                    yield return Event("TRIP_STOPS_COMPLETED", "info", $"{robot} xong chuyến {trip.TripCode}, quay về trạm");
+                    yield return Event(StopsCompleted, "info", $"{robot} xong chuyến {trip.TripCode}, quay về trạm");
                 break;
             case TripExecutionEventType.StopCompleted when trip.Kind is TripKind.Delivery or TripKind.Reassign && trip.TripStops.All(value => value.Status is TripStopStatus.Done or TripStopStatus.Skipped):
-                yield return Event("TRIP_STOPS_COMPLETED", "info", $"{robot} xong chuyến {trip.TripCode}, quay về trạm");
+                yield return Event(StopsCompleted, "info", $"{robot} xong chuyến {trip.TripCode}, quay về trạm");
                 break;
             case TripExecutionEventType.Completed:
                 var returned = onboard.Where(value => value.ReturnedAt == at).ToList();

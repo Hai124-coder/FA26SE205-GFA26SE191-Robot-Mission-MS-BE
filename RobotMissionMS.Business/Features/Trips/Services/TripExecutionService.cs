@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
@@ -12,7 +13,8 @@ using RobotMissionMS.DataAccess.Persistence;
 namespace RobotMissionMS.Business.Features.Trips.Services;
 
 public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtimePublisher? realtime = null, IMissionRealtimePublisher? missionRealtime = null,
-    IActivityRealtimePublisher? activityRealtime = null, IPlanCommandService? plans = null, IChargingSessionService? charging = null) : ITripExecutionService
+    IActivityRealtimePublisher? activityRealtime = null, IPlanCommandService? plans = null, IChargingSessionService? charging = null,
+    IToastPublisher? toasts = null) : ITripExecutionService
 {
     /// <summary>How long the robot waits at the pickup for the cargo to be taken back before it goes home anyway.</summary>
     public const int ReturnWaitSeconds = 60;
@@ -56,10 +58,11 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
             .Where(entry => entry.Property(value => value.Status).IsModified)
             .Select(entry => new MissionRealtimeUpdate(entry.Entity.Id, DatabaseName(entry.Entity.Status), trip.RobotId, entry.Entity.SlotNo, MissionReason(input.Type)))
             .ToList();
+        var events = stateChanged ? TripEvents.Describe(input, trip, at, arrivedBefore, onboard).ToList() : [];
         if (stateChanged)
         {
             AddActivity(input, trip, at);
-            foreach (var log in TripEvents.Describe(input, trip, at, arrivedBefore, onboard)) db.ActivityLogs.Add(log);
+            db.ActivityLogs.AddRange(events);
         }
         await db.SaveChangesAsync(cancellationToken);
         // Back at the station below 95 % the robot charges at once: CHARGING in the same transaction, so nothing is planned for it meanwhile.
@@ -73,6 +76,8 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
         var activity = Activity(input, trip, at);
         if (stateChanged && transaction is not null && activityRealtime is not null)
             await activityRealtime.PublishAsync(trip.Zone.Code, activity ?? new ActivityRealtimeEvent(at, $"TRIP_{DatabaseName(input.Type)}", $"Trip:{trip.Id:D}", null), cancellationToken);
+        if (transaction is not null && toasts is not null && events.Any(log => log.Action == TripEvents.StopsCompleted))
+            await toasts.ToastAsync(trip.Zone.Code, TripEvents.Finished(trip), screen: "SC-17", cancellationToken: cancellationToken);
         if (transaction is not null && plans is not null && previousTripStatus != TripStatus.Completed && trip.Status == TripStatus.Completed && trip.Robot.State == RobotState.Available)
             await plans.AutoDraftAsync(trip.RobotId, cancellationToken);
         return result;

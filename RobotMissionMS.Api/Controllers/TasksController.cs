@@ -13,10 +13,11 @@ namespace RobotMissionMS.Api.Controllers;
 [ApiController]
 [Route("api/v1/tasks")]
 [Authorize(Policy = AuthPolicies.OperationsRead)]
-public sealed class TasksController(ITaskReadService tasks, ITaskCommandService commands) : ControllerBase
+public sealed class TasksController(ITaskReadService tasks, ITaskCommandService commands, TimeProvider clock) : ControllerBase
 {
     private Guid ActorId => Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
     private string? OperatorFloor => User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;
+    private DateTime Now => clock.GetUtcNow().UtcDateTime;
     private bool OperatorWithoutFloor => User.IsInRole("OPERATOR") && string.IsNullOrWhiteSpace(OperatorFloor);
 
     [HttpGet("queue")]
@@ -36,7 +37,7 @@ public sealed class TasksController(ITaskReadService tasks, ITaskCommandService 
         if (view == "history")
         {
             var rows = await tasks.GetHistoryAsync(history, OperatorFloor, cancellationToken);
-            return rows.IsSuccess ? Ok(rows.Response!.ToFrontend(tab)) : FrontendProblems.From(rows.Error!.Value).ToResult();
+            return rows.IsSuccess ? Ok(rows.Response!.ToFrontend(tab, Now)) : FrontendProblems.From(rows.Error!.Value).ToResult();
         }
         var result = await tasks.GetTasksAsync(query, OperatorFloor, cancellationToken);
         if (!result.IsSuccess) return FrontendProblems.From(result.Error!.Value).ToResult();
@@ -57,7 +58,7 @@ public sealed class TasksController(ITaskReadService tasks, ITaskCommandService 
     {
         if (OperatorWithoutFloor) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
         var result = await tasks.GetTimelineAsync(id, OperatorFloor, cancellationToken);
-        return result.IsSuccess ? Ok(result.Response!.ToFrontend()) : FrontendProblems.From(result.Error!.Value).ToResult();
+        return result.IsSuccess ? Ok(result.Response!.ToFrontend(Now)) : FrontendProblems.From(result.Error!.Value).ToResult();
     }
 
     [HttpPut("{id}")]

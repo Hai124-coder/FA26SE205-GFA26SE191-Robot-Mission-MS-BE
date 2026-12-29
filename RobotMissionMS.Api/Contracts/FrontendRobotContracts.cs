@@ -103,7 +103,8 @@ public static class FrontendRobotMapper
             "offline" => "Không nhận được trạng thái",
             _ when waiting is not null => $"Chờ khoa lấy hàng {waiting.SecondsLeft / 60}:{waiting.SecondsLeft % 60:00}",
             "charging" => $"Đang sạc tại {home}",
-            "moving" when state?.NextNodeId is { } next => $"Tới: {Name(next, catalog)}{trip}",
+            // Where the trip goes next. The robot reports the next junction on its way, which may be in front of a room it only passes.
+            "moving" => robot.NextStopName is { } stop ? $"Tới: {stop}{trip}" : $"Đang chạy{trip}",
             "stopped" when state?.AtNodeId is { } at => $"{(state.Wait?.Expect == "LOAD" ? "Chờ xếp hàng tại" : "Tại")}: {Name(at, catalog)}{trip}",
             "returning" => $"Về trạm: {home}{trip}",
             "fault" => state?.Error switch { "OPERATOR_STOP" => "Đứng yên, chờ cho chạy tiếp", "BATTERY_CRITICAL" => "Hết pin, chờ người tới", _ => "Robot báo lỗi" } + trip,

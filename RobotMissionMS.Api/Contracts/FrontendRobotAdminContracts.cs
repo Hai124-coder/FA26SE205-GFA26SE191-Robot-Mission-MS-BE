@@ -28,8 +28,8 @@ public sealed record FrontendRobotToday(int? Score, int Done, int ByHuman, int F
 
 public static class FrontendRobotAdminMapper
 {
-    public static FrontendRetiredRobot ToFrontend(this RetiredRobotResponse robot) =>
-        new(robot.Code, robot.Type, robot.Floor, VietnamTime.Clock(robot.RetiredAt), robot.By ?? "—");
+    public static FrontendRetiredRobot ToFrontend(this RetiredRobotResponse robot, DateTime now) =>
+        new(robot.Code, robot.Type, robot.Floor, VietnamTime.When(robot.RetiredAt, now), robot.By ?? "—");
 
     public static FrontendRobotDetail ToFrontendRobotDetail(this RobotOverviewResponse overview, FrontendRobot robot, TripBoardItemResponse? trip,
         RobotLiveView? live, int timeout, DateTime now)
@@ -40,7 +40,7 @@ public static class FrontendRobotAdminMapper
             lastSeen is { } at ? (int)Math.Max(0, Math.Round((now - at).TotalSeconds)) : null, timeout,
             overview.ChargingAt is { } station ? new FrontendRobotStation(station.Code, station.Name, station.Used, station.Ports) : null,
             slots.Count(slot => slot.Sensor == "Còn hàng"), slots, trip is null ? null : Trip(trip),
-            overview.Events.Select(item => Event(item, overview.Code)).ToList(),
+            overview.Events.Select(item => Event(item, overview.Code, now)).ToList(),
             overview.Today is { } today ? new FrontendRobotToday(today.Score, today.Done, today.ByHuman, today.Failed, today.OnTime, today.DeadlineCount, today.LateCount,
                 today.Incidents, today.IncidentsOpen) : null, overview.Blockers);
     }
@@ -86,7 +86,7 @@ public static class FrontendRobotAdminMapper
     }
 
     // log() of engine.js: the same words for the actions of SC-05 and SC-14.
-    private static FrontendRobotEvent Event(RobotEventResponse item, string code)
+    private static FrontendRobotEvent Event(RobotEventResponse item, string code, DateTime now)
     {
         var target = item.Target.StartsWith($"Robot:{code}", StringComparison.Ordinal) ? item.Target[6..].Replace(";", " · ") : code;
         var act = item.Text ?? item.Action switch
@@ -97,7 +97,7 @@ public static class FrontendRobotAdminMapper
             "CHARGING_SESSION_STARTED" => "Bắt đầu sạc", "CHARGING_SESSION_COMPLETED" => "Sạc xong", "CHARGING_SESSION_INTERRUPTED" => "Ngừng sạc",
             _ => item.Action
         };
-        return new FrontendRobotEvent(VietnamTime.Clock(item.At), act, target);
+        return new FrontendRobotEvent(VietnamTime.When(item.At, now), act, target);
     }
 
     /// <summary>GET /robots/{id}/history: trips, incidents and charging sessions by public code.</summary>

@@ -30,7 +30,7 @@ public sealed class ImportTests(ApiFixture api)
         return output.ToArray();
     }
 
-    private static byte[] Book(params XLCellValue[][] rows) => Book(Vietnamese, rows);
+    internal static byte[] Book(params XLCellValue[][] rows) => Book(Vietnamese, rows);
 
     private static byte[] Template() => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Files", "mock-template.xlsx"));
 
@@ -399,6 +399,28 @@ public sealed class ImportTests(ApiFixture api)
         (await oper.PostAsync("/hospital-files/FILE-9/import")).IsProblem(404, "NOT_FOUND", "File này không còn trong hộp thư");
         Assert.Empty((await oper.GetAsync("/hospital-files")).Body!["items"]!.AsArray());
         Assert.Equal(1, await api.DbAsync(db => db.Missions.CountAsync()));
+    }
+
+    [Fact]
+    public async Task A_hospital_file_is_shown_only_on_the_floors_it_has_rows_for()
+    {
+        await api.ClearOperationsAsync();
+        var third = await api.DbAsync(db => db.Locations.Where(location => location.Zone.Code == "F3" && location.Kind == RobotMissionMS.DataAccess.Enums.LocationKind.Dept && location.IsActive).Select(location => location.Code).FirstAsync());
+        var files = new Dictionary<string, byte[]>
+        {
+            ["chi tầng 2.xlsx"] = Book(["", "F2-ICU", "TH-NACL", 5, "Thường", "", ""]), ["chi tầng 3.xlsx"] = Book(["", third, "TH-NACL", 5, "Thường", "", ""]),
+            ["hai tầng.xlsx"] = Book(["", "F2-ICU", "TH-NACL", 5, "Thường", "", ""], ["", third, "TH-NACL", 5, "Thường", "", ""]),
+            ["không rõ khoa.xlsx"] = Book(["", "KHOA-LA", "TH-NACL", 5, "Thường", "", ""]), ["hỏng.xlsx"] = [1]
+        };
+        await api.DbAsync(async db =>
+        {
+            db.HospitalFiles.AddRange(files.Select(file => new HospitalFile { Id = Guid.NewGuid(), FileName = file.Key, SenderName = "Khoa Dược", Content = file.Value,
+                SizeBytes = file.Value.Length, ContentType = "application/octet-stream", RowCount = 1, ReceivedAt = DateTime.UtcNow.AddMinutes(-1) }));
+            await db.SaveChangesAsync();
+        });
+        async Task<List<string>> NamesAsync(string user) => (await (await api.LoginAsync(user)).GetAsync("/hospital-files")).Body!["items"]!.AsArray().Select(item => item!["fileName"]!.ToString()).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(files.Keys.Except(["chi tầng 3.xlsx"]).Order(StringComparer.Ordinal), await NamesAsync("Operator1"));
+        Assert.Equal(files.Keys.Except(["chi tầng 2.xlsx"]).Order(StringComparer.Ordinal), await NamesAsync("Operator2"));
     }
 
     [Fact]

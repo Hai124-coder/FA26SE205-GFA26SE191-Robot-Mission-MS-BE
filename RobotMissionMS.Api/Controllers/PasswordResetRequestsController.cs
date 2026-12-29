@@ -34,7 +34,8 @@ public sealed class PasswordResetRequestsController(RobotMissionDbContext db, IO
             .Include(value => value.User).ThenInclude(value => value.Role).Include(value => value.User.Zone)
             .Where(value => value.Status == wanted && value.User.DeletedAt == null)
             .OrderBy(value => value.RequestedAt).ToListAsync(cancellationToken);
-        return Ok(new { items = rows.Select(value => value.ToFrontend()).ToList() });
+        var now = clock.GetUtcNow().UtcDateTime;
+        return Ok(new { items = rows.Select(value => value.ToFrontend(now)).ToList() });
     }
 
     [HttpPost("{id}/reject")]

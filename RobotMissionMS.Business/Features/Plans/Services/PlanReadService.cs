@@ -11,7 +11,7 @@ namespace RobotMissionMS.Business.Features.Plans.Services;
 
 public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? timeProvider = null) : IPlanReadService
 {
-    private const int FinishedTrips = 10;
+    private const int FinishedTrips = 50;
     private const string StopKey = "Pickup.LoadingSeconds", GraceKey = "Scheduler.GraceSeconds";
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
@@ -170,7 +170,8 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
             return new PlanTaskResponse
             {
                 Id = value.Id, MissionId = value.MissionId, MissionCode = mission.MissionCode, Status = Code(value.Status), Priority = Code(mission.Priority),
-                DepartmentName = mission.ToLocation?.Name, DeadlineAt = Offset(mission.DeadlineAt), RobotCode = value.PlanTrip?.Robot.RobotCode, SlotNo = value.SlotNo,
+                DepartmentName = mission.ToLocation?.Name, DeadlineAt = Offset(mission.DeadlineAt),
+                DeadlineText = mission.DeadlineAt is { } when ? VietnamTime.Due(when, clock.GetUtcNow().UtcDateTime) : null, RobotCode = value.PlanTrip?.Robot.RobotCode, SlotNo = value.SlotNo,
                 DeliveryStopSequence = value.DeliveryPlanStop?.Seq, EstimatedDeliveryAt = Offset(value.EstimatedDeliveryAt), WaitReason = value.WaitReason, LateReason = value.LateReason,
                 LateMinutes = value.LateReason is not null && mission.DeadlineAt is { } deadline && value.EstimatedDeliveryAt is { } at ? (int)Math.Ceiling((at - deadline).TotalMinutes) : null,
                 Note = mission.Note, ItemName = mission.ItemNameSnapshot ?? mission.Item?.Name, Quantity = mission.Quantity, Unit = mission.UnitSnapshot ?? mission.Item?.Unit,

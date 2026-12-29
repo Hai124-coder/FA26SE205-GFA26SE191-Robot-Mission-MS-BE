@@ -38,6 +38,9 @@ public sealed class RobotListItemResponse
     /// <summary>TripCode of the active trip, null when no trip is running.</summary>
     public string? ActiveTripCode      { get; init; }
 
+    /// <summary>Name of the first stop of the active trip that is not done yet.</summary>
+    public string? NextStopName        { get; init; }
+
     public DateTime? LastHeartbeatAt   { get; init; }
 
     /// <summary>Location code and name of the home charging station.</summary>

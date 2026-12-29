@@ -26,6 +26,8 @@ public sealed record RequestRow(RequestRowInput Input)
     public CatalogLocation? Pickup { get; init; }
     public MissionPriority Priority { get; init; }
     public DateTime? DeadlineAt { get; init; }
+    /// <summary>What the clock time of the deadline was understood as: "08:00" sent at 23:00 is tomorrow.</summary>
+    public string? DeadlineText { get; init; }
     /// <summary>One part is one mission and one compartment.</summary>
     public IReadOnlyList<int> Parts { get; init; } = [];
     public RequestRowError? Error { get; init; }
@@ -91,7 +93,7 @@ public static partial class RequestRowRules
         }
         if (input.RequestCode.Length > MaxRequestCodeLength) return row with { Error = RequestRowError.RequestCodeTooLong };
         if (input.Note.Length > MaxNoteLength) return row with { Error = RequestRowError.NoteTooLong };
-        return row with { Priority = priority, DeadlineAt = deadlineAt, Parts = Split((int)quantity, item.MaxQtyPerSlot) };
+        return row with { Priority = priority, DeadlineAt = deadlineAt, DeadlineText = deadlineAt is { } at ? VietnamTime.Due(at, nowUtc) : null, Parts = Split((int)quantity, item.MaxQtyPerSlot) };
     }
 
     public static bool IsTemplateExample(RequestRowInput input) =>

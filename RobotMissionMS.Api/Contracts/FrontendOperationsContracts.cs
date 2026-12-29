@@ -33,12 +33,12 @@ public static class FrontendOperationsContracts
             waiting = plan.Tasks.Where(task => task.Status == "WAITING").Select(task => new
             {
                 id = task.MissionCode, departmentName = task.DepartmentName ?? string.Empty, priority = task.Priority, note = Note(task),
-                itemText = ItemText(task.ItemName, task.Quantity, task.Unit), weightKg = task.WeightKg, deadline = ClockOrNull(task.DeadlineAt),
+                itemText = ItemText(task.ItemName, task.Quantity, task.Unit), weightKg = task.WeightKg, deadline = ClockOrNull(task.DeadlineAt), deadlineText = task.DeadlineText,
                 eta = Clock(task.EstimatedDeliveryAt), due = Due(task.Due), targets = task.Targets
             }).ToList(),
             lateRows = plan.Tasks.Where(task => task.LateReason is not null).OrderBy(task => task.MissionCode, StringComparer.Ordinal).Select(task => new
             {
-                id = task.MissionCode, departmentName = task.DepartmentName ?? string.Empty, priority = task.Priority, deadline = ClockOrNull(task.DeadlineAt),
+                id = task.MissionCode, departmentName = task.DepartmentName ?? string.Empty, priority = task.Priority, deadline = ClockOrNull(task.DeadlineAt), deadlineText = task.DeadlineText,
                 eta = Clock(task.EstimatedDeliveryAt), lateMinutes = task.LateMinutes ?? 0, why = task.LateReason
             }).ToList(),
             busy = plan.Busy.Select(busy =>
@@ -67,12 +67,12 @@ public static class FrontendOperationsContracts
     };
 
     /// <summary>GET /trips of the mock (trips.js): running trips with stops and compartments, and the last finished ones.</summary>
-    public static object ToFrontendTrips(this TripBoardResponse board, IReadOnlyDictionary<string, FrontendRobot> robots, int lowBattery) => new
+    public static object ToFrontendTrips(this TripBoardResponse board, IReadOnlyDictionary<string, FrontendRobot> robots, int lowBattery, DateTime now) => new
     {
         active = board.Active.Where(trip => robots.ContainsKey(trip.RobotCode)).Select(trip => ToFrontendTrip(trip, robots[trip.RobotCode])).ToList(),
         finished = board.Finished.Select(trip => new
         {
-            id = trip.TripCode, robotId = trip.RobotCode, kindName = KindName(trip.Kind), start = ClockOrNull(trip.StartedAt), end = ClockOrNull(trip.CompletedAt),
+            id = trip.TripCode, robotId = trip.RobotCode, kindName = KindName(trip.Kind), start = WhenOrNull(trip.StartedAt, now), end = WhenOrNull(trip.CompletedAt, now),
             stops = trip.StopCount, status = trip.Status == "COMPLETED" ? "COMPLETED" : "ABORTED"
         }).ToList(),
         lowBattery
@@ -98,7 +98,8 @@ public static class FrontendOperationsContracts
         return new
         {
             id = trip.TripCode, kind = trip.Kind, kindName = KindName(trip.Kind), replacesBrokenRobot = trip.Kind == "REASSIGN", robot, slots,
-            sensorText = slots is null ? null : trip.PickedUp ? $"cảm biến: {trip.OnboardKg.ToString("0.##", Vietnamese)} kg" : "chưa nạp hàng",
+            // Worked out from the missions still on board: a compartment only knows whether it is empty.
+            sensorText = slots is null ? null : !trip.PickedUp ? "chưa nạp hàng" : trip.OnboardKg > 0 ? $"còn hàng, khoảng {trip.OnboardKg.ToString("0.##", Vietnamese)} kg" : "không còn hàng",
             stops = trip.Stops.Select((stop, index) =>
             {
                 var kind = StopKind(stop.Action);
@@ -130,7 +131,7 @@ public static class FrontendOperationsContracts
     private static object PlanTask(PlanTaskResponse task) => new
     {
         id = task.MissionCode, departmentName = task.DepartmentName ?? string.Empty, priority = task.Priority, note = Note(task),
-        itemText = ItemText(task.ItemName, task.Quantity, task.Unit), weightKg = task.WeightKg, deadline = ClockOrNull(task.DeadlineAt),
+        itemText = ItemText(task.ItemName, task.Quantity, task.Unit), weightKg = task.WeightKg, deadline = ClockOrNull(task.DeadlineAt), deadlineText = task.DeadlineText,
         eta = Clock(task.EstimatedDeliveryAt), due = Due(task.Due)
     };
 
@@ -158,5 +159,6 @@ public static class FrontendOperationsContracts
 
     private static readonly System.Globalization.CultureInfo Vietnamese = System.Globalization.CultureInfo.GetCultureInfo("vi-VN");
     private static string Clock(DateTimeOffset? value) => ClockOrNull(value) ?? "—";
+    private static string? WhenOrNull(DateTimeOffset? value, DateTime now) => value is { } at ? VietnamTime.When(at.UtcDateTime, now) : null;
     private static string? ClockOrNull(DateTimeOffset? value) => value is { } at ? VietnamTime.Clock(at.UtcDateTime) : null;
 }

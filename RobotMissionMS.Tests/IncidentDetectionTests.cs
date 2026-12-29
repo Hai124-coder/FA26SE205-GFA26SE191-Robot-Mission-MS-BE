@@ -491,6 +491,7 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
 
         var done = await oper.PostAsync($"/incidents/{alert}/actions", new { action = "HUMAN_DONE", after = "MAINTENANCE" });
         Assert.Equal($"{name} đã kiểm tra MED-01, không còn hàng phải giao tay; MED-01 chuyển sang bảo trì", done.Body!["incident"]!["resolution"]!["text"]!.ToString());
+        Assert.DoesNotContain(done.Body["incident"]!["timeline"]!.AsArray(), entry => entry!["text"]!.ToString().Contains("giao tay xong"));
         Assert.Equal("COMPLETED", (await oper.GetAsync($"/tasks/{code}")).Text("status"));
     }
 
@@ -680,10 +681,10 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
     {
         var (clock, store, monitor) = await MonitorAsync();
         store.Accept(State("MED-01", clock), out _, out _);
-        clock.Offset += TimeSpan.FromSeconds(4);
+        clock.Offset += TimeSpan.FromSeconds(3.5);
         await monitor.TickAsync(default);
         Assert.Equal(0, await CountAsync("DISCONNECTED"));
-        clock.Offset += TimeSpan.FromSeconds(2);
+        clock.Offset += TimeSpan.FromSeconds(1); // the limit is 4 s: the backend looks every second, so the alert is on the screen within 5 s (NFR-02)
         await monitor.TickAsync(default);
         await monitor.TickAsync(default);
         Assert.Equal(1, await CountAsync("DISCONNECTED"));

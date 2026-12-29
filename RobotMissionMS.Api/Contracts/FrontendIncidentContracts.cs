@@ -9,11 +9,11 @@ namespace RobotMissionMS.Api.Contracts;
 /// <summary>summaryDto and detailDto of the mock (handlers/incidents.js), with the words of engine.js.</summary>
 public static class FrontendIncidentMapper
 {
-    public static object ToFrontend(this IncidentListResponse list) => new
+    public static object ToFrontend(this IncidentListResponse list, DateTime now) => new
     {
         filter = list.Filter,
         filters = list.Filters.Select(item => new { key = item.Key, label = FilterLabel(item.Key), count = item.Count }).ToList(),
-        items = list.Items.Select(Summary).ToList(),
+        items = list.Items.Select(item => Summary(item, now)).ToList(),
         defaultId = list.DefaultId,
         stats = list.Stats.ToFrontend()
     };
@@ -27,20 +27,20 @@ public static class FrontendIncidentMapper
     /// <summary>live: the latest state of the robot, for the countdown of A1.</summary>
     public static object ToFrontend(this IncidentDetailResponse incident, RobotLiveView? live, DateTime now)
     {
-        var summary = (Dictionary<string, object?>)Summary(incident);
+        var summary = (Dictionary<string, object?>)Summary(incident, now);
         var phase = PhaseKey(incident.Phase);
         var robot = incident.RobotCode;
         summary["selfFailed"] = incident.SelfFailed;
         summary["robotExists"] = incident.RobotExists;
         summary["robotLabel"] = robot;
-        summary["detectedAt"] = Seconds(incident.DetectedAt);
+        summary["detectedAt"] = VietnamTime.When(incident.DetectedAt, now, seconds: true);
         summary["openSeconds"] = incident.Open ? (int?)Math.Round((now - incident.DetectedAt).TotalSeconds) : null;
         summary["resolvedAfterSeconds"] = !incident.Open && incident.ResolvedAt is { } resolved ? (int?)Math.Round((resolved - incident.DetectedAt).TotalSeconds) : null;
         summary["disconnectTimeout"] = incident.Type == "DISCONNECTED" ? incident.HeartbeatTimeoutSeconds : null;
-        summary["cargoNote"] = IncidentRules.MissionTypes.Contains(incident.Type) ? Rich(MissionText(incident, live)) : robot is not null ? Rich(CargoText(incident)) : null;
+        summary["cargoNote"] = IncidentRules.MissionTypes.Contains(incident.Type) ? Rich(MissionText(incident, live)) : robot is not null ? Rich(CargoText(incident) + Place(incident, live)) : null;
         summary["remaining"] = incident.Cargo == IncidentCargoState.Route ? Array.Empty<object>() : incident.Remaining.Select(mission => new { id = mission.Code, departmentName = mission.DepartmentName, priority = DatabaseNames.Of(mission.Priority) }).ToList();
         summary["stopsLeft"] = incident.StopsLeft;
-        summary["timeline"] = incident.Timeline.Select(entry => new { time = Seconds(entry.At), text = entry.Text, who = entry.Who }).ToList();
+        summary["timeline"] = incident.Timeline.Select(entry => new { time = VietnamTime.When(entry.At, now, seconds: true), text = entry.Text, who = entry.Who }).ToList();
         summary["resolution"] = phase == "done" ? new { text = incident.Resolution ?? string.Empty, by = incident.ResolvedBy ?? string.Empty } : null;
         summary["self"] = phase == "self" ? new
         {
@@ -57,7 +57,7 @@ public static class FrontendIncidentMapper
         id = code, type, typeName = IncidentRules.TypeName(type), phase = phase is not null && DatabaseNames.TryParse(phase, out IncidentPhase value) ? PhaseKey(value) : "decide"
     };
 
-    private static object Summary(IncidentSummaryResponse incident)
+    private static object Summary(IncidentSummaryResponse incident, DateTime now)
     {
         var (docCode, docState) = IncidentRules.Doc(incident.Type, incident.Cargo, incident.AsFault, incident.SelfFailed);
         var (docLabel, docTone) = DocState(docState);
@@ -68,7 +68,7 @@ public static class FrontendIncidentMapper
         {
             ["id"] = incident.Id, ["type"] = incident.Type, ["typeName"] = IncidentRules.TypeName(incident.Type), ["category"] = DatabaseNames.Of(incident.Category),
             ["categoryName"] = CategoryName(incident.Category), ["robotId"] = incident.RobotCode ?? "—", ["status"] = incident.Open ? "OPEN" : "RESOLVED",
-            ["time"] = VietnamTime.Clock(incident.DetectedAt),
+            ["time"] = VietnamTime.When(incident.DetectedAt, now),
             ["severity"] = new { key = severity, label = IncidentRules.SeverityName(incident.Severity), tone = severity == "info" ? "muted" : severity },
             ["phase"] = new { key = phase, label = phaseLabel, tone = phaseTone },
             ["doc"] = new { code = docCode, label = docLabel, tone = docTone, note = DocNote(docCode) }
@@ -78,10 +78,11 @@ public static class FrontendIncidentMapper
     private static object Human(IncidentDetailResponse incident, DateTime now)
     {
         var low = incident.Type == "LOW_BATTERY";
+        var mode = HumanMode(incident);
         return new
         {
             name = incident.HumanName,
-            doing = HumanMode(incident) switch
+            doing = mode switch
             {
                 "deliver" => "đang tới chỗ robot, lấy hàng trong robot và giao các điểm còn lại bằng tay",
                 "pickup" => "đang tới điểm lấy hàng, lấy hàng và giao tay",
@@ -94,8 +95,9 @@ public static class FrontendIncidentMapper
                 ? new { label = "Đã giao bù xong", after = (string?)null, hint = (string?)null }
                 : new
                 {
-                    label = $"Đã lấy hết hàng và giao tay xong, robot {(low ? "về sạc" : "đi bảo trì")}", after = (string?)(low ? "CHARGE" : "MAINTENANCE"),
-                    hint = (string?)$"Không xuất kho lần 2. Lấy hết hàng ra khỏi robot rồi robot mới đi{(low ? " sạc" : " bảo trì")} (B2)."
+                    label = $"{mode switch { "none" => "Đã kiểm tra, không còn hàng phải giao", "route" => "Đã làm nốt các điểm còn lại", _ => "Đã lấy hết hàng và giao tay xong" }}, robot {(low ? "về sạc" : "đi bảo trì")}",
+                    after = (string?)(low ? "CHARGE" : "MAINTENANCE"),
+                    hint = mode is "none" or "route" ? null : $"Không xuất kho lần 2. Lấy hết hàng ra khỏi robot rồi robot mới đi{(low ? " sạc" : " bảo trì")} (B2)."
                 }
         };
     }
@@ -142,13 +144,22 @@ public static class FrontendIncidentMapper
     private static string CargoText(IncidentDetailResponse incident)
     {
         var pickup = incident.PickupName ?? "điểm lấy hàng";
-        return (incident.CargoCheck is null ? string.Empty : "Theo tin cuối cùng của robot: ") + incident.Cargo switch
+        return (incident.CargoCheck is null ? string.Empty : "Theo tin cuối cùng của robot: ") + incident.CargoNow switch
         {
-            IncidentCargoState.Onboard => $"<b>Hàng đã lên robot.</b> Robot đã dừng xong ở {pickup}, hàng đang nằm trong robot {incident.RobotCode}.",
+            IncidentCargoState.Onboard => $"<b>Hàng đã lên robot.</b> Robot đã lấy hàng ở {pickup}, hàng đang nằm trong robot {incident.RobotCode}.",
             IncidentCargoState.Pickup => $"<b>Hàng còn ở điểm lấy hàng</b> ({pickup}). Robot chưa lấy hàng nên hàng chưa bị ảnh hưởng.",
             IncidentCargoState.Route => $"<b>Chuyến định kỳ, không chở hàng.</b> Còn {incident.StopsLeft.Count} điểm chưa đi qua.",
             _ => "<b>Robot không chở hàng</b> (không còn điểm giao nào)."
         };
+    }
+
+    /// <summary>Where the robot is, for whoever has to walk up to it: in a room, or in the corridor near one.</summary>
+    private static string Place(IncidentDetailResponse incident, RobotLiveView? live)
+    {
+        var (x, y) = live?.State is { } state ? (state.X, state.Y) : (incident.RobotX, incident.RobotY);
+        if (x is not { } left || y is not { } bottom || incident.Rooms.Count == 0) return string.Empty;
+        var (name, away) = incident.Rooms.Select(room => (room.Name, Away: room.DistanceTo(left, bottom))).MinBy(room => room.Away);
+        return $" {incident.RobotCode} {(incident.RobotConnected ? "đang ở" : "lần cuối thấy ở")} {(away > 0 ? "gần " : string.Empty)}{name}.";
     }
 
     // misText() of engine.js. The countdown is the grace time the robot reports after its own wait ran out.
@@ -192,6 +203,7 @@ public static class FrontendIncidentMapper
         _ when incident.CargoUnsure => "Hệ thống bị thiếu tin từ robot nên chưa biết hàng đang ở đâu. Xem ngăn của robot, gọi khoa rồi chọn.",
         "LOW_BATTERY" when !incident.AsFault => "Robot vẫn chạy nốt chuyến rồi về sạc. Nếu thấy không kịp, Operator chọn xử lý như robot hỏng.",
         "NO_ROUTE" when !incident.AsFault => "Robot dừng ở điểm gần nhất. Khi đoạn đường được mở lại thì cho robot chạy tiếp; không mở được thì xử lý như robot hỏng.",
+        _ when incident.CargoNow != incident.Cargo => "Robot không còn hàng phải lấy ra. Cử người tới kiểm tra, rồi đưa robot đi bảo trì hoặc sạc.",
         _ => incident.Cargo switch
         {
             IncidentCargoState.Onboard => "Robot khác không lấy lại được hàng trong robot hỏng và kho không xuất lần 2, nên cử người tới lấy hàng ra giao tay. Lấy hết hàng rồi robot mới đi bảo trì.",
@@ -246,7 +258,7 @@ public static class FrontendIncidentMapper
         "open" => "Đang mở", "ROBOT" => "Robot", "MISSION" => "Nhiệm vụ", "SYSTEM" => "Hệ thống", _ => "Tất cả"
     };
 
-    private static string HumanMode(IncidentDetailResponse incident) => incident.Type == "WRONG_SLOT" ? "fix" : incident.Cargo switch
+    private static string HumanMode(IncidentDetailResponse incident) => incident.Type == "WRONG_SLOT" ? "fix" : incident.CargoNow switch
     {
         IncidentCargoState.Onboard => "deliver", IncidentCargoState.Pickup => "pickup", IncidentCargoState.None => "none", _ => "route"
     };
@@ -255,6 +267,5 @@ public static class FrontendIncidentMapper
     private static List<object> Rich(string html) => System.Text.RegularExpressions.Regex.Split(html, "(<b>.*?</b>)").Where(part => part.Length > 0)
         .Select(part => part.StartsWith("<b>", StringComparison.Ordinal) ? (object)new { text = part[3..^4], bold = true } : new { text = part }).ToList();
 
-    private static string Seconds(DateTime utc) => VietnamTime.Local(utc).ToString("HH':'mm':'ss");
     private static string Clock(int seconds) => $"{Math.Max(0, seconds) / 60}:{Math.Max(0, seconds) % 60:00}";
 }

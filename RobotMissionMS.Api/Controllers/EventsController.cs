@@ -11,7 +11,7 @@ namespace RobotMissionMS.Api.Controllers;
 [ApiController]
 [Route("api/v1/events")]
 [Authorize]
-public sealed class EventsController(IActivityLogService activityLogs) : ControllerBase
+public sealed class EventsController(IActivityLogService activityLogs, TimeProvider clock) : ControllerBase
 {
     private static readonly string[] Kinds = ["info", "ok", "warn", "crit", "draft", "file"];
 
@@ -21,7 +21,8 @@ public sealed class EventsController(IActivityLogService activityLogs) : Control
         var floor = User.IsInRole("OPERATOR") ? User.FindFirstValue("rmms:floor") : null;
         if (User.IsInRole("OPERATOR") && floor is null) return FrontendProblems.OperatorFloorNotConfigured.ToResult();
         var items = await activityLogs.GetEventsAsync(floor, since?.UtcDateTime, cancellationToken);
-        return Ok(new FrontendEventsResponse(items.Select(item => new FrontendEvent(item.Id, VietnamTime.Clock(item.Timestamp),
+        var now = clock.GetUtcNow().UtcDateTime;
+        return Ok(new FrontendEventsResponse(items.Select(item => new FrontendEvent(item.Id, VietnamTime.When(item.Timestamp, now),
             Kinds.Contains(item.Kind) ? item.Kind! : "info", item.Text)).ToList()));
     }
 }

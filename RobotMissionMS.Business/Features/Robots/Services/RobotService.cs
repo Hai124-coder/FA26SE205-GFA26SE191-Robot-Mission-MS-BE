@@ -48,6 +48,7 @@ public sealed class RobotService(IRobotRepository repository) : IRobotService
                 CurrentX        = r.CurrentX,
                 CurrentY        = r.CurrentY,
                 ActiveTripCode  = r.ActiveTripCode,
+                NextStopName    = r.NextStopName,
                 LastHeartbeatAt = r.LastHeartbeatAt,
                 HomeCode        = r.HomeCode,
                 HomeName        = r.HomeName,

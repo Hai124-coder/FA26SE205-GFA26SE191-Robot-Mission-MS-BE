@@ -84,7 +84,7 @@ public sealed class RequestTests(ApiFixture api)
         Assert.Equal("8+8+8+8+8+8+2", Quantities(preview));
         Assert.Equal(4.4m, (decimal)preview.Body["parts"]![0]!["weightKg"]!);
         Assert.Equal(1.1m, (decimal)preview.Body["parts"]![6]!["weightKg"]!);
-        Assert.Equal(["capPerSlot", "deadline", "department", "departmentName", "error", "floor", "itemCode", "itemName", "missionType", "note", "parts", "pickupName",
+        Assert.Equal(["capPerSlot", "deadline", "deadlineText", "department", "departmentName", "error", "floor", "itemCode", "itemName", "missionType", "note", "parts", "pickupName",
             "priority", "quantity", "requestCode", "row", "typeName", "unit", "valid"], preview.Body.AsObject().Select(pair => pair.Key).Order(StringComparer.Ordinal));
         Assert.Equal(("Phòng thuốc", "x", "50", "TH-NACL"), (preview.Text("pickupName")!, preview.Text("note")!, preview.Text("quantity")!, preview.Text("itemCode")!));
 
@@ -215,6 +215,36 @@ public sealed class RequestTests(ApiFixture api)
         var sup = await api.LoginAsync("Supervisor1");
         (await sup.PostAsync("/requests", Form())).IsProblem(403, "FORBIDDEN", "SUPERVISOR không có quyền thực hiện thao tác này (BR-30).");
         (await (await api.AdminAsync()).PostAsync("/requests/preview", Form())).IsProblem(403, "FORBIDDEN");
+    }
+
+    [Theory]
+    [InlineData("2026-12-29T16:11:00Z", "2026-12-29T17:30:00Z", "00:30 sáng mai")]
+    [InlineData("2026-12-29T16:11:00Z", "2026-12-30T01:00:00Z", "08:00 sáng mai")]
+    [InlineData("2026-12-29T03:00:00Z", "2026-12-29T10:00:00Z", "17:00")]
+    [InlineData("2026-12-29T03:00:00Z", "2026-12-28T10:00:00Z", "28/12 17:00")]
+    public void A_deadline_of_another_day_says_so(string now, string deadline, string expected) =>
+        Assert.Equal(expected, RobotMissionMS.Business.Common.VietnamTime.Due(DateTimeOffset.Parse(deadline).UtcDateTime, DateTimeOffset.Parse(now).UtcDateTime));
+
+    [Fact]
+    public async Task A_morning_deadline_typed_in_the_evening_is_shown_as_tomorrow_before_and_after_the_order()
+    {
+        await api.ClearOperationsAsync();
+        var oper = await api.LoginAsync("Operator1");
+        api.Clock.SetLocal(23, 11);
+        try
+        {
+            var form = Form(deadline: "08:00");
+            var preview = await oper.PostAsync("/requests/preview", form);
+            Assert.Equal(("08:00", "08:00 sáng mai"), (preview.Text("deadline"), preview.Text("deadlineText")));
+            Assert.Equal("23:30", (await oper.PostAsync("/requests/preview", Form(deadline: "23:30"))).Text("deadlineText"));
+            Assert.Equal(201, (await oper.PostAsync("/requests", form)).Status);
+            var queued = Assert.Single((await oper.GetAsync("/tasks/queue")).Body!["items"]!.AsArray())!;
+            Assert.Equal(("08:00", "08:00 sáng mai"), (queued["deadline"]!.ToString(), queued["deadlineText"]!.ToString()));
+            var plan = (await oper.PostAsync("/plans")).Body!;
+            var planned = plan["trips"]!.AsArray().SelectMany(trip => trip!["tasks"]!.AsArray()).Concat(plan["waiting"]!.AsArray()).Single()!;
+            Assert.Equal("08:00 sáng mai", planned["deadlineText"]!.ToString());
+        }
+        finally { api.Clock.Offset = TimeSpan.Zero; }
     }
 
     [Fact]

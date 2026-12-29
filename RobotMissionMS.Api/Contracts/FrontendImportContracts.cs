@@ -38,8 +38,8 @@ public static class FrontendImportContractMapper
     public static FrontendImportCommit ToFrontend(this ImportCommit commit) =>
         new(commit.Code, "COMMITTED", commit.FileName, commit.Accepted, commit.Skipped, commit.Rejected, commit.Missions);
 
-    public static FrontendHospitalFiles ToFrontend(this IReadOnlyList<InboxFile> files) => new(files.Select(file =>
-        new FrontendHospitalFile(file.Code, file.FileName, file.Sender ?? "Bệnh viện", VietnamTime.Clock(file.ReceivedAt), file.RowCount ?? 0,
+    public static FrontendHospitalFiles ToFrontend(this IReadOnlyList<InboxFile> files, DateTime now) => new(files.Select(file =>
+        new FrontendHospitalFile(file.Code, file.FileName, file.Sender ?? "Bệnh viện", VietnamTime.When(file.ReceivedAt, now), file.RowCount ?? 0,
             file.IsImported)).ToList());
 
     private static string Warning(ImportDraft draft) => draft.TemplateVersion switch

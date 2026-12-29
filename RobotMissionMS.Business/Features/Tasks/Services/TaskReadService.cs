@@ -200,6 +200,7 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
             MissionTypeName = m.MissionType.Name, ItemCode = m.ItemCodeSnapshot, ItemName = m.ItemNameSnapshot, Quantity = m.Quantity, Unit = m.UnitSnapshot,
             MaxQtyPerSlot = m.Item?.MaxQtyPerSlot, WeightKg = m.WeightKgSnapshot, Note = m.Note, Department = m.ToLocation?.Code,
             DepartmentName = m.ToLocation?.Name, Floor = m.Zone.Code, Priority = DatabaseNames.Of(m.Priority), DeadlineAt = m.DeadlineAt,
+            DeadlineText = m.DeadlineAt is { } deadline ? VietnamTime.Due(deadline, now) : null,
             IsLate = IsLate(m, now), WaitedSeconds = Math.Max(0, (long)Math.Round((now - m.CreatedAt).TotalSeconds)),
             Score = waiting ? QueuePriority.Parts(m, settings, now) : null, Status = DatabaseNames.Of(m.Status),
             RobotCode = waiting ? null : m.Trip?.Robot.RobotCode, SlotNo = waiting ? null : m.SlotNo, FailNote = failed ? m.FailNote : null,

@@ -40,7 +40,7 @@ public static class FrontendScheduleMapper
     public static string Last(ScheduleResponse schedule, FrontendScheduleContext context)
     {
         if (schedule.LastRunAt is not { } at) return "—";
-        var when = VietnamTime.StartOfDay(at) == VietnamTime.StartOfDay(context.Now) ? VietnamTime.Clock(at) : VietnamTime.Local(at).ToString("dd'/'MM HH':'mm");
+        var when = VietnamTime.When(at, context.Now);
         var result = schedule.LastResult switch
         {
             "MISSION_CREATED" => schedule.LastMissionStatus switch

@@ -27,7 +27,7 @@ public static class FrontendJson
 public sealed record FrontendRequestRow(int Row, string? RequestCode, string Department, string? DepartmentName, string ItemCode, string? ItemName,
     string? Unit, string Quantity, string Priority, string? Deadline, string Note, string? MissionType, string? TypeName, string? Floor,
     string? PickupName, int? CapPerSlot, bool Valid, string? Error, IReadOnlyList<FrontendSplit>? Parts,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FrontendImportedRow? Imported = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FrontendImportedRow? Imported = null, string? DeadlineText = null);
 /// <summary>The same row was imported before: at that time, from that file.</summary>
 public sealed record FrontendImportedRow(string At, string FileName);
 public sealed record FrontendSplit(int Quantity, decimal WeightKg);
@@ -41,7 +41,7 @@ public static class FrontendRequestContractMapper
         return new FrontendRequestRow(input.RowNo, NullIfEmpty(input.RequestCode), input.Department, row.Location?.Name, input.ItemCode, row.Item?.Name,
             row.Item?.Unit, input.Quantity, input.Priority, NullIfEmpty(input.Deadline), input.Note, row.Item?.MissionType, row.Item?.MissionTypeName,
             row.Department?.Floor, row.Pickup?.Name, row.Item?.MaxQtyPerSlot, row.IsValid, row.ErrorText(),
-            row.IsValid ? row.Parts.Select(quantity => new FrontendSplit(quantity, quantity * row.Item!.KgPerUnit)).ToList() : null);
+            row.IsValid ? row.Parts.Select(quantity => new FrontendSplit(quantity, quantity * row.Item!.KgPerUnit)).ToList() : null, DeadlineText: row.DeadlineText);
     }
 
     /// <summary>Same sentences as validate() of engine.js.</summary>

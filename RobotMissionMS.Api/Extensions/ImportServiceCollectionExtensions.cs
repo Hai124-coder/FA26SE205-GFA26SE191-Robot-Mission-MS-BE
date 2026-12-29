@@ -8,6 +8,7 @@ public static class ImportServiceCollectionExtensions
     {
         services.AddScoped<IImportService, ImportService>();
         services.AddSingleton<IExcelImportParser, ExcelImportParser>();
+        services.AddSingleton<HospitalFileFloors>();
         services.AddHostedService<HospitalFileArrivalWorker>();
         return services;
     }

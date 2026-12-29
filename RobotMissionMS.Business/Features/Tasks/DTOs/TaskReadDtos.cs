@@ -48,6 +48,8 @@ public sealed class TaskResponse
     public required string Floor { get; init; }
     public required string Priority { get; init; }
     public DateTime? DeadlineAt { get; init; }
+    /// <summary>The deadline as people read it, with its day when that is not today.</summary>
+    public string? DeadlineText { get; init; }
     public required bool IsLate { get; init; }
     public required long WaitedSeconds { get; init; }
     /// <summary>Null unless the mission waits for dispatch.</summary>

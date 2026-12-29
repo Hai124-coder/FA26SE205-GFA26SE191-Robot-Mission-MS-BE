@@ -48,6 +48,12 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
                     .Where(t => t.RobotId == robot.Id && activeTripStatuses.Contains(t.Status))
                     .Select(t => (string?)t.TripCode)
                     .FirstOrDefault(),
+                NextStopName = db.TripStops.AsNoTracking()
+                    .Where(s => s.Trip.RobotId == robot.Id && activeTripStatuses.Contains(s.Trip.Status)
+                        && s.Status != TripStopStatus.Done && s.Status != TripStopStatus.Skipped)
+                    .OrderBy(s => s.Seq)
+                    .Select(s => (string?)s.Location.Name)
+                    .FirstOrDefault(),
                 // The incident of the robot on the live map (robotDto of the mock): the oldest one still open.
                 Incident = db.Alerts.AsNoTracking()
                     .Where(a => a.RobotId == robot.Id && a.Status != AlertStatus.Resolved && a.Phase != null)
@@ -94,7 +100,8 @@ public sealed class RobotRepository(RobotMissionDbContext db) : IRobotRepository
             r.Incident?.AlertCode,
             r.Incident?.AlertType,
             r.Incident?.Phase,
-            r.Note
+            r.Note,
+            r.NextStopName
         )).ToList();
     }
 

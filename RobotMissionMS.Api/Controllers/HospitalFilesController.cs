@@ -12,11 +12,11 @@ namespace RobotMissionMS.Api.Controllers;
 [ApiController]
 [Route("api/v1/hospital-files")]
 [Authorize(Policy = AuthPolicies.OperatorOnly)]
-public sealed class HospitalFilesController(IImportService imports) : ControllerBase
+public sealed class HospitalFilesController(IImportService imports, TimeProvider clock) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<FrontendHospitalFiles>> List(CancellationToken cancellationToken) =>
-        Ok((await imports.ListHospitalFilesAsync(cancellationToken)).ToFrontend());
+        Ok((await imports.ListHospitalFilesAsync(User.FindFirstValue("rmms:floor"), cancellationToken)).ToFrontend(clock.GetUtcNow().UtcDateTime));
 
     [HttpPost("{id}/import")]
     public async Task<ActionResult<FrontendImportDraft>> Import(string id, CancellationToken cancellationToken)

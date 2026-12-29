@@ -35,7 +35,7 @@ public sealed class FrontendLogQuery
 public sealed record FrontendLogsResponse(IReadOnlyList<FrontendLog> Items, int Page, int PageSize, int Total,
     IReadOnlyList<string> Actors, IReadOnlyList<string> Actions);
 
-/// <summary>One line of S.logs of engine.js: t is HH:MM, at the full local time.</summary>
+/// <summary>One line of S.logs of engine.js: t is HH:MM (with the day when it is not today), at the full local time.</summary>
 public sealed record FrontendLog(long Id, string T, string At, string Who, string Role, string Act, string Obj);
 
 public static class FrontendLogContractMapper
@@ -117,14 +117,14 @@ public static class FrontendLogContractMapper
         Labels.Where(pair => pair.Value.Contains(text, StringComparison.CurrentCultureIgnoreCase)).Select(pair => pair.Key).ToList();
 
     public static FrontendLogsResponse ToFrontendLogs(this IReadOnlyList<ActivityLogEntryResponse> items, int page, int pageSize, int total,
-        ActivityLogFacets facets) => new(items.Select(ToFrontendLog).ToList(), page, pageSize, total,
+        ActivityLogFacets facets, DateTime now) => new(items.Select(item => item.ToFrontendLog(now)).ToList(), page, pageSize, total,
         facets.Actors.Select(name => name ?? SystemName).Distinct().ToList(),
         facets.Actions.Select(Label).Distinct().Order(StringComparer.Ordinal).ToList());
 
-    public static FrontendLog ToFrontendLog(this ActivityLogEntryResponse entry)
+    public static FrontendLog ToFrontendLog(this ActivityLogEntryResponse entry, DateTime now)
     {
         var act = Label(entry.Action);
-        return new(entry.Id, VietnamTime.Clock(entry.Timestamp), VietnamTime.Local(entry.Timestamp).ToString("yyyy'-'MM'-'dd HH':'mm':'ss"),
+        return new(entry.Id, VietnamTime.When(entry.Timestamp, now), VietnamTime.Local(entry.Timestamp).ToString("yyyy'-'MM'-'dd HH':'mm':'ss"),
             entry.Actor?.FullName ?? SystemName, entry.Actor is { } actor ? Roles.GetValueOrDefault(actor.Role, actor.Role) : SystemName, act,
             entry.DisplayText is { } text ? text.StartsWith(act + ": ", StringComparison.Ordinal) ? text[(act.Length + 2)..] : text
             : entry.Target.StartsWith("AuthSession", StringComparison.Ordinal) && entry.Actor is { } user ? user.Username : Readable(entry.Target));

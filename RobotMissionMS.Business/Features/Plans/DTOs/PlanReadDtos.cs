@@ -120,6 +120,8 @@ public sealed class PlanTaskResponse
     public required string Priority { get; init; }
     public string? DepartmentName { get; init; }
     public DateTimeOffset? DeadlineAt { get; init; }
+    /// <summary>The deadline as people read it, with its day when that is not today.</summary>
+    public string? DeadlineText { get; init; }
     public string? RobotCode { get; init; }
     public int? SlotNo { get; init; }
     public int? DeliveryStopSequence { get; init; }

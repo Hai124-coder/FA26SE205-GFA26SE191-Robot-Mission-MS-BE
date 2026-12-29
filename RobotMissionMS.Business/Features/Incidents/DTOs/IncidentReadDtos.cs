@@ -58,6 +58,19 @@ public sealed class IncidentDetailResponse : IncidentSummaryResponse
     public bool CargoUnsure { get; init; }
     /// <summary>Has to be answered with AS_FAULT; null when the sensors of the robot told where the cargo is.</summary>
     public IncidentCargoCheck? CargoCheck { get; init; }
+    /// <summary>While it is open: the last stored position of the robot and the rooms of its floor, in metres, to say where somebody has to go.</summary>
+    public double? RobotX { get; init; }
+    public double? RobotY { get; init; }
+    public IReadOnlyList<IncidentRoom> Rooms { get; init; } = [];
+    /// <summary>Cargo is where it was when the incident was raised; the robot may have handed over its last delivery since.</summary>
+    public IncidentCargoState CargoNow => Open && Cargo is IncidentCargoState.Onboard or IncidentCargoState.Pickup && Remaining.Count == 0 ? IncidentCargoState.None : Cargo;
+}
+
+/// <summary>A room on the map: its bottom left corner and its size in metres.</summary>
+public sealed record IncidentRoom(string Name, double X, double Y, double W, double H)
+{
+    /// <summary>0 inside the room.</summary>
+    public double DistanceTo(double x, double y) => double.Hypot(Math.Max(0, Math.Max(X - x, x - X - W)), Math.Max(0, Math.Max(Y - y, y - Y - H)));
 }
 
 /// <summary>CanBeAtPickup: the pickup is not reported as done, so the robot may not have loaded yet.</summary>

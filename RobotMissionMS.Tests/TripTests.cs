@@ -1,7 +1,12 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.EntityFrameworkCore;
+using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Mqtt;
 using RobotMissionMS.Business.Features.Robots.DTOs;
+using RobotMissionMS.Business.Features.Robots.Services;
 using RobotMissionMS.Business.Features.ChargingSessions.Services;
 using RobotMissionMS.Business.Features.Schedules.Services;
 using RobotMissionMS.Business.Features.Trips.Services;
@@ -70,12 +75,13 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
         await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 1);
         running = Active(await BoardAsync());
         Assert.Equal("LOADED", running["slots"]![0]!["state"]!.ToString());
-        Assert.StartsWith("cảm biến: ", running["sensorText"]!.ToString());
+        Assert.Matches(@"^còn hàng, khoảng [0-9,]+ kg$", running["sensorText"]!.ToString());
         Assert.True((bool)running["stops"]![0]!["done"]! && (bool)running["stops"]![1]!["current"]!);
 
         await ApplyAsync(trip, TripExecutionEventType.Arrived, 2);
         await ApplyAsync(trip, TripExecutionEventType.CompartmentEmpty, 2, trip.Missions.Single().Id);
         await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 2);
+        Assert.Equal("không còn hàng", Active(await BoardAsync())["sensorText"]!.ToString());
         await ApplyAsync(trip, TripExecutionEventType.Completed);
 
         Assert.Equal("COMPLETED", (await oper.GetAsync($"/tasks/{code}")).Text("status"));
@@ -87,6 +93,47 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal((trip.TripCode, "MED-01", "COMPLETED", 2, "Giao hàng"), (finished["id"]!.ToString(), finished["robotId"]!.ToString(), finished["status"]!.ToString(), (int)finished["stops"]!, finished["kindName"]!.ToString()));
         Assert.Equal(20, (int)board["lowBattery"]!);
         Assert.Equal("1/1 hoàn thành", (await oper.GetAsync("/plans")).Body!["items"]![0]!["result"]!.ToString());
+    }
+
+    [Fact]
+    public async Task The_map_names_the_next_stop_of_the_trip_and_not_a_room_the_robot_only_passes()
+    {
+        await AddAsync();
+        var trip = await ReleaseAsync();
+        // On its way the robot reports the junction in front of the waste room.
+        var state = new RobotStateMessage("MED-01", DateTimeOffset.UtcNow, 40, 20, 0, 90, 1, "MOVING", trip.TripCode, "J:F2-WASTE", Synced: true);
+        async Task<string> ActivityAsync()
+        {
+            var robot = (await api.ServiceAsync<IRobotService, RobotListResult>(service => service.GetRobotsAsync(new RobotListQuery(), null))).Response!.Single(item => item.RobotCode == "MED-01");
+            return robot.ToFrontendRobot(new RobotLiveView(robot, state, true, DateTime.UtcNow), new RobotLiveCatalog()).Activity;
+        }
+
+        Assert.Equal($"Tới: Phòng thuốc · {trip.TripCode}", await ActivityAsync());
+        await ApplyAsync(trip, TripExecutionEventType.PickupCompleted, 1);
+        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 1);
+        Assert.Equal($"Tới: Hồi sức tích cực · {trip.TripCode}", await ActivityAsync());
+    }
+
+    [Fact]
+    public async Task The_floor_is_told_how_many_missions_a_finished_trip_delivered()
+    {
+        await AddAsync();
+        await using var hub = api.Hub(oper.AccessToken);
+        var heard = new ConcurrentQueue<string>();
+        hub.On<JsonElement>("toast", item => heard.Enqueue($"{item.GetProperty("data").GetProperty("screen").GetString()}: {item.GetProperty("data").GetProperty("message").GetString()}"));
+        await hub.StartAsync();
+        await hub.InvokeAsync("JoinFloor", "F2");
+        var trip = await ReleaseAsync();
+        await ApplyAsync(trip, TripExecutionEventType.PickupCompleted, 1);
+        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 1);
+        await ApplyAsync(trip, TripExecutionEventType.Arrived, 2);
+        await ApplyAsync(trip, TripExecutionEventType.CompartmentEmpty, 2, trip.Missions.Single().Id);
+        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 2);
+        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 2);
+        await ApplyAsync(trip, TripExecutionEventType.Completed);
+        for (var i = 0; i < 40 && heard.IsEmpty; i++) await Task.Delay(50);
+        await Task.Delay(200);
+        Assert.Equal([$"SC-17: MED-01 xong chuyến {trip.TripCode}: giao được 1/1 đơn, đang về trạm"], heard);
     }
 
     [Fact]

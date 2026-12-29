@@ -21,7 +21,7 @@ public sealed class LogsController(IActivityLogService logs, TimeProvider clock)
         var result = await logs.GetAsync(query.ToQuery(), cancellationToken);
         if (!result.IsSuccess) return Failure(result.Error!.Value).ToResult();
         var page = result.Response!;
-        return Ok(page.Items.ToFrontendLogs(page.Page, page.PageSize, page.Total, await logs.GetFacetsAsync(cancellationToken)));
+        return Ok(page.Items.ToFrontendLogs(page.Page, page.PageSize, page.Total, await logs.GetFacetsAsync(cancellationToken), clock.GetUtcNow().UtcDateTime));
     }
 
     /// <summary>The same lines as the screen, without the 300 limit, as a CSV that Excel opens.</summary>
@@ -31,8 +31,9 @@ public sealed class LogsController(IActivityLogService logs, TimeProvider clock)
     {
         var result = await logs.ExportAsync(query.ToQuery(), cancellationToken);
         if (!result.IsSuccess) return Failure(result.Error!.Value).ToResult();
-        var name = $"RMMS_nhat-ky_{VietnamTime.Local(clock.GetUtcNow().UtcDateTime):yyyyMMdd'-'HHmm}.csv";
-        return File(FrontendLogContractMapper.ToCsv(result.Items!.Select(item => item.ToFrontendLog())), "text/csv; charset=utf-8", name);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var name = $"RMMS_nhat-ky_{VietnamTime.Local(now):yyyyMMdd'-'HHmm}.csv";
+        return File(FrontendLogContractMapper.ToCsv(result.Items!.Select(item => item.ToFrontendLog(now))), "text/csv; charset=utf-8", name);
     }
 
     private static FrontendProblem Failure(ActivityLogQueryError error) => error switch

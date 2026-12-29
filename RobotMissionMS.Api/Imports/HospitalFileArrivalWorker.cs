@@ -7,10 +7,10 @@ namespace RobotMissionMS.Api.Imports;
 
 /// <summary>
 /// A hospital file counts from its ReceivedAt (the demo data drops them 7 minutes apart like engine.js). When one arrives: import.received
-/// and the toast of emit('file'). Files that arrived while the API was off are only listed.
+/// and the toast of emit('file'), on the floors it has rows for. Files that arrived while the API was off are only listed.
 /// </summary>
 public sealed class HospitalFileArrivalWorker(IServiceScopeFactory scopes, IOperationsRealtimePublisher realtime, IToastPublisher toasts, TimeProvider clock,
-    ILogger<HospitalFileArrivalWorker> logger) : BackgroundService
+    HospitalFileFloors fileFloors, ILogger<HospitalFileArrivalWorker> logger) : BackgroundService
 {
     private DateTime last = clock.GetUtcNow().UtcDateTime;
 
@@ -31,13 +31,18 @@ public sealed class HospitalFileArrivalWorker(IServiceScopeFactory scopes, IOper
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
         var files = await db.HospitalFiles.AsNoTracking().Where(file => file.ReceivedAt > last && file.ReceivedAt <= now).OrderBy(file => file.ReceivedAt)
-            .Select(file => new { file.FileCode, file.FileName, file.SenderName, file.RowCount }).ToListAsync(ct);
+            .Select(file => new { file.Id, file.FileCode, file.FileName, file.SenderName, file.RowCount }).ToListAsync(ct);
         last = now;
+        if (files.Count == 0) return;
+        var floors = await fileFloors.OfAsync(db, files.Select(file => file.Id).ToList(), ct);
         foreach (var file in files)
         {
-            // The inbox is shared by every floor.
-            await realtime.PublishAsync("import.received", null, new { fileId = file.FileCode, fileName = file.FileName, sender = file.SenderName, rows = file.RowCount }, ct);
-            await toasts.ToastAsync(null, $"Bệnh viện gửi file mới: {file.FileName} ({file.SenderName}, {file.RowCount} dòng)", "file", "SC-10", ct);
+            IEnumerable<string?> told = floors.Contains(file.Id) ? floors[file.Id] : [null];
+            foreach (var floor in told)
+            {
+                await realtime.PublishAsync("import.received", floor, new { fileId = file.FileCode, fileName = file.FileName, sender = file.SenderName, rows = file.RowCount }, ct);
+                await toasts.ToastAsync(floor, $"Bệnh viện gửi file mới: {file.FileName} ({file.SenderName}, {file.RowCount} dòng)", "file", "SC-10", ct);
+            }
         }
     }
 }

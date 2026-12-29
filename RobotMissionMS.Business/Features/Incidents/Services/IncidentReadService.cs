@@ -62,6 +62,9 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
         var timeline = alert.TimelineEntries.Where(entry => entry.Note is not null).OrderBy(entry => entry.OccurredAt).ThenBy(entry => entry.Id)
             .Select(entry => new IncidentTimelineResponse(entry.OccurredAt, entry.Note!, entry.ActorUser?.FullName)).ToList();
         var tries = IncidentFlags.SelfTries(alert.TimelineEntries);
+        var rooms = summary.Open && alert.Robot is { } standing
+            ? await db.Locations.AsNoTracking().Where(value => value.ZoneId == standing.ZoneId && value.IsActive && value.RectX != null && value.RectY != null && value.RectW != null && value.RectH != null)
+                .Select(value => new IncidentRoom(value.Name, value.RectX!.Value, value.RectY!.Value, value.RectW!.Value, value.RectH!.Value)).ToListAsync(cancellationToken) : [];
         return IncidentDetailResult.Success(new IncidentDetailResponse
         {
             Id = summary.Id, Type = summary.Type, Category = summary.Category, RobotCode = summary.RobotCode, Open = summary.Open, DetectedAt = summary.DetectedAt,
@@ -82,7 +85,7 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
             HumanName = alert.AssignedToName, HumanSince = alert.AssignedAt, SelfTries = tries,
             SelfNextTryAt = summary.Phase == IncidentPhase.Self && summary.Open ? alert.CreatedAt.AddSeconds(IncidentRules.SelfSeconds * (tries + 1)) : null,
             Operators = decide ? await OperatorsAsync(userId, alert.ZoneId, cancellationToken) : [],
-            HeartbeatTimeoutSeconds = await db.HeartbeatTimeoutAsync(cancellationToken)
+            HeartbeatTimeoutSeconds = await db.HeartbeatTimeoutAsync(cancellationToken), RobotX = alert.Robot?.CurrentX, RobotY = alert.Robot?.CurrentY, Rooms = rooms
         });
     }
 

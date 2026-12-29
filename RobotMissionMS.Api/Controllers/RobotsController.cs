@@ -54,7 +54,7 @@ public sealed class RobotsController(
             }).ToList();
         if (!User.IsInRole("ADMIN")) return Ok(new FrontendRobotsResponse(robots, humans));
         var retired = await admin.GetRetiredAsync(cancellationToken);
-        return Ok(new FrontendRobotsAdminResponse(robots, humans, retired.Select(robot => robot.ToFrontend()).ToList(), await admin.GetFreshCodesAsync(cancellationToken)));
+        return Ok(new FrontendRobotsAdminResponse(robots, humans, retired.Select(robot => robot.ToFrontend(DateTime.UtcNow)).ToList(), await admin.GetFreshCodesAsync(cancellationToken)));
     }
 
     /// <summary>SC-14: state, slots by sensor, current trip, recent events and today's performance.</summary>

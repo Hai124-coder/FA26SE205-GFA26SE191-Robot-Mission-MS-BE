@@ -62,6 +62,14 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         .OrderBy(command => command.NextAttemptAt).Select(command => command.CommandType).ToListAsync());
     private async Task<JsonNode> DetailAsync(string code) => (await oper.GetAsync($"/incidents/{code}")).Body!;
     private Task<ApiReply> ActAsync(string code, object body) => oper.PostAsync($"/incidents/{code}/actions", body);
+    private static string Cargo(JsonNode detail) => string.Concat(detail["cargoNote"]!.AsArray().Select(part => part!["text"]!.ToString()));
+    /// <summary>Puts the robot in the middle of a room, or half a metre outside its lower edge, where the corridor runs or another room is farther.</summary>
+    private Task<int> StandAsync(Guid robotId, string room, bool inside) => api.DbAsync(async db =>
+    {
+        var at = await db.Locations.Where(location => location.Code == room).Select(location => new { X = location.RectX!.Value, Y = location.RectY!.Value, W = location.RectW!.Value, H = location.RectH!.Value }).SingleAsync();
+        var (x, y) = (at.X + at.W / 2, inside ? at.Y + at.H / 2 : at.Y - 0.5);
+        return await db.Robots.Where(robot => robot.Id == robotId).ExecuteUpdateAsync(set => set.SetProperty(robot => robot.CurrentX, x).SetProperty(robot => robot.CurrentY, y));
+    });
     private static List<string> Texts(JsonNode detail) => detail["timeline"]!.AsArray().Select(entry => entry!["text"]!.ToString()).ToList();
 
     [Fact]
@@ -69,13 +77,17 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
     {
         var trip = await DispatchAsync();
         await AtDepartmentAsync(trip);
+        // It broke down in the corridor, half a metre in front of the intensive care unit.
+        await StandAsync(trip.RobotId, "F2-ICU", inside: false);
+        var place = $" {trip.Robot.RobotCode} đang ở gần Hồi sức tích cực.";
         var code = await RaiseAsync(new RaiseIncidentRequest { Type = "FAULT", RobotId = trip.RobotId, StopRobot = true });
 
         var detail = await DetailAsync(code);
         Assert.Equal(("B2", "decide", "Chờ Operator", "crit"), (detail["doc"]!["code"]!.ToString(), detail["phase"]!["key"]!.ToString(), detail["phase"]!["label"]!.ToString(), detail["severity"]!["key"]!.ToString()));
         Assert.Equal(("HUMAN", "Cử Operator đến giao tay"), (detail["decision"]!["proposal"]!["action"]!.ToString(), detail["decision"]!["proposal"]!["label"]!.ToString()));
         Assert.Empty(detail["decision"]!["options"]!.AsArray());
-        Assert.Equal("Hàng đã lên robot.", detail["cargoNote"]![0]!["text"]!.ToString());
+        Assert.Equal($"Hàng đã lên robot. Robot đã lấy hàng ở Phòng thuốc, hàng đang nằm trong robot {trip.Robot.RobotCode}.", Cargo(detail)[..^place.Length]);
+        Assert.EndsWith(place, Cargo(detail));
         Assert.Equal(["Phát hiện: Robot báo lỗi (Nghiêm trọng), tạo cảnh báo", "Policy đề xuất: Cử Operator đến giao tay"], Texts(detail));
         Assert.Equal(RobotState.Error, (await RobotAsync(trip.Robot.RobotCode)).State);
         Assert.Equal(["STOP"], await CommandsAsync(trip.Robot.RobotCode));
@@ -84,6 +96,8 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         (await ActAsync(code, new { action = "HUMAN_DONE", after = "MAINTENANCE" })).IsProblem(409, "ACTION_NOT_ALLOWED", "Sự cố không ở bước giao tay");
         var name = detail["decision"]!["operators"]![0]!["name"]!.ToString();
         var sent = await ActAsync(code, new { action = "ACCEPT", assignee = name });
+        Assert.StartsWith($"{code} · {trip.Robot.RobotCode}: cử {name} tới chỗ robot",
+            await api.DbAsync(db => db.ActivityLogs.Where(log => log.Action == "INCIDENT_HUMAN_SENT").Select(log => log.DisplayText).SingleAsync()));
         Assert.Equal(200, sent.Status);
         Assert.Equal(("human", name), (sent.Body!["incident"]!["phase"]!["key"]!.ToString(), sent.Body["incident"]!["human"]!["name"]!.ToString()));
         Assert.Equal("MAINTENANCE", sent.Body["incident"]!["human"]!["confirm"]!["after"]!.ToString());
@@ -95,6 +109,8 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(200, done.Status);
         Assert.Equal("done", done.Body!["incident"]!["phase"]!["key"]!.ToString());
         Assert.StartsWith($"{name} đã giao tay 1 điểm (COMPLETED_BY_HUMAN)", done.Body["incident"]!["resolution"]!["text"]!.ToString());
+        Assert.Contains("Trần Thị Mai xác nhận đã giao tay xong; robot chuyển sang bảo trì", Texts(done.Body["incident"]!));
+        Assert.DoesNotContain(place, Cargo(done.Body["incident"]!));
         Assert.Equal(MissionStatus.CompletedByHuman, (await MissionAsync(trip.Missions.Single().Id)).Status);
         Assert.Equal("1/1 hoàn thành · 1 người giao tay", (await oper.GetAsync("/plans")).Body!["items"]![0]!["result"]!.ToString());
         Assert.Equal(TripStatus.Aborted, await api.DbAsync(db => db.Trips.Where(value => value.Id == trip.Id).Select(value => value.Status).SingleAsync()));
@@ -118,6 +134,31 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         (await ActAsync(code, new { action = "HUMAN", assignee = "Không Có Ai" })).IsProblem(400, "VALIDATION", "Chọn Operator được cử");
         Assert.Equal("decide", (await DetailAsync(code))["phase"]!["key"]!.ToString());
         Assert.Null((await AlertAsync(code)).AssignedToUserId);
+    }
+
+    [Fact]
+    public async Task A_robot_emptied_after_it_broke_down_has_nothing_left_to_deliver_by_hand()
+    {
+        var trip = await DispatchAsync();
+        await AtDepartmentAsync(trip);
+        await StandAsync(trip.RobotId, "F2-ICU", inside: true);
+        var code = await RaiseAsync(new RaiseIncidentRequest { Type = "FAULT", RobotId = trip.RobotId, StopRobot = true });
+        // The nurse takes the goods out of the robot that stands there.
+        await ApplyAsync(trip, TripExecutionEventType.CompartmentEmpty, 2, trip.Missions.Single().Id);
+
+        var detail = await DetailAsync(code);
+        Assert.Equal($"Robot không chở hàng (không còn điểm giao nào). {trip.Robot.RobotCode} đang ở Hồi sức tích cực.", Cargo(detail));
+        Assert.StartsWith("Robot không còn hàng phải lấy ra.", detail["decision"]!["why"]!.ToString());
+        var name = detail["decision"]!["operators"]![0]!["name"]!.ToString();
+        var sent = (await ActAsync(code, new { action = "ACCEPT", assignee = name })).Body!["incident"]!;
+        Assert.Contains($"Trần Thị Mai cử {name} tới kiểm tra robot, không còn hàng phải giao tay", Texts(sent));
+        Assert.Equal(("đang tới kiểm tra robot, không còn hàng phải giao tay", "Đã kiểm tra, không còn hàng phải giao, robot đi bảo trì"),
+            (sent["human"]!["doing"]!.ToString(), sent["human"]!["confirm"]!["label"]!.ToString()));
+        Assert.Null(sent["human"]!["confirm"]!["hint"]);
+
+        var done = (await ActAsync(code, new { action = "HUMAN_DONE", after = "MAINTENANCE" })).Body!["incident"]!;
+        Assert.Contains("Trần Thị Mai xác nhận đã kiểm tra, không còn hàng phải giao; robot chuyển sang bảo trì", Texts(done));
+        Assert.Equal(MissionStatus.Completed, (await MissionAsync(trip.Missions.Single().Id)).Status);
     }
 
     [Fact]
@@ -241,7 +282,7 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         var code = await RaiseAsync(new RaiseIncidentRequest { Type = "DISCONNECTED", RobotId = trip.RobotId });
         var detail = await DetailAsync(code);
         Assert.Equal(("WAIT_CONN", "B5"), (detail["decision"]!["proposal"]!["action"]!.ToString(), detail["doc"]!["code"]!.ToString()));
-        Assert.Equal(5, (int)detail["disconnectTimeout"]!);
+        Assert.Equal(4, (int)detail["disconnectTimeout"]!);
 
         var waiting = await ActAsync(code, new { action = "ACCEPT" });
         Assert.Equal(("decide", "Robot kết nối lại thì sự cố tự đóng"), (waiting.Body!["incident"]!["phase"]!["key"]!.ToString(), waiting.Body["messages"]![0]!["message"]!.ToString()));

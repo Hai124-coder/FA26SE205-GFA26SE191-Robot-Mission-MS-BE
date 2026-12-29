@@ -117,7 +117,7 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
     public async Task Task_has_the_mock_shape()
     {
         var task = await TaskAsync(await AddAsync());
-        Assert.Equal(["actions", "capPerSlot", "deadline", "department", "departmentName", "failCount", "failReason", "floor", "id", "itemCode", "itemText", "late", "note",
+        Assert.Equal(["actions", "capPerSlot", "deadline", "deadlineText", "department", "departmentName", "failCount", "failReason", "floor", "id", "itemCode", "itemText", "late", "note",
             "onboard", "part", "parts", "priority", "quantity", "requestCode", "robotId", "score", "slot", "status", "statusLabel", "statusTone", "type", "typeName", "unit",
             "userNote", "waitedSeconds", "weightKg"], task.AsObject().Select(pair => pair.Key).Order(StringComparer.Ordinal));
         (await oper.GetAsync("/tasks/NV-KHONG-CO")).IsProblem(404, "NOT_FOUND", "Nhiệm vụ không còn");

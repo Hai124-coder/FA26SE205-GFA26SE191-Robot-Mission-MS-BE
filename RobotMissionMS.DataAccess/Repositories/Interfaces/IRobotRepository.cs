@@ -197,7 +197,8 @@ public sealed record RobotListRow(
     string?   IncidentCode = null,
     string?   IncidentType = null,
     IncidentPhase? IncidentPhase = null,
-    string?   Note = null
+    string?   Note = null,
+    string?   NextStopName = null
 );
 
 public sealed record RobotDetailRow(
