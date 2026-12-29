@@ -2,7 +2,7 @@ namespace RobotMissionMS.Business.Features.Maps.Services;
 
 public enum MapError
 {
-    InvalidRequest, FloorNotFound, InvalidMap, VersionNotFound, VersionNotDraft, NodesInUse, WorldMismatch, EdgeNotFound
+    InvalidRequest, FloorNotFound, InvalidMap, VersionNotFound, VersionNotDraft, NodesInUse, WorldMismatch, MaintenanceRequired, TripsRunning, EdgeNotFound
 }
 
 public sealed class MapResult<T> where T : class
@@ -11,7 +11,7 @@ public sealed class MapResult<T> where T : class
     public T? Response { get; }
     public MapError? Error { get; }
 
-    /// <summary>D1 errors of the file, location codes that lose their node (D2), or nodes moved away from the Webots world.</summary>
+    /// <summary>D1 errors of the file, location codes that lose their node (D2), nodes moved away from the Webots world, or the number of trips still running.</summary>
     public IReadOnlyList<string> Details { get; }
     public bool IsSuccess => Error is null;
     public static MapResult<T> Success(T response) => new(response, null, null);

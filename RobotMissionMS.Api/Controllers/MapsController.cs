@@ -67,7 +67,10 @@ public sealed class MapsController(IMapService mapService, MapChangeNotifier cha
             imported.Warnings, imported.AffectedLocationCodes));
     }
 
-    /// <summary>Refused when a location loses its node (MAP_NODE_IN_USE) or a node moves away from the Webots world (MAP_WORLD_MISMATCH).</summary>
+    /// <summary>
+    /// Refused when a location loses its node (MAP_NODE_IN_USE), when a node moves away from the Webots world (MAP_WORLD_MISMATCH), and while the
+    /// floor is in use: a floor that has a map needs maintenance mode and no running trip (MAP_NEEDS_MAINTENANCE).
+    /// </summary>
     [HttpPost("{floorCode}/map-versions/{versionNo:int}/publish")]
     [ProducesResponseType(typeof(FrontendMapVersion), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]

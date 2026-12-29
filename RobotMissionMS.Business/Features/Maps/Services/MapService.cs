@@ -68,6 +68,8 @@ public sealed class MapService(IMapRepository repository) : IMapService
             MapPublishDataKind.VersionNotDraft => MapResult<MapVersionResponse>.Failure(MapError.VersionNotDraft),
             MapPublishDataKind.LocationsUseRemovedNodes => MapResult<MapVersionResponse>.Failure(MapError.NodesInUse, result.Details),
             MapPublishDataKind.WorldMismatch => MapResult<MapVersionResponse>.Failure(MapError.WorldMismatch, result.Details),
+            MapPublishDataKind.MaintenanceRequired => MapResult<MapVersionResponse>.Failure(MapError.MaintenanceRequired, result.Details),
+            MapPublishDataKind.TripsRunning => MapResult<MapVersionResponse>.Failure(MapError.TripsRunning, result.Details),
             _ => throw new InvalidOperationException("Map repository returned an invalid publish result.")
         };
     }

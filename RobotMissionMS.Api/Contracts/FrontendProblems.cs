@@ -280,6 +280,11 @@ public static class FrontendProblems
         MapError.WorldMismatch => new(409, "MAP_WORLD_MISMATCH",
             $"Bản đồ mới dời {string.Join(", ", result.Details)} khỏi chỗ cũ, robot Webots sẽ đi lệch. Giữ nguyên toạ độ các điểm đã có rồi tải lại.")
             { Extensions = new Dictionary<string, object?> { ["references"] = result.Details } },
+        MapError.MaintenanceRequired => new(409, "MAP_NEEDS_MAINTENANCE", result.Details is ["0"]
+            ? "Tầng đang nhận chuyến mới nên chưa phát hành được. Bấm “Bảo trì tầng” rồi phát hành lại."
+            : $"Tầng đang có {result.Details[0]} chuyến chạy nên chưa phát hành được. Bấm “Bảo trì tầng”, chờ các chuyến này xong rồi phát hành."),
+        MapError.TripsRunning => new(409, "MAP_NEEDS_MAINTENANCE",
+            $"Còn {result.Details[0]} chuyến đang chạy trên tầng. Chờ các chuyến này xong rồi phát hành."),
         MapError.EdgeNotFound => new(404, "NOT_FOUND", "Không có đoạn đường này trên bản đồ đang dùng"),
         _ => throw new ArgumentOutOfRangeException(nameof(result))
     };

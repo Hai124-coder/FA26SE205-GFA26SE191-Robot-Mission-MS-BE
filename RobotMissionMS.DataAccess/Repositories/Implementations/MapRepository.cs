@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -80,6 +81,15 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
         var current = await GetPublishedShapeAsync(floorId, cancellationToken);
         if (current is not null && Moved(current, map) is { Count: > 0 } moved)
             return new MapPublishData(MapPublishDataKind.WorldMismatch, null, moved);
+        // F-03: the paths of a floor in use change only in maintenance mode and after its last trip; the first map of a floor has no traffic yet.
+        // DRAINING stays in the database when the last trip ends, so the trips are counted here and the mode only has to be not NORMAL.
+        if (current is not null)
+        {
+            var activeTrips = await CountActiveTripsAsync(floorId, cancellationToken);
+            if (floor.OperationMode == ZoneMode.Normal || activeTrips != 0)
+                return new MapPublishData(floor.OperationMode == ZoneMode.Normal ? MapPublishDataKind.MaintenanceRequired : MapPublishDataKind.TripsRunning,
+                    null, [activeTrips.ToString(CultureInfo.InvariantCulture)]);
+        }
 
         var published = await db.MapVersions.Where(version => version.ZoneId == floorId && version.Status == MapVersionStatus.Published)
             .ToListAsync(cancellationToken);
@@ -132,13 +142,15 @@ public sealed class MapRepository(RobotMissionDbContext db) : IMapRepository
         var floor = await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {floorId} FOR UPDATE")
             .SingleOrDefaultAsync(cancellationToken);
         if (floor is null) return null;
-        var activeTrips = await db.Trips.CountAsync(trip => trip.ZoneId == floorId
-            && (trip.Status == TripStatus.Dispatched || trip.Status == TripStatus.InProgress), cancellationToken);
+        var activeTrips = await CountActiveTripsAsync(floorId, cancellationToken);
         floor.OperationMode = enabled ? (activeTrips == 0 ? ZoneMode.Maintenance : ZoneMode.Draining) : ZoneMode.Normal;
         AddAuditLog(userId, occurredAtUtc, enabled ? "FLOOR_MAINTENANCE_ON" : "FLOOR_MAINTENANCE_OFF", $"Floor:{floor.Code};ActiveTrips:{activeTrips}", floorId);
         await db.SaveChangesAsync(cancellationToken); await transaction.CommitAsync(cancellationToken);
         return new FloorMaintenanceData(floor.Code, floor.OperationMode, activeTrips);
     }
+
+    private Task<int> CountActiveTripsAsync(Guid floorId, CancellationToken cancellationToken) => db.Trips.CountAsync(trip => trip.ZoneId == floorId
+        && (trip.Status == TripStatus.Dispatched || trip.Status == TripStatus.InProgress), cancellationToken);
 
     private void AddAuditLog(Guid userId, DateTime occurredAtUtc, string action, string targetObject, Guid floorId) => db.ActivityLogs.Add(new ActivityLog
     { UserId = userId, Timestamp = DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc), Action = action, TargetObject = targetObject, ZoneId = floorId });

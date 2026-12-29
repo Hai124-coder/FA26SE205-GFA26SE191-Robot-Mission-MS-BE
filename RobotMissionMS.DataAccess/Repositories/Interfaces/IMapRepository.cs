@@ -29,7 +29,7 @@ public sealed record MapEdgeCreateRow(string FromCode, string ToCode, double Dis
 /// <summary>What the Webots world was built from: floor size and node coordinates of the published map.</summary>
 public sealed record PublishedMapShapeRow(double WidthM, double HeightM, double? CorridorY, string? BackgroundImagePath,
     IReadOnlyDictionary<string, (double X, double Y)> Nodes);
-public enum MapPublishDataKind { Success, VersionNotFound, VersionNotDraft, LocationsUseRemovedNodes, WorldMismatch }
+public enum MapPublishDataKind { Success, VersionNotFound, VersionNotDraft, LocationsUseRemovedNodes, WorldMismatch, MaintenanceRequired, TripsRunning }
 public sealed record MapPublishData(MapPublishDataKind Kind, MapVersionRow? Version, IReadOnlyList<string> Details);
 public enum MapEdgeUpdateData { Success, EdgeNotFound }
 public sealed record FloorMaintenanceData(string FloorCode, ZoneMode OperationMode, int ActiveTripCount);

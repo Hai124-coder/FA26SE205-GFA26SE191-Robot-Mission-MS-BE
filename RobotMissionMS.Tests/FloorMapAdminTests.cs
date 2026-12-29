@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Business.Features.Plans.Services;
+using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
 using Xunit;
 
@@ -64,6 +65,9 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
             .Select(version => new ValueTuple<double, double>(version.WidthM, version.HeightM)).SingleAsync());
         return Encoding.UTF8.GetBytes(new JsonObject { ["widthM"] = width, ["heightM"] = height, ["nodes"] = nodes, ["edges"] = edges }.ToJsonString());
     }
+
+    private async Task<string> MaintenanceAsync(string floor, bool enabled) =>
+        (await admin.PostAsync($"/floors/{floor}/maintenance", new { enabled })).Body!["operationMode"]!.ToString();
 
     private async Task<int> DraftAsync(string floor, byte[] file)
     {
@@ -179,6 +183,7 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
         var added = await admin.UploadAsync($"/floors/{floor}/map-versions", file, "ban-do.json");
         Assert.Contains(added.Body!["warnings"]!.AsArray(), warning => warning!.ToString().Contains($"{floor}-NEW"));
         var version = (int)added.Body!["version"]!["version"]!;
+        await MaintenanceAsync(floor, true);
         var published = await admin.PostAsync($"/floors/{floor}/map-versions/{version}/publish");
         Assert.Equal((200, "PUBLISHED"), (published.Status, (published.Status == 200 ? published.Body!["status"] : published.Body!["type"])!.ToString()));
         (await admin.PostAsync($"/floors/{floor}/map-versions/{version}/publish")).IsProblem(409, "MAP_VERSION_NOT_DRAFT", "Chỉ phát hành được bản nháp");
@@ -198,9 +203,64 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_new_map_waits_for_maintenance_mode_and_for_the_last_trip()
+    {
+        var floor = await CopyOfF2Async();
+        var version = await DraftAsync(floor, await MapFileAsync(floor, (nodes, edges) =>
+        {
+            nodes.Add(new JsonObject { ["code"] = $"{floor}-NEW", ["nodeType"] = "STOP", ["x"] = 50, ["y"] = 30 });
+            edges.Add(new JsonObject { ["from"] = $"{floor}-NEW", ["to"] = $"J:{floor}-ICU", ["distanceMeters"] = 8 });
+        }));
+        async Task RefusedAsync(string reason)
+        {
+            (await admin.PostAsync($"/floors/{floor}/map-versions/{version}/publish")).IsProblem(409, "MAP_NEEDS_MAINTENANCE", reason);
+            Assert.Equal(1, (int)(await admin.GetAsync($"/floors/{floor}/map")).Body!["version"]!);
+            var versions = (await admin.GetAsync($"/floors/{floor}/map-versions")).Body!["items"]!.AsArray();
+            Assert.Equal(["DRAFT", "PUBLISHED"], versions.Select(item => item!["status"]!.ToString()));
+        }
+        await RefusedAsync("Tầng đang nhận chuyến mới nên chưa phát hành được. Bấm “Bảo trì tầng” rồi phát hành lại.");
+
+        var trip = await api.DbAsync(async db =>
+        {
+            var running = new Trip
+            {
+                Id = Guid.NewGuid(), Kind = TripKind.Delivery, Status = TripStatus.InProgress, CreatedAt = DateTime.UtcNow, DispatchedAt = DateTime.UtcNow, StartedAt = DateTime.UtcNow,
+                ZoneId = await db.Zones.Where(zone => zone.Code == floor).Select(zone => zone.Id).SingleAsync(),
+                RobotId = await db.Robots.Where(robot => robot.RobotCode == "MED-01").Select(robot => robot.Id).SingleAsync(),
+                MapVersionId = await db.MapVersions.Where(map => map.Zone.Code == floor && map.VersionNo == 1).Select(map => map.Id).SingleAsync()
+            };
+            db.Trips.Add(running);
+            await db.SaveChangesAsync();
+            return running.Id;
+        });
+        await RefusedAsync("Tầng đang có 1 chuyến chạy nên chưa phát hành được. Bấm “Bảo trì tầng”, chờ các chuyến này xong rồi phát hành.");
+        Assert.Equal("DRAINING", await MaintenanceAsync(floor, true));
+        await RefusedAsync("Còn 1 chuyến đang chạy trên tầng. Chờ các chuyến này xong rồi phát hành.");
+
+        // Nobody switches the mode when the last trip ends: the floor is in maintenance from then on, and the map can be published.
+        await api.DbAsync(db => db.Trips.Where(value => value.Id == trip).ExecuteUpdateAsync(set => set.SetProperty(value => value.Status, TripStatus.Completed)
+            .SetProperty(value => value.CompletedAt, DateTime.UtcNow)));
+        Assert.Equal("MAINTENANCE", (await admin.GetAsync("/floors")).Body!["items"]!.AsArray().Single(item => item!["code"]!.ToString() == floor)!["mode"]!.ToString());
+        Assert.Equal(200, (await admin.PostAsync($"/floors/{floor}/map-versions/{version}/publish")).Status);
+        Assert.Equal(version, (int)(await admin.GetAsync($"/floors/{floor}/map")).Body!["version"]!);
+        Assert.Equal("NORMAL", await MaintenanceAsync(floor, false));
+    }
+
+    [Fact]
+    public async Task The_first_map_of_a_new_floor_needs_no_maintenance_mode()
+    {
+        var floor = NewFloorCode();
+        Assert.Equal(201, (await admin.PostAsync("/floors", new { code = floor, name = $"Tầng thử {floor}" })).Status);
+        var version = await DraftAsync(floor, await MapFileAsync("F2"));
+        Assert.Equal(200, (await admin.PostAsync($"/floors/{floor}/map-versions/{version}/publish")).Status);
+        Assert.Equal(version, (int)(await admin.GetAsync($"/floors/{floor}/map")).Body!["version"]!);
+    }
+
+    [Fact]
     public async Task Publishing_one_version_after_another_always_succeeds()
     {
         var floor = await CopyOfF2Async();
+        await MaintenanceAsync(floor, true);
         for (var i = 1; i <= 6; i++)
         {
             var version = await DraftAsync(floor, await MapFileAsync(floor, (nodes, edges) =>
