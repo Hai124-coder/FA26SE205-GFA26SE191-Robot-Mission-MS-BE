@@ -64,14 +64,19 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
         return assign;
     }
 
-    /// <summary>The simple plan to compare with: missions in the order they were created, robots filled one after the other.</summary>
-    public Dictionary<Guid, List<PlannerMission>> Baseline(IReadOnlyList<PlannerRobot> ready)
+    /// <summary>
+    /// The simple way to compare a plan with: its missions in the order they were created, robots filled one after the other. Only the missions
+    /// the plan carries, because the finish and the distance of two plans say something only for the same missions. What finds no room in the first
+    /// round goes in a trip of its own as soon as a robot is back.
+    /// </summary>
+    public PlanEvaluation Baseline(IReadOnlyList<PlannerRobot> ready, PlanEvaluation plan)
     {
+        var carried = plan.Trips.SelectMany(trip => trip.Missions).Select(mission => mission.Id).ToHashSet();
         var assign = ready.ToDictionary(robot => robot.Id, _ => new List<PlannerMission>());
-        foreach (var mission in pending.OrderBy(mission => mission.Code, StringComparer.Ordinal))
+        foreach (var mission in pending.Where(mission => carried.Contains(mission.Id)).OrderBy(mission => mission.Code, StringComparer.Ordinal))
             if (ready.FirstOrDefault(robot => Fits(robot, assign[robot.Id], mission) && CanReach(robot, mission)
                 && robot.Battery >= BatteryNeeded(robot, [.. assign[robot.Id], mission])) is { } robot) assign[robot.Id].Add(mission);
-        return assign;
+        return Evaluate(assign, fixedOrder: true, carried);
     }
 
     /// <summary>fits() of engine.js: type (BR-13), free slot (BR-11), a pickup point, and the pickup of the missions already on it (BR-10).</summary>
@@ -93,9 +98,10 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
 
     /// <summary>
     /// evaluate() and reasonFor() of engine.js. With fixedOrder the stops keep the given order, otherwise the best order is searched
-    /// (all orders up to 5 missions). The order of the dictionary is the order of the trips.
+    /// (all orders up to 5 missions). The order of the dictionary is the order of the trips. Missions of secondRound that got no trip count
+    /// for the finish and the distance with a trip of their own.
     /// </summary>
-    public PlanEvaluation Evaluate(IReadOnlyDictionary<Guid, List<PlannerMission>> assign, bool fixedOrder)
+    public PlanEvaluation Evaluate(IReadOnlyDictionary<Guid, List<PlannerMission>> assign, bool fixedOrder, IReadOnlySet<Guid>? secondRound = null)
     {
         var result = new PlanEvaluation();
         var finish = now;
@@ -125,6 +131,11 @@ public sealed class DispatchPlanner(PlannerSettings settings, IReadOnlyList<Plan
                 var slot = slots.OrderBy(value => value.Free).First();
                 done = slot.Free + Travel(slot.Robot, slot.Robot.Home ?? mission.Pickup, mission.Pickup) + Travel(slot.Robot, mission.Pickup, mission.Dest) + 2 * settings.StopSeconds;
                 slot.Free = done + Travel(slot.Robot, mission.Dest, slot.Robot.Home ?? mission.Dest);
+                if (secondRound?.Contains(mission.Id) == true)
+                {
+                    finish = Math.Max(finish, slot.Free);
+                    result.DistanceM += Run(slot.Robot, [mission]).Distance;
+                }
             }
             result.Waiting.Add(mission.Id);
             result.Deliveries[mission.Id] = new PlannedDelivery(At(done), null, mission.Pickup is null ? null : mission.RobotTypeId);

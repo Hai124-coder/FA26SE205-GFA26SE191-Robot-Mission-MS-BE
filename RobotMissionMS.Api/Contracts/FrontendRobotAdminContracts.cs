@@ -24,7 +24,7 @@ public sealed record FrontendRobotChip(string Text, string Tone, bool Plain = fa
 public sealed record FrontendRobotTrip(string Id, string KindName, string? Start, IReadOnlyList<FrontendRobotTripStop> Stops);
 public sealed record FrontendRobotTripStop(string Kind, string Name, IReadOnlyList<string> TaskIds, bool Done, string? DoneAt, bool Current);
 public sealed record FrontendRobotEvent(string T, string Act, string Obj);
-public sealed record FrontendRobotToday(int? Score, int Done, int Failed, double? Ontime, int DlN, int LateN, int Incidents, int IncidentsOpen);
+public sealed record FrontendRobotToday(int? Score, int Done, int ByHuman, int Failed, double? Ontime, int DlN, int LateN, int Incidents, int IncidentsOpen);
 
 public static class FrontendRobotAdminMapper
 {
@@ -41,7 +41,7 @@ public static class FrontendRobotAdminMapper
             overview.ChargingAt is { } station ? new FrontendRobotStation(station.Code, station.Name, station.Used, station.Ports) : null,
             slots.Count(slot => slot.Sensor == "Còn hàng"), slots, trip is null ? null : Trip(trip),
             overview.Events.Select(item => Event(item, overview.Code)).ToList(),
-            overview.Today is { } today ? new FrontendRobotToday(today.Score, today.Done, today.Failed, today.OnTime, today.DeadlineCount, today.LateCount,
+            overview.Today is { } today ? new FrontendRobotToday(today.Score, today.Done, today.ByHuman, today.Failed, today.OnTime, today.DeadlineCount, today.LateCount,
                 today.Incidents, today.IncidentsOpen) : null, overview.Blockers);
     }
 

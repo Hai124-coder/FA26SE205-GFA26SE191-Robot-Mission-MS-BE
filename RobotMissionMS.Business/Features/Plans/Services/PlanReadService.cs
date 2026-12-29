@@ -194,7 +194,7 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
             AssignedTaskCount = detail.AssignedTaskCount, WaitingTaskCount = detail.WaitingTaskCount, EstimatedLateTaskCount = detail.EstimatedLateTaskCount,
             BaselineLateTaskCount = detail.BaselineLateTaskCount, LateMinutes = detail.LateMinutes, BaselineLateMinutes = detail.BaselineLateMinutes,
             EstimatedDistanceM = detail.EstimatedDistanceM, BaselineDistanceM = detail.BaselineDistanceM, EstimatedDurationSec = detail.EstimatedDurationSec,
-            BaselineDurationSec = detail.BaselineDurationSec, FinishAt = detail.FinishAt, Result = detail.Result,
+            BaselineDurationSec = detail.BaselineDurationSec, FinishAt = detail.FinishAt, BaselineFinishAt = detail.BaselineFinishAt, Result = detail.Result,
             StopSeconds = int.TryParse(timing.GetValueOrDefault(StopKey), out var stopSeconds) ? stopSeconds : 0, GraceSeconds = grace,
             Trips = plan.Trips.OrderBy(value => value.Seq).Select(value => new PlanTripResponse
             {
@@ -241,8 +241,12 @@ public sealed class PlanReadService(RobotMissionDbContext db, TimeProvider? time
         EstimatedLateTaskCount = plan.Tasks.Count(value => value.LateReason is not null), BaselineLateTaskCount = plan.BaselineLateCount ?? 0,
         LateMinutes = plan.LateMinutes, BaselineLateMinutes = plan.BaselineLateMinutes,
         EstimatedDistanceM = plan.EstimatedDistanceM, BaselineDistanceM = plan.BaselineDistanceM, EstimatedDurationSec = plan.EstimatedDurationSec, BaselineDurationSec = plan.BaselineDurationSec,
-        FinishAt = plan.EstimatedDurationSec is { } seconds ? Offset(plan.CreatedAt.AddSeconds(seconds)) : null, Result = result
+        FinishAt = Offset(Finish(plan)), BaselineFinishAt = Offset(Finish(plan)?.AddSeconds(plan.BaselineDurationSec - plan.EstimatedDurationSec ?? 0)), Result = result
     };
+
+    /// <summary>Read from the trips: the durations count from the last change of the draft, not from its creation.</summary>
+    private static DateTime? Finish(DispatchPlan plan) =>
+        plan.Trips.Max(trip => trip.EstimatedEndAt) ?? (plan.EstimatedDurationSec is { } seconds ? plan.CreatedAt.AddSeconds(seconds) : null);
 
     private static TripBoardItemResponse ToBoardItem(Trip trip, Func<int, DateTime?> estimate)
     {

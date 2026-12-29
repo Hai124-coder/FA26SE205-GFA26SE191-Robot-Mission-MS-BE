@@ -1058,13 +1058,14 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             foreach (var id in work.LeftQueue) await plans.RefreshDraftAsync(null, floor, "Lập lại vì có đơn rời hàng chờ", id, ct);
     }
 
-    /// <summary>REQUEUE of resolve(): without a draft the system drafts one for the missions sent back.</summary>
+    /// <summary>REQUEUE of resolve(): the system drafts a plan for the missions sent back, or takes them into the draft that waits.</summary>
     private async Task DraftAfterRequeueAsync(Alert alert, Guid zoneId, CancellationToken ct)
     {
-        if (await db.DispatchPlans.AnyAsync(plan => plan.ZoneId == zoneId && plan.Status == DispatchPlanStatus.Draft, ct)) return;
+        const string reason = "Tự soạn vì có đơn được trả về";
         var floor = await db.Zones.AsNoTracking().Where(zone => zone.Id == zoneId).Select(zone => zone.Code).SingleAsync(ct);
-        var created = await plans!.CreateDraftAsync(null, floor, ct, "Tự soạn vì có đơn được trả về");
-        if (!created.IsSuccess || !await db.DispatchPlanTrips.AnyAsync(trip => trip.PlanId == created.PlanId, ct)) return;
+        var drafts = db.DispatchPlans.Where(plan => plan.ZoneId == zoneId && plan.Status == DispatchPlanStatus.Draft);
+        var made = await drafts.AnyAsync(ct) ? await plans!.IncludeNewMissionsAsync(floor, reason, ct) : (await plans!.CreateDraftAsync(null, floor, ct, reason)).IsSuccess;
+        if (!made || !await drafts.AnyAsync(plan => plan.Trips.Count > 0, ct)) return;
         db.AlertTimelineEntries.Add(new AlertTimelineEntry
         {
             Id = Guid.NewGuid(), AlertId = alert.Id, EventType = IncidentTimelineEventType.Suggested, OccurredAt = clock.GetUtcNow().UtcDateTime,

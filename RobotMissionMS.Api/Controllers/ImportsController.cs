@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using RobotMissionMS.Api.Authorization;
 using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Imports;
@@ -55,10 +56,11 @@ public sealed class ImportsController(IImportService imports) : ControllerBase
         return Ok(new { ok = true });
     });
 
+    /// <summary>Creates the missions of the valid rows. When an earlier file has created some of them already, the answer in the body says what to do with those.</summary>
     [HttpPost("{id}/commit")]
     [Authorize(Policy = AuthPolicies.OperatorOnly)]
-    public Task<IActionResult> Commit(string id, CancellationToken cancellationToken) =>
-        Run(async floor => Ok((await imports.CommitAsync(id, ActorId, floor!, cancellationToken)).ToFrontend()));
+    public Task<IActionResult> Commit(string id, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] FrontendImportAnswer? answer, CancellationToken cancellationToken) =>
+        Run(async floor => Ok((await imports.CommitAsync(id, ActorId, floor!, answer?.IncludeImported, cancellationToken)).ToFrontend()));
 
     private async Task<IActionResult> Run(Func<string?, Task<IActionResult>> action)
     {

@@ -36,7 +36,10 @@ public class PlanSummaryResponse
     public decimal? LateMinutes { get; init; }
     public decimal? BaselineLateMinutes { get; init; }
     public int BaselineLateTaskCount { get; init; }
+    /// <summary>When the last robot is back at its station.</summary>
     public DateTimeOffset? FinishAt { get; init; }
+    /// <summary>The same for the missions of this plan sent one after the other in the order they came in.</summary>
+    public DateTimeOffset? BaselineFinishAt { get; init; }
     /// <summary>Released plans: "Đang chạy" while a trip runs, then "2/3 hoàn thành · 1 người giao tay · 1 không thành công" (batch result of engine.js).</summary>
     public string? Result { get; init; }
     public required string Floor { get; init; }

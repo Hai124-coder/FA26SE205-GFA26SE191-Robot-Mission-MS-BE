@@ -231,8 +231,7 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
                 var source = await db.HospitalFiles.AsNoTracking().OrderByDescending(value => value.RowCount).ThenBy(value => value.ReceivedAt).FirstOrDefaultAsync(ct);
                 if (source is null) return (null, [new IncidentMessage("Chưa có file bệnh viện mẫu (chạy Seeder --demo)", "crit")]);
                 var at = Now;
-                // Same rows, but every deadline keeps its distance from the arrival time: a copy of an old file would arrive already late.
-                var content = ShiftDeadlines(source.Content, VietnamTime.Local(source.ReceivedAt), VietnamTime.Local(at));
+                var content = AsNewFile(source.Content, VietnamTime.Local(source.ReceivedAt), VietnamTime.Local(at));
                 db.HospitalFiles.Add(new HospitalFile
                 {
                     Id = Guid.NewGuid(), FileName = $"yeu-cau-bo-sung-{VietnamTime.Local(at):HH'h'mm}.xlsx", SenderName = source.SenderName, Content = content,
@@ -277,10 +276,11 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
     /// <summary>
-    /// Moves every "HanGiao" (HH:mm) cell so it stays as far after <paramref name="arrival"/> as it was after <paramref name="sourceArrival"/>.
-    /// Cells that are empty or not a time are left as they are.
+    /// The same rows as a new file of the hospital. Every "HanGiao" (HH:mm) cell stays as far after <paramref name="arrival"/> as it was after
+    /// <paramref name="sourceArrival"/>, otherwise the copy would arrive already late; cells that are empty or not a time are left as they are.
+    /// Every "MaYeuCau" gets the arrival time behind it: with the old codes the import would ask about rows that were imported already.
     /// </summary>
-    public static byte[] ShiftDeadlines(byte[] workbookBytes, DateTimeOffset sourceArrival, DateTimeOffset arrival)
+    public static byte[] AsNewFile(byte[] workbookBytes, DateTimeOffset sourceArrival, DateTimeOffset arrival)
     {
         using var input = new MemoryStream(workbookBytes);
         using var workbook = new ClosedXML.Excel.XLWorkbook(input);
@@ -296,6 +296,9 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
                 if (after < TimeSpan.Zero) after += TimeSpan.FromDays(1);
                 cell.SetValue(arrival.Add(after).ToString("HH:mm"));
             }
+            if (sheet.CellsUsed().FirstOrDefault(cell => cell.GetString().Trim() == "MaYeuCau") is not { } codes) continue;
+            for (var row = codes.Address.RowNumber + 1; row <= sheet.LastRowUsed()!.RowNumber(); row++)
+                if (sheet.Cell(row, codes.Address.ColumnNumber) is var code && code.GetString().Trim() is { Length: > 0 } old) code.SetValue($"{old}-{arrival:HHmm}");
         }
         using var output = new MemoryStream();
         workbook.SaveAs(output);

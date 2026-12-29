@@ -59,4 +59,4 @@ public sealed record RobotStationResponse(string Code, string Name, int Used, in
 public sealed record RobotEventResponse(DateTime At, string Action, string? Text, string Target);
 
 /// <summary>robotStats() of engine.js for the current Vietnam day. Availability is not measured yet, so the score leaves it out.</summary>
-public sealed record RobotTodayResponse(int? Score, int Done, int Failed, double? OnTime, int DeadlineCount, int LateCount, int Incidents, int IncidentsOpen);
+public sealed record RobotTodayResponse(int? Score, int Done, int ByHuman, int Failed, double? OnTime, int DeadlineCount, int LateCount, int Incidents, int IncidentsOpen);

@@ -221,6 +221,20 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Missions_sent_back_come_into_the_draft_that_waits()
+    {
+        var trip = await DispatchAsync();
+        Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-WARD-A", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Status);
+        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
+        var code = await RaiseAsync(new RaiseIncidentRequest { Type = "FAULT", RobotId = trip.RobotId, StopRobot = true, IgnoreSpare = true });
+        Assert.Equal(200, (await ActAsync(code, new { action = "ACCEPT" })).Status);
+        var plan = await oper.GetAsync("/plans/current");
+        Assert.Equal("Tự soạn vì có đơn được trả về", plan.Text("why"));
+        Assert.Contains((await MissionAsync(trip.Missions.Single().Id)).MissionCode, plan.Body!["trips"]!.ToJsonString());
+        Assert.Contains("Hệ thống tự soạn kế hoạch cho các đơn vừa trả về, chờ Operator phát lệnh", Texts(await DetailAsync(code)));
+    }
+
+    [Fact]
     public async Task Wait_conn_keeps_the_incident_open_until_the_robot_reports_again()
     {
         var trip = await DispatchAsync();

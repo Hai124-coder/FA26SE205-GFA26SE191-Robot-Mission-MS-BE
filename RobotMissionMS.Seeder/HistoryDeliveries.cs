@@ -298,7 +298,7 @@ public sealed partial class HistoryDataSeeder
                 break;
             }
         var evaluation = planner.Evaluate(assign, fallback);
-        var baseline = planner.Evaluate(planner.Baseline(ready), true);
+        var baseline = planner.Baseline(ready, evaluation);
 
         var plan = new DispatchPlan { Id = Guid.NewGuid(), PlanCode = Code("L"), ZoneId = zone.Id, Status = DispatchPlanStatus.Draft, Source = fallback ? DispatchPlanSource.Fallback : DispatchPlanSource.Ai,
             Reason = reason, CreatedByUserId = author?.Id, CreatedAt = at, ManualEditCount = edits.Count, Version = 1 + edits.Count, CandidateRobotIds = ready.Select(robot => robot.Id).ToArray(),

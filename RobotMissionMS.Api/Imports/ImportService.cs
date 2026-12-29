@@ -3,6 +3,7 @@ using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Realtime;
 using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.ActivityLogs.Services;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.Business.Features.Requests.Services;
 using RobotMissionMS.Business.Features.Tasks.Services;
 using RobotMissionMS.DataAccess.Entities;
@@ -21,17 +22,21 @@ public interface IImportService
     Task<ImportDraft> GetAsync(string code, string? floor, CancellationToken cancellationToken = default);
     Task<ImportDraft?> GetLatestAsync(Guid userId, string floor, CancellationToken cancellationToken = default);
     Task DiscardAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default);
-    Task<ImportCommit> CommitAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default);
+    /// <param name="includeImported">Rows an earlier file has created already: true creates them again, false leaves them out, null refuses the commit so that the operator is asked.</param>
+    Task<ImportCommit> CommitAsync(string code, Guid userId, string floor, bool? includeImported = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ImportHistoryItem>> ListAsync(string? floor, DateOnly? date, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<InboxFile>> ListHospitalFilesAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>Drafts keep what was typed; every read checks the rows again because a deadline may have passed in the meantime.</summary>
 public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser parser, IRequestCatalogRepository catalog, MissionWriter writer,
-    TimeProvider clock, IMissionRealtimePublisher missionRealtime, IActivityRealtimePublisher activityRealtime,
+    TimeProvider clock, IPlanCommandService plans, IMissionRealtimePublisher missionRealtime, IActivityRealtimePublisher activityRealtime,
     IOperationsRealtimePublisher realtime) : IImportService
 {
     public const long MaximumUploadBytes = 10 * 1024 * 1024;
+
+    /// <summary>Without a request code the same row counts as imported already only within this time: tomorrow the department may need the same goods again.</summary>
+    private static readonly TimeSpan SameRowWithin = TimeSpan.FromHours(12);
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -80,10 +85,10 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
             SetResult(entity, row, now);
             batch.BatchRows.Add(entity);
         }
-        SetTotals(batch, rows);
+        SetTotals(batch, rows.Count, rows.Where(row => row.IsValid).ToList());
         db.Batches.Add(batch);
         await db.SaveChangesAsync(cancellationToken);
-        return ToDraft(batch, rows, await FileCodeAsync(hospitalFileId, cancellationToken));
+        return await ToDraftAsync(batch, rows, now, cancellationToken);
     }
 
     public async Task<ImportDraft> GetAsync(string code, string? floor, CancellationToken cancellationToken = default)
@@ -91,7 +96,8 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
         var batch = await db.Batches.AsNoTracking().Include(value => value.Zone).Include(value => value.BatchRows)
             .SingleOrDefaultAsync(value => value.BatchCode == code && value.Status == BatchStatus.Draft, cancellationToken);
         if (batch?.Zone is null || floor is not null && batch.Zone.Code != floor) throw new ImportException(FrontendProblems.ImportNotFound);
-        return ToDraft(batch, Check(Inputs(batch), await catalog.GetAsync(cancellationToken), batch.Zone.Code, Now), await FileCodeAsync(batch.HospitalFileId, cancellationToken));
+        var now = Now;
+        return await ToDraftAsync(batch, Check(Inputs(batch), await catalog.GetAsync(cancellationToken), batch.Zone.Code, now), now, cancellationToken);
     }
 
     /// <summary>The draft this operator left open (page reloaded, went to another screen). Drafts from earlier days are dropped.</summary>
@@ -118,39 +124,49 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<ImportCommit> CommitAsync(string code, Guid userId, string floor, CancellationToken cancellationToken = default)
+    public async Task<ImportCommit> CommitAsync(string code, Guid userId, string floor, bool? includeImported = null, CancellationToken cancellationToken = default)
     {
         await using var transaction = await db.Database.BeginTransactionWithRetryAsync(cancellationToken);
         var batch = await db.Batches.FromSqlInterpolated($"""SELECT * FROM public."Batches" WHERE "BatchCode" = {code} AND "Status" = 'DRAFT' FOR UPDATE""")
             .Include(value => value.Zone).Include(value => value.BatchRows).SingleOrDefaultAsync(cancellationToken);
         if (batch?.ZoneId is not { } zoneId || batch.Zone!.Code != floor) throw new ImportException(FrontendProblems.ImportNotFound);
         if (batch.CreatedByUserId != userId) throw new ImportException(FrontendProblems.ImportForbidden);
+        // One after another per floor: of the same file sent twice at the same moment the second sees the rows of the first.
+        await db.Zones.FromSqlInterpolated($"SELECT * FROM public.\"Zones\" WHERE \"Id\" = {zoneId} FOR NO KEY UPDATE").AsNoTracking().SingleAsync(cancellationToken);
 
         var now = Now;
         var rows = Check(Inputs(batch), await catalog.GetAsync(cancellationToken), floor, now);
-        var valid = rows.Where(row => row.IsValid).ToList();
-        if (valid.Count == 0) throw new ImportException(FrontendProblems.ImportNoValidRows);
+        if (!rows.Any(row => row.IsValid)) throw new ImportException(FrontendProblems.ImportNoValidRows);
         if (batch.HospitalFileId is { } fileId) await MarkImportedAsync(fileId, batch.Id, userId, now, cancellationToken);
+        var imported = await ImportedBeforeAsync(rows, now, cancellationToken);
+        var created = rows.Where(row => row.IsValid && (includeImported == true || !imported.ContainsKey(row.Input.RowNo))).ToList();
+        if (imported.Count > 0 && includeImported is null || created.Count == 0) throw new ImportException(FrontendProblems.ImportRowsImported(imported.Count));
 
         batch.BatchCode = (await catalog.NextCodesAsync(PublicCode.Import, 1, cancellationToken))[0];
         batch.Status = BatchStatus.Committed;
         batch.CommittedAt = batch.UpdatedAt = now;
         batch.CommittedByUserId = userId;
         foreach (var (entity, row) in batch.BatchRows.Join(rows, entity => entity.RowNo, row => row.Input.RowNo, (entity, row) => (entity, row)))
+        {
             SetResult(entity, row, now);
-        SetTotals(batch, rows);
-        var missions = await writer.AddAsync(valid, batch, userId, now, cancellationToken);
+            if (row.IsValid && includeImported != true && imported.TryGetValue(row.Input.RowNo, out var before)) SetSkipped(entity, before);
+        }
+        SetTotals(batch, rows.Count, created);
+        var skipped = rows.Count(row => row.IsValid) - created.Count;
+        var missions = await writer.AddAsync(created, batch, userId, now, cancellationToken);
         var target = $"Batch:{batch.Id:D}";
         db.ActivityLogs.Add(new ActivityLog { UserId = userId, Timestamp = now, Action = "IMPORT_COMMITTED", TargetObject = target, ZoneId = zoneId,
-            EventKind = "info", DisplayText = $"Operator import {batch.FileName}: {valid.Count} dòng hợp lệ → {missions.Count} nhiệm vụ" });
+            EventKind = "info", DisplayText = $"Operator import {batch.FileName}: {created.Count} dòng hợp lệ → {missions.Count} nhiệm vụ"
+                + (skipped > 0 ? $", bỏ {skipped} dòng đã nhập trước đó" : string.Empty) });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        await plans.IncludeNewMissionsAsync(floor, "Tự soạn vì có đơn mới từ file Excel", cancellationToken);
 
         await missionRealtime.PublishQueueChangedAsync(floor, await db.CountWaitingAsync(zoneId, cancellationToken), cancellationToken);
         await activityRealtime.PublishAsync(floor, new ActivityRealtimeEvent(now, "IMPORT_COMMITTED", target, userId), cancellationToken);
         // The inbox is shared by every floor.
         if (batch.HospitalFileId is not null) await realtime.PublishAsync("import.received", null, new { }, cancellationToken);
-        return new ImportCommit(batch.BatchCode, batch.FileName ?? string.Empty, valid.Count, rows.Count - valid.Count, missions.Count);
+        return new ImportCommit(batch.BatchCode, batch.FileName ?? string.Empty, created.Count, skipped, rows.Count - created.Count - skipped, missions.Count);
     }
 
     public async Task<IReadOnlyList<ImportHistoryItem>> ListAsync(string? floor, DateOnly? date, CancellationToken cancellationToken = default)
@@ -187,6 +203,37 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
         file.ImportedByUserId = userId;
     }
 
+    /// <summary>
+    /// The valid rows an earlier file has created already, by row number. A request code of the hospital stands for one request, but a later file may add goods
+    /// to it, so the department, the goods and the quantity have to be the same too. Rows whose missions were all cancelled may come again.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<int, ImportedRow>> ImportedBeforeAsync(IReadOnlyCollection<RequestRow> rows, DateTime now, CancellationToken cancellationToken)
+    {
+        var valid = rows.Where(row => row.IsValid).ToList();
+        var codes = valid.Select(row => row.Input.RequestCode).Where(code => code.Length > 0).Distinct().ToArray();
+        var items = valid.Select(row => (Guid?)row.Item!.Id).Distinct().ToArray();
+        var from = now - SameRowWithin;
+        var earlier = await db.BatchRows.AsNoTracking()
+            .Where(row => row.IsValid && row.Batch.Status == BatchStatus.Committed && items.Contains(row.ItemId)
+                && (codes.Contains(row.RequestCode) || string.IsNullOrEmpty(row.RequestCode) && row.Batch.CommittedAt >= from)
+                && db.Missions.Any(mission => mission.BatchId == row.BatchId && mission.ItemId == row.ItemId && mission.ToLocationId == row.DepartmentLocationId
+                    && mission.Status != MissionStatus.Cancelled))
+            .Select(row => new { Row = row, At = row.Batch.CommittedAt!.Value, row.Batch.FileName }).ToListAsync(cancellationToken);
+        var last = earlier.GroupBy(old => RowKey.Of(old.Row.RequestCode, old.Row.DepartmentLocationId, old.Row.ItemId, old.Row.Quantity, old.Row.Priority,
+            old.Row.DeadlineText, old.Row.Note)).ToDictionary(group => group.Key, group => group.MaxBy(old => old.At)!);
+        return valid.Select(row => (row.Input.RowNo, Before: last.GetValueOrDefault(RowKey.Of(row.Input.RequestCode, row.Department!.Id, row.Item!.Id, row.Parts.Sum(),
+                row.Priority, row.Input.Deadline, row.Input.Note))))
+            .Where(row => row.Before is not null).ToDictionary(row => row.RowNo, row => new ImportedRow(row.Before!.At, row.Before.FileName ?? string.Empty));
+    }
+
+    /// <summary>What makes two rows the same. With a request code the priority, the deadline and the note do not matter: a file sent again may correct them.</summary>
+    private sealed record RowKey(string RequestCode, Guid? Department, Guid? Item, int? Quantity, MissionPriority? Priority, string Deadline, string Note)
+    {
+        public static RowKey Of(string? code, Guid? department, Guid? item, int? quantity, MissionPriority? priority, string? deadline, string? note) =>
+            string.IsNullOrEmpty(code) ? new RowKey(string.Empty, department, item, quantity, priority, deadline ?? string.Empty, note ?? string.Empty)
+                : new RowKey(code, department, item, quantity, null, string.Empty, string.Empty);
+    }
+
     private static List<RequestRow> Check(IEnumerable<RequestRowInput> inputs, RequestCatalogData catalog, string floor, DateTime now) =>
         inputs.Select(input => RequestRowRules.Check(input, catalog, floor, now)).ToList();
 
@@ -211,14 +258,25 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
         entity.UpdatedAt = now;
     }
 
-    private static void SetTotals(Batch batch, IReadOnlyCollection<RequestRow> rows)
+    /// <summary>A good row that is not created again must not count as imported from this file later.</summary>
+    private static void SetSkipped(BatchRow entity, ImportedRow before)
     {
-        batch.TotalRows = rows.Count;
-        batch.AcceptedRows = rows.Count(row => row.IsValid);
-        batch.RejectedRows = batch.TotalRows - batch.AcceptedRows;
-        batch.GeneratedMissions = rows.Sum(row => row.Parts.Count);
+        entity.IsValid = false;
+        entity.ErrorCode = "ALREADY_IMPORTED";
+        entity.ErrorMessage = $"Đã nhập lúc {VietnamTime.Clock(before.At)} từ {before.FileName}, không tạo lại";
+        entity.SplitQuantities = "[]";
+        entity.MissionsToCreate = 0;
     }
 
-    private static ImportDraft ToDraft(Batch batch, IReadOnlyList<RequestRow> rows, string? fileCode) =>
-        new(batch.BatchCode, batch.FileName ?? string.Empty, batch.TemplateVersion ?? string.Empty, batch.HospitalFileId is not null, rows, fileCode);
+    private static void SetTotals(Batch batch, int total, IReadOnlyCollection<RequestRow> accepted)
+    {
+        batch.TotalRows = total;
+        batch.AcceptedRows = accepted.Count;
+        batch.RejectedRows = total - accepted.Count;
+        batch.GeneratedMissions = accepted.Sum(row => row.Parts.Count);
+    }
+
+    private async Task<ImportDraft> ToDraftAsync(Batch batch, IReadOnlyList<RequestRow> rows, DateTime now, CancellationToken cancellationToken) =>
+        new(batch.BatchCode, batch.FileName ?? string.Empty, batch.TemplateVersion ?? string.Empty, batch.HospitalFileId is not null, rows,
+            await ImportedBeforeAsync(rows, now, cancellationToken), await FileCodeAsync(batch.HospitalFileId, cancellationToken));
 }

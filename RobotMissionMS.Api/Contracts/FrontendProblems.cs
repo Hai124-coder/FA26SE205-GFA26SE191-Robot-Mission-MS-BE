@@ -71,6 +71,8 @@ public static class FrontendProblems
     public static readonly FrontendProblem ImportForbidden = new(403, "IMPORT_FORBIDDEN", "Lô import này do người khác tạo");
     public static readonly FrontendProblem HospitalFileImported = new(409, "HOSPITAL_FILE_ALREADY_IMPORTED", "File này đã được import");
 
+    public static FrontendProblem ImportRowsImported(int rows) => new(409, "IMPORT_DUPLICATE",
+        $"{rows} dòng giống hệt dòng đã nhập trước đó. Hãy chọn chỉ tạo dòng mới, hoặc tạo lại cả các dòng này nếu khoa cần thêm thật.");
     public static FrontendProblem ImportNotXlsx(string name) => new(400, "IMPORT_NOT_XLSX",
         $"RMMS chỉ nhận file Excel theo mẫu (.xlsx). “{name}” không phải file mẫu. Hãy dùng file mẫu tải từ RMMS, điền rồi gửi lại.");
     public static FrontendProblem ImportNoHeader(string sheet, IEnumerable<string> titles) => new(400, "IMPORT_NO_HEADER",

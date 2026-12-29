@@ -15,6 +15,13 @@ public interface IPlanCommandService
     Task RefreshDraftAsync(Guid? userId, string floor, string reason, Guid? missionId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Missions came into the queue while a draft waits for the Operator: the draft is made again with them, so that an urgent one is not left behind
+    /// at the release. Without a draft nothing is planned. A draft with manual edits is kept (BR-14); the screen names the missions it lacks.
+    /// True: the draft was made again.
+    /// </summary>
+    Task<bool> IncludeNewMissionsAsync(string floor, string reason, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// A robot became free (autoDraft of engine.js): drafts a plan when missions of its type wait on its floor. A draft with manual
     /// edits is kept (BR-14) and only an event tells the Operator.
     /// </summary>

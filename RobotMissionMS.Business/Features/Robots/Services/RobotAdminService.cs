@@ -375,15 +375,11 @@ public sealed partial class RobotAdminService(RobotMissionDbContext db) : IRobot
     {
         var start = VietnamTime.StartOfDay(now);
         var missions = await OperationsMetrics.MissionsAsync(db, OperationsMetrics.OfDay(start, robotId), cancellationToken);
-        var done = missions.Count(mission => mission.Done);
-        var failed = missions.Count(mission => mission.Failed);
-        var withDeadline = missions.Where(mission => mission.Done && mission.DeadlineAt is not null).ToList();
-        var late = withDeadline.Count(mission => mission.IsLate(now));
-        double? onTime = withDeadline.Count == 0 ? null : 1 - (double)late / withDeadline.Count;
+        var work = RobotWork.Of(missions, now);
         var availability = (await OperationsMetrics.AvailabilityAsync(db, [robotId], now, cancellationToken)).GetValueOrDefault(robotId)?.Ratio;
         var incidents = await db.Alerts.AsNoTracking().Where(alert => alert.RobotId == robotId && (alert.CreatedAt >= start || alert.Status != AlertStatus.Resolved))
             .Select(alert => alert.Status).ToListAsync(cancellationToken);
-        return new RobotTodayResponse(OperationsMetrics.Score(done, failed, onTime, availability), done, failed, onTime, withDeadline.Count, late, incidents.Count,
+        return new RobotTodayResponse(OperationsMetrics.Score(work, availability), work.Done, work.ByHuman, work.Failed, work.OnTime, work.DeadlineCount, work.LateCount, incidents.Count,
             incidents.Count(status => status != AlertStatus.Resolved));
     }
 

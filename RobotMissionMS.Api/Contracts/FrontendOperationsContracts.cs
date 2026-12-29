@@ -19,6 +19,7 @@ public static class FrontendOperationsContracts
             source = plan.Source, adjust = plan.ManualEditCount, tasksCount = plan.AssignedTaskCount, lateCount = plan.EstimatedLateTaskCount,
             baseLateCount = plan.BaselineLateTaskCount, late = Math.Round(plan.LateMinutes ?? 0, 1), baseLate = Math.Round(plan.BaselineLateMinutes ?? 0, 1),
             distance = Math.Round(plan.EstimatedDistanceM ?? 0), baseDistance = Math.Round(plan.BaselineDistanceM ?? 0), finish = Clock(plan.FinishAt),
+            baseFinish = ClockOrNull(plan.BaselineFinishAt), duration = plan.EstimatedDurationSec, baseDuration = plan.BaselineDurationSec,
             stopSeconds = plan.StopSeconds,
             trips = plan.Trips.Select(trip => new
             {
@@ -60,7 +61,9 @@ public static class FrontendOperationsContracts
         id = plan.PlanCode, date = VietnamTime.Local((plan.ReleasedAt ?? plan.CreatedAt).UtcDateTime).ToString("dd'/'MM"), time = Clock(plan.ReleasedAt ?? plan.CreatedAt),
         by = plan.ReleasedBy ?? string.Empty, source = plan.Source,
         adjust = plan.ManualEditCount, trips = plan.TripCount, tasks = plan.AssignedTaskCount,
-        distance = Math.Round(plan.EstimatedDistanceM ?? 0), baseDistance = Math.Round(plan.BaselineDistanceM ?? 0), result = plan.Result ?? string.Empty
+        late = Math.Round(plan.LateMinutes ?? 0, 1), baseLate = Math.Round(plan.BaselineLateMinutes ?? 0, 1), duration = plan.EstimatedDurationSec,
+        baseDuration = plan.BaselineDurationSec, distance = Math.Round(plan.EstimatedDistanceM ?? 0), baseDistance = Math.Round(plan.BaselineDistanceM ?? 0),
+        result = plan.Result ?? string.Empty
     };
 
     /// <summary>GET /trips of the mock (trips.js): running trips with stops and compartments, and the last finished ones.</summary>

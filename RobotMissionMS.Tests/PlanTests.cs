@@ -372,6 +372,65 @@ public sealed class PlanTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_new_order_comes_into_an_untouched_draft_by_itself()
+    {
+        var early = await AddAsync();
+        Assert.Equal(204, (await oper.GetAsync("/plans/current")).Status);   // no draft: a new order makes none
+        var high = await AddAsync(priority: "HIGH");
+        await RobotAsync("MED-02", robot => robot.IsConnected = false);
+        var before = await PlanAsync();
+        Assert.Equal([high], Ids(Trip(before, "MED-01")["tasks"]));
+
+        var urgent = await AddAsync(priority: "URGENT");
+        var after = (await oper.GetAsync("/plans/current")).Body!;
+        Assert.Equal(("Tự soạn vì có đơn mới vào hàng chờ", true, 0), (after["why"]!.ToString(), (bool)after["auto"]!, (int)after["adjust"]!));
+        Assert.Equal([urgent], Ids(Trip(after, "MED-01")["tasks"]));
+        Assert.Equal(new[] { early, high }.Order(), Ids(after["waiting"]).Order());
+        // The Operator read the plan before the new order came in: it is shown again instead of being released.
+        (await oper.SendIfMatchAsync(HttpMethod.Post, "/plans/current/release", before["version"]!.ToString())).IsProblem(409, "PLAN_CHANGED");
+        Assert.Equal(200, (await oper.SendIfMatchAsync(HttpMethod.Post, "/plans/current/release", after["version"]!.ToString())).Status);
+        Assert.Equal([urgent], await api.DbAsync(db => db.Missions.Where(mission => mission.TripId != null).Select(mission => mission.MissionCode).ToListAsync()));
+    }
+
+    [Fact]
+    public async Task BR14_a_new_order_leaves_a_draft_edited_by_hand_as_it_is()
+    {
+        var first = await AddAsync();
+        await PlanAsync();
+        Assert.Equal(200, (await oper.PatchAsync($"/plans/current/tasks/{first}", new { priority = "HIGH" })).Status);
+        var edited = (await oper.GetAsync("/plans/current")).Body!;
+        var urgent = await AddAsync(priority: "URGENT");
+        var kept = (await oper.GetAsync("/plans/current")).Body!;
+        Assert.Equal((edited["version"]!.ToString(), 1), (kept["version"]!.ToString(), (int)kept["adjust"]!));
+        Assert.DoesNotContain(urgent, kept.ToJsonString());
+        Assert.Contains(urgent, Ids((await oper.GetAsync("/tasks/queue?filter=wait")).Body!["items"]));
+        Assert.Contains(urgent, (await PlanAsync()).ToJsonString());
+    }
+
+    [Fact]
+    public async Task Both_sides_of_the_comparison_carry_the_same_missions_also_after_a_change_by_hand()
+    {
+        foreach (var department in new[] { "F2-ICU", "F2-PEDS", "F2-WARD-A", "F2-RESP" }) await AddAsync(department: department);
+        await RobotAsync("MED-02", robot => robot.IsConnected = false);
+        var plan = await PlanAsync();
+        // The fallback sends one order, so the simple way sends this one too, however many wait.
+        Assert.Equal((1, 3), ((int)plan["tasksCount"]!, plan["waiting"]!.AsArray().Count));
+        void Same(JsonNode value)
+        {
+            Assert.Equal(((double)value["distance"]!, (int)value["duration"]!, value["finish"]!.ToString()),
+                ((double)value["baseDistance"]!, (int)value["baseDuration"]!, value["baseFinish"]!.ToString()));
+            Assert.Equal(value["trips"]!.AsArray().Max(trip => trip!["back"]!.ToString()), value["finish"]!.ToString());
+        }
+        Same(plan);
+
+        var moved = await oper.PatchAsync($"/plans/current/tasks/{plan["waiting"]![0]!["id"]}", new { robotId = "MED-01" });
+        Assert.Equal((200, 2), (moved.Status, (int)moved.Body!["tasksCount"]!));
+        var stored = await api.DbAsync(db => db.DispatchPlans.SingleAsync(value => value.Status == DispatchPlanStatus.Draft));
+        Assert.True(stored.EstimatedDurationSec <= stored.BaselineDurationSec, $"{stored.EstimatedDurationSec} / {stored.BaselineDurationSec}");
+        Assert.True(stored.BaselineDurationSec > (int)plan["baseDuration"]!);
+    }
+
+    [Fact]
     public async Task Plan_changes_are_pushed_to_the_floor()
     {
         await AddAsync();

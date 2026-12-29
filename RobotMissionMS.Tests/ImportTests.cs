@@ -138,7 +138,7 @@ public sealed class ImportTests(ApiFixture api)
             "“MAY-THO” không có trong danh mục hàng robot chở: không tạo nhiệm vụ, kho cho người vận chuyển (C3)", "Hạn giao phải có dạng HH:MM", "Mã yêu cầu tối đa 40 ký tự"];
         for (var row = 0; row < expected.Length; row++) Assert.Equal(expected[row], Error(draft, row));
         Assert.Equal(("0", "hai", "gấp"), (draft.Body!["rows"]![0]!["quantity"]!.ToString(), draft.Body["rows"]![1]!["quantity"]!.ToString(), draft.Body["rows"]![3]!["priority"]!.ToString()));
-        Assert.Equal("""{"total":10,"valid":0,"invalid":10,"tasks":0,"requests":0}""", draft.Body["summary"]!.ToJsonString());
+        Assert.Equal("""{"total":10,"valid":0,"invalid":10,"tasks":0,"requests":0,"imported":0,"newTasks":0}""", draft.Body["summary"]!.ToJsonString());
 
         var again = await (await OperatorAsync()).GetAsync($"/imports/{draft.Text("id")}");
         for (var row = 0; row < expected.Length; row++) Assert.Equal(expected[row], Error(again, row));
@@ -175,7 +175,7 @@ public sealed class ImportTests(ApiFixture api)
         var draft = await oper.UploadAsync("/imports", Book(
             ["YC-A", "F2-ICU", "TH-NACL", 20, "Cao", "", "một"], ["YC-A", "F2-PEDS", "TH-PARA", 45, "Thường", "", ""],
             ["", "F2-ICU", "TH-NORA", 5, "Khẩn", "", ""], ["", "F2-ICU", "TH-NORA", 6, "Khẩn", "", ""], ["YC-B", "F3-OBS", "TH-PARA", 1, "Thường", "", ""]), "dot-1.xlsx");
-        Assert.Equal("""{"total":5,"valid":4,"invalid":1,"tasks":7,"requests":3}""", draft.Body!["summary"]!.ToJsonString());
+        Assert.Equal("""{"total":5,"valid":4,"invalid":1,"tasks":7,"requests":3,"imported":0,"newTasks":7}""", draft.Body!["summary"]!.ToJsonString());
         Assert.Empty((await oper.GetAsync("/imports")).Body!["items"]!.AsArray());
 
         var commit = await oper.PostAsync($"/imports/{draft.Text("id")}/commit");
@@ -195,17 +195,121 @@ public sealed class ImportTests(ApiFixture api)
     }
 
     [Fact]
-    public async Task The_same_request_code_in_a_later_file_joins_the_request()
+    public async Task Other_goods_under_the_same_request_code_in_a_later_file_join_the_request()
     {
         await api.ClearOperationsAsync();
         var oper = await OperatorAsync();
-        for (var turn = 0; turn < 2; turn++)
+        foreach (var quantity in new[] { 5, 6 })
         {
-            var draft = await oper.UploadAsync("/imports", Book(["YC-LAP", "F2-ICU", "TH-NORA", 5, "Thường", "", ""]));
+            var draft = await oper.UploadAsync("/imports", Book(["YC-LAP", "F2-ICU", "TH-NORA", quantity, "Thường", "", ""]));
+            Assert.Equal(0, (int)draft.Body!["summary"]!["imported"]!);
             Assert.Equal(200, (await oper.PostAsync($"/imports/{draft.Text("id")}/commit")).Status);
         }
         Assert.Equal(2, (await oper.GetAsync("/requests/YC-LAP")).Body!["tasks"]!.AsArray().Count);
         Assert.Equal(1, await api.DbAsync(db => db.Requests.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Imported_orders_come_into_the_draft_that_waits()
+    {
+        await api.ClearOperationsAsync();
+        var oper = await OperatorAsync();
+        Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Status);
+        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
+        var draft = await oper.UploadAsync("/imports", Book(["YC-GAP", "F2-PEDS", "TH-NORA", 5, "Khẩn", "", ""]));
+        Assert.Equal(200, (await oper.PostAsync($"/imports/{draft.Text("id")}/commit")).Status);
+        var plan = await oper.GetAsync("/plans/current");
+        Assert.Equal("Tự soạn vì có đơn mới từ file Excel", plan.Text("why"));
+        Assert.Contains((await oper.GetAsync("/requests/YC-GAP")).Body!["tasks"]![0]!["id"]!.ToString(), plan.Body!["trips"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task The_same_file_again_is_asked_about_and_creates_nothing_unseen()
+    {
+        await api.ClearOperationsAsync();
+        var oper = await OperatorAsync();
+        var file = Book(["YC-T2-1", "F2-ICU", "TH-NORA", 5, "Khẩn", "", "Hồi sức cần gấp"], ["", "F2-WARD-A", "TH-PARA", 20, "Thường", "", ""]);
+        var first = await oper.UploadAsync("/imports", file, "dot-sang.xlsx");
+        Assert.All(first.Body!["rows"]!.AsArray(), row => Assert.Null(row!["imported"]));
+        Assert.Equal(200, (await oper.PostAsync($"/imports/{first.Text("id")}/commit")).Status);
+
+        var again = await oper.UploadAsync("/imports", file, "dot-sang (1).xlsx");
+        Assert.Equal((2, 2, 0), ((int)again.Body!["summary"]!["valid"]!, (int)again.Body["summary"]!["imported"]!, (int)again.Body["summary"]!["newTasks"]!));
+        Assert.All(again.Body["rows"]!.AsArray(), row =>
+        {
+            Assert.True((bool)row!["valid"]!);
+            Assert.Equal("dot-sang.xlsx", row["imported"]!["fileName"]!.ToString());
+            Assert.Matches(@"^\d\d:\d\d ngày \d\d/\d\d$", row["imported"]!["at"]!.ToString());
+        });
+        // Nobody has said what to do, and there is nothing new to create.
+        var commit = $"/imports/{again.Text("id")}/commit";
+        (await oper.PostAsync(commit)).IsProblem(409, "IMPORT_DUPLICATE",
+            "2 dòng giống hệt dòng đã nhập trước đó. Hãy chọn chỉ tạo dòng mới, hoặc tạo lại cả các dòng này nếu khoa cần thêm thật.");
+        (await oper.PostAsync(commit, new { includeImported = false })).IsProblem(409, "IMPORT_DUPLICATE");
+        Assert.Equal(2, await api.DbAsync(db => db.Missions.CountAsync()));
+        Assert.Equal(again.Text("id"), (await oper.GetAsync($"/imports/{again.Text("id")}")).Text("id"));
+
+        var forced = await oper.PostAsync(commit, new { includeImported = true });
+        Assert.Equal((200, 2, 0, 0, 2), (forced.Status, (int)forced.Body!["accepted"]!, (int)forced.Body["skipped"]!, (int)forced.Body["rejected"]!, (int)forced.Body["tasks"]!));
+        Assert.Equal(4, await api.DbAsync(db => db.Missions.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Rows_imported_before_can_be_left_out_while_the_new_ones_are_created()
+    {
+        await api.ClearOperationsAsync();
+        var oper = await OperatorAsync();
+        XLCellValue[] old = ["YC-1", "F2-ICU", "TH-NORA", 5, "Thường", "", ""];
+        var first = await oper.UploadAsync("/imports", Book(old), "a.xlsx");
+        Assert.Equal(200, (await oper.PostAsync($"/imports/{first.Text("id")}/commit")).Status);
+
+        // The hospital corrected the priority and the note of the old row: still the same request.
+        var second = await oper.UploadAsync("/imports", Book(["YC-1", "F2-ICU", "TH-NORA", 5, "Khẩn", "", "gấp"], ["YC-2", "F2-PEDS", "TH-PARA", 45, "Thường", "", ""],
+            ["YC-3", "F2-WARD-Z", "TH-PARA", 5, "Thường", "", ""]), "b.xlsx");
+        Assert.Equal("""{"total":3,"valid":2,"invalid":1,"tasks":3,"requests":2,"imported":1,"newTasks":2}""", second.Body!["summary"]!.ToJsonString());
+        var commit = await oper.PostAsync($"/imports/{second.Text("id")}/commit", new { includeImported = false });
+        Assert.Equal((200, 1, 1, 1, 2), (commit.Status, (int)commit.Body!["accepted"]!, (int)commit.Body["skipped"]!, (int)commit.Body["rejected"]!, (int)commit.Body["tasks"]!));
+        Assert.Single((await oper.GetAsync("/requests/YC-1")).Body!["tasks"]!.AsArray());
+        Assert.Equal("Operator import b.xlsx: 1 dòng hợp lệ → 2 nhiệm vụ, bỏ 1 dòng đã nhập trước đó", (await oper.GetAsync("/events")).Body!["items"]![0]!["text"]!.ToString());
+        var history = (await oper.GetAsync("/imports")).Body!["items"]![0]!;
+        Assert.Equal((3, 1, 2, 2), ((int)history["total"]!, (int)history["accepted"]!, (int)history["rejected"]!, (int)history["tasks"]!));
+
+        // The row left out came from a.xlsx, not from b.xlsx.
+        var third = await oper.UploadAsync("/imports", Book(old), "c.xlsx");
+        Assert.Equal("a.xlsx", third.Body!["rows"]![0]!["imported"]!["fileName"]!.ToString());
+    }
+
+    [Fact]
+    public async Task Rows_without_a_request_code_are_the_same_only_as_a_whole_and_within_the_shift()
+    {
+        await api.ClearOperationsAsync();
+        var oper = await OperatorAsync();
+        XLCellValue[] row = ["", "F2-ICU", "TH-NORA", 5, "Thường", "", "tủ trực"];
+        async Task<bool> Asked(params XLCellValue[] cells) => (int)(await oper.UploadAsync("/imports", Book(cells))).Body!["summary"]!["imported"]! == 1;
+        api.Clock.SetLocal(8, 0);
+        try
+        {
+            var draft = await oper.UploadAsync("/imports", Book(row));
+            Assert.Equal(200, (await oper.PostAsync($"/imports/{draft.Text("id")}/commit")).Status);
+            Assert.True(await Asked(row));
+            Assert.False(await Asked("", "F2-ICU", "TH-NORA", 6, "Thường", "", "tủ trực"));
+            Assert.False(await Asked("", "F2-WARD-A", "TH-NORA", 5, "Thường", "", "tủ trực"));
+            Assert.False(await Asked("", "F2-ICU", "TH-NORA", 5, "Thường", "", "giường 12"));
+            Assert.False(await Asked("YC-9", "F2-ICU", "TH-NORA", 5, "Thường", "", "tủ trực"));
+            // Tomorrow the same department needs the same goods again.
+            api.Clock.Offset += TimeSpan.FromHours(12) + TimeSpan.FromMinutes(1);
+            Assert.False(await Asked(row));
+        }
+        finally { api.Clock.Offset = TimeSpan.Zero; }
+
+        // A cancelled order may come again.
+        await api.ClearOperationsAsync();
+        var wrong = await oper.UploadAsync("/imports", Book(row));
+        Assert.Equal(200, (await oper.PostAsync($"/imports/{wrong.Text("id")}/commit")).Status);
+        Assert.True(await Asked(row));
+        var mission = await api.DbAsync(db => db.Missions.Select(value => value.MissionCode).SingleAsync());
+        Assert.Equal(200, (await oper.PostAsync($"/tasks/{mission}/cancel", new { })).Status);
+        Assert.False(await Asked(row));
     }
 
     [Fact]
@@ -309,18 +413,19 @@ public sealed class ImportTests(ApiFixture api)
     }
 
     [Fact]
-    public void Resent_hospital_file_keeps_each_deadline_the_same_distance_after_arrival()
+    public void Resent_hospital_file_keeps_each_deadline_the_same_distance_after_arrival_and_gets_codes_of_its_own()
     {
         var old = Book(Legacy, [["YC-1", "F2-ICU", "TH-NACL", 20, "Thường", "09:52", ""], ["YC-2", "F2-ICU", "TH-NACL", 5, "Thường", "", ""], ["YC-3", "F2-ICU", "TH-NACL", 5, "Thường", "00:10", ""]]);
         var sent = new DateTimeOffset(2026, 12, 12, 9, 12, 0, TimeSpan.FromHours(7));
         var resent = new DateTimeOffset(2026, 12, 12, 15, 0, 0, TimeSpan.FromHours(7));
 
-        using var book = new XLWorkbook(new MemoryStream(RobotMissionMS.Api.Development.DevelopmentScenarios.ShiftDeadlines(old, sent, resent)));
+        using var book = new XLWorkbook(new MemoryStream(RobotMissionMS.Api.Development.DevelopmentScenarios.AsNewFile(old, sent, resent)));
         var sheet = book.Worksheet("YeuCau");
         Assert.Equal("15:40", sheet.Cell(2, 6).GetString()); // 40 phút sau lúc nhận, như file gốc
         Assert.Equal("", sheet.Cell(3, 6).GetString());      // không có hạn thì giữ trống
         Assert.Equal("05:58", sheet.Cell(4, 6).GetString()); // hạn qua nửa đêm của file gốc: 14 giờ 58 phút sau lúc nhận
-        Assert.Equal("YC-1", sheet.Cell(2, 1).GetString());  // các cột khác không đổi
+        Assert.Equal("YC-1-1500", sheet.Cell(2, 1).GetString()); // mã cũ thì lúc import sẽ bị hỏi là đã nhập
+        Assert.Equal("TH-NACL", sheet.Cell(2, 3).GetString());   // các cột khác không đổi
     }
 
     [Theory]

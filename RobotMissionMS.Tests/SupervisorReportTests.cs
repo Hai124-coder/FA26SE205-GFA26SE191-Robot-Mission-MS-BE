@@ -94,7 +94,8 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
         await MissionAsync(At(9, 0), MissionStatus.Completed, At(11, 0), deadline, released: At(10, 50));
         await MissionAsync(At(9, 0), MissionStatus.Completed, At(11, 0), deadline, released: At(9, 5));
         await MissionAsync(At(9, 0), MissionStatus.DeliveryFailed, deadline: deadline);
-        await PlanAsync(DispatchPlanStatus.Released, DispatchPlanSource.Ai, At(9, 5), 2, 300, 400);
+        await PlanAsync(DispatchPlanStatus.Released, DispatchPlanSource.Ai, At(9, 5), 2, 300, 400, change: plan =>
+            (plan.EstimatedDurationSec, plan.BaselineDurationSec, plan.LateMinutes, plan.BaselineLateMinutes) = (600, 750, 1.5m, 4m));
         await PlanAsync(DispatchPlanStatus.Released, DispatchPlanSource.Fallback, At(10, 50), 0, 100, null);
         await PlanAsync(DispatchPlanStatus.Discarded, DispatchPlanSource.Ai, At(9, 1), 0, 50, 50, waitedRobot);
         var account = await api.DbAsync(db => db.Users.AsNoTracking().SingleAsync(user => user.Username == "Operator1"));
@@ -111,12 +112,13 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal([(yesterday.ToString("dd'/'MM"), false, 1), (today.ToString("dd'/'MM"), true, 5)],
             days.Select(item => (item!["label"]!.ToString(), (bool)item["today"]!, (int)item["tasks"]!)));
         var current = days[1]!;
-        Assert.Equal((2, 1, 2, 1, 400.0, 500.0, 0.8, 4, 4, 3, 1), ((int)current["bat"]!, (int)current["fb"]!, (int)current["adj"]!, (int)current["adjB"]!,
-            (double)current["ai"]!, (double)current["sim"]!, (double)current["completion"]!, (int)current["dl"]!, (int)current["late"]!, (int)current["incN"]!,
-            (int)current["incOpen"]!));
+        Assert.Equal((2, 1, 2, 1, 0.8, 4, 4, 3, 1), ((int)current["bat"]!, (int)current["fb"]!, (int)current["adj"]!, (int)current["adjB"]!,
+            (double)current["completion"]!, (int)current["dl"]!, (int)current["late"]!, (int)current["incN"]!, (int)current["incOpen"]!));
+        // The second plan has no times: it counts for the metres only.
+        Assert.Equal("""{"duration":600,"baseDuration":750,"saving":0.2,"late":1.5,"baseLate":4,"distance":400,"baseDistance":500}""", Rounded(current["plans"]!));
+        Assert.Equal(Rounded(current["plans"]!), Rounded(report["totals"]!["plans"]!));
         Assert.Equal(120, (double)current["avgMin"]!, 3);
         Assert.Equal(0, (int)report["sampleDays"]!);
-        Assert.Equal(0.2, (double)report["totals"]!["save"]!, 6);
         Assert.Equal(["INCIDENT", "WAIT_ROBOT", "WAIT_PLAN", "TRANSIT"], report["causes"]!.AsArray().Select(cause => cause!["key"]!.ToString()));
         Assert.All(report["causes"]!.AsArray(), cause => Assert.Equal(1, (int)cause!["count"]!));
         var department = Assert.Single(report["departments"]!.AsArray())!;
@@ -142,7 +144,8 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
         Assert.DoesNotContain("\n", text.Replace("\r\n", string.Empty));
         Assert.Equal(3, lines.Length);
         Assert.StartsWith("\"Ngày\",\"Thứ\",\"Nhiệm vụ\"", lines[0]);
-        Assert.All(lines, line => Assert.Equal(18, line.Split(',').Length));
+        Assert.All(lines, line => Assert.Equal(22, line.Split(',').Length));
+        Assert.Contains(",10,12.5,20,1.5,4,400,500,", lines[2]);
         Assert.StartsWith($"\"{today:dd'/'MM'/'yyyy}\",", lines[2]);
 
         using var book = new XLWorkbook(new MemoryStream(await supervisor.DownloadAsync($"/reports/operations/export?{query}&format=xlsx")));
@@ -191,18 +194,22 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(200, reply.Status);
         var body = reply.Body!;
         var row = body["robots"]!.AsArray().Single(item => item!["id"]!.ToString() == "MED-01")!;
-        Assert.Equal((3, 1, 2, 1, 0.75, 0.5, 123.0, 1, 1, 0), ((int)row["done"]!, (int)row["failed"]!, (int)row["dlN"]!, (int)row["lateN"]!, (double)row["completion"]!,
-            (double)row["ontime"]!, (double)row["dist"]!, (int)row["trips"]!, (int)row["incs"]!, (int)row["incsOpen"]!));
+        // People delivered one of the four orders: the hospital got it, but the robot did not bring it.
+        Assert.Equal((2, 1, 1, 2, 1, 0.5, 0.5), ((int)row["done"]!, (int)row["byHuman"]!, (int)row["failed"]!, (int)row["dlN"]!, (int)row["lateN"]!, (double)row["completion"]!,
+            (double)row["ontime"]!));
+        Assert.Equal((123.0, 1, 1, 0), ((double)row["dist"]!, (int)row["trips"]!, (int)row["incs"]!, (int)row["incsOpen"]!));
         Assert.Equal(1 - 3600 / 19800.0, (double)row["avail"]!, 3);
-        Assert.Equal(71, (int)row["score"]!);
+        Assert.Equal(61, (int)row["score"]!);
         var idle = body["robots"]!.AsArray().First(item => item!["id"]!.ToString() != "MED-01")!;
         Assert.Null(idle["score"]);
         var fleet = body["fleet"]!;
-        Assert.Equal((71, 1, 3, 1), ((int)fleet["score"]!, (int)fleet["scoredN"]!, (int)fleet["done"]!, (int)fleet["failed"]!));
+        Assert.Equal((61, 1, 2, 1, 1), ((int)fleet["score"]!, (int)fleet["scoredN"]!, (int)fleet["done"]!, (int)fleet["byHuman"]!, (int)fleet["failed"]!));
         Assert.Equal(await api.DbAsync(db => db.Robots.CountAsync(value => value.DecommissionedAt != null)), (int)body["retired"]!);
 
         var today = await api.ServiceAsync<IRobotAdminService, RobotOverviewResponse?>(service => service.GetOverviewAsync("MED-01", true, api.Clock.GetUtcNow().UtcDateTime));
-        Assert.Equal((71, 3, 1), (today!.Today!.Score, today.Today.Done, today.Today.Failed));
+        Assert.Equal((61, 2, 1, 1), (today!.Today!.Score, today.Today.Done, today.Today.ByHuman, today.Today.Failed));
+        // For the hospital all three orders arrived.
+        Assert.Equal(3, (int)(await supervisor.GetAsync("/dashboard/overview")).Body!["kpi"]!["done"]!);
 
         var floor = (await supervisor.GetAsync("/reports/robot-performance?floor=F3")).Body!;
         Assert.Equal("F3", floor["floor"]!.ToString());
@@ -253,7 +260,12 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
         return code;
     }
 
-    private Task<Guid> PlanAsync(DispatchPlanStatus status, DispatchPlanSource source, DateTime at, int edits, decimal distance, decimal? baseline, string? waiting = null) =>
+    /// <summary>The same JSON without the last digits of divisions and without trailing zeros.</summary>
+    private static string Rounded(JsonNode node) => new JsonObject(node.AsObject().Select(pair =>
+        KeyValuePair.Create<string, JsonNode?>(pair.Key, JsonValue.Create(Math.Round((double)pair.Value!, 6))))).ToJsonString();
+
+    private Task<Guid> PlanAsync(DispatchPlanStatus status, DispatchPlanSource source, DateTime at, int edits, decimal distance, decimal? baseline, string? waiting = null,
+        Action<DispatchPlan>? change = null) =>
         api.DbAsync(async db =>
         {
             var zone = await db.Zones.Where(value => value.Code == "F2").Select(value => value.Id).SingleAsync();
@@ -262,6 +274,7 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
                 Id = Guid.NewGuid(), ZoneId = zone, Status = status, Source = source, CreatedAt = at, ReleasedAt = status == DispatchPlanStatus.Released ? at : null,
                 DiscardedAt = status == DispatchPlanStatus.Discarded ? at : null, ManualEditCount = edits, EstimatedDistanceM = distance, BaselineDistanceM = baseline
             };
+            change?.Invoke(plan);
             db.DispatchPlans.Add(plan);
             if (waiting is not null)
                 db.DispatchPlanTasks.Add(new DispatchPlanTask

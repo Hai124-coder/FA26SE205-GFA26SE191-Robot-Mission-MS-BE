@@ -87,6 +87,60 @@ public sealed class AiPlanTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_order_that_comes_in_while_the_AI_answers_is_planned_too()
+    {
+        var first = await AddAsync();
+        AnswerAllTo("MED-01");
+        var answer = api.Ai.Answer; string? late = null;
+        api.Ai.Answer = request =>
+        {
+            // A colleague types an order while the AI is still thinking about the ones before it.
+            late ??= Task.Run(() => AddAsync(priority: "URGENT", department: "F2-WARD-A")).GetAwaiter().GetResult();
+            return answer(request);
+        };
+        var plan = await PlanAsync();
+        Assert.Equal(("AI", 2), (plan["source"]!.ToString(), api.Ai.Requests.Count));
+        Assert.Equal(new[] { first, late! }.Order(), Ids(plan["trips"]![0]!["tasks"]).Order());
+        Assert.Empty(plan["waiting"]!.AsArray());
+        Assert.Equal(1, await api.DbAsync(db => db.DispatchPlans.CountAsync()));
+    }
+
+    [Fact]
+    public async Task Orders_that_never_stop_coming_do_not_keep_the_plan_away()
+    {
+        await AddAsync();
+        AnswerAllTo("MED-01");
+        var answer = api.Ai.Answer;
+        api.Ai.Answer = request =>
+        {
+            Task.Run(() => AddAsync(department: "F2-WARD-A")).GetAwaiter().GetResult();
+            return answer(request);
+        };
+        var plan = await PlanAsync();
+        Assert.Equal(("AI", 3), (plan["source"]!.ToString(), api.Ai.Requests.Count));
+        Assert.Equal((3, 1), (plan["trips"]![0]!["tasks"]!.AsArray().Count, plan["waiting"]!.AsArray().Count));
+    }
+
+    [Fact]
+    public async Task A_new_order_is_added_to_the_draft_by_the_AI()
+    {
+        AnswerAllTo("MED-01");
+        var first = await AddAsync();
+        await PlanAsync();
+        var second = await AddAsync(department: "F2-WARD-A");
+        var plan = (await oper.GetAsync("/plans/current")).Body!;
+        Assert.Equal(("AI", "Tự soạn vì có đơn mới vào hàng chờ"), (plan["source"]!.ToString(), plan["why"]!.ToString()));
+        Assert.Equal(new[] { first, second }.Order(), Ids(plan["trips"]![0]!["tasks"]).Order());
+
+        // The AI goes down: the order is taken all the same, and the fallback plans.
+        api.Ai.Answer = _ => null;
+        await AddAsync(priority: "URGENT");
+        plan = (await oper.GetAsync("/plans/current")).Body!;
+        Assert.Equal(("FALLBACK", "Tự soạn vì có đơn mới vào hàng chờ"), (plan["source"]!.ToString(), plan["why"]!.ToString()));
+        Assert.Equal(1, await OpenAiDownAsync());
+    }
+
+    [Fact]
     public async Task An_AI_plan_the_battery_does_not_last_for_is_not_used()
     {
         await AddAsync(department: "F2-PEDS");

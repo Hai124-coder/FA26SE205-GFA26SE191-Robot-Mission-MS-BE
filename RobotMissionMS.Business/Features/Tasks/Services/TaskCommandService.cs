@@ -106,6 +106,7 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         db.ActivityLogs.Add(log);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        await plans.IncludeNewMissionsAsync(floor, "Tự soạn vì có đơn cần giao lại", cancellationToken);
         await PublishAsync(mission, "TASK_REDELIVERED", userId, now, "Giao lại", cancellationToken);
         return new TaskCommandResult(true);
     }

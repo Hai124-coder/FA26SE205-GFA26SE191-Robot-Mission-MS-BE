@@ -23,9 +23,11 @@ public sealed record FrontendRobotJob(string Kind, string? Place);
 public sealed record FrontendReport(string From, string To, int SampleDays, IReadOnlyList<FrontendReportDay> Days, FrontendReportTotals Totals,
     IReadOnlyList<FrontendLateCause> Causes, IReadOnlyList<FrontendLateDepartment> Departments, FrontendIncidentReport Incidents);
 public sealed record FrontendReportDay(string Date, string Label, string Dow, bool Today, bool Sample, int Tasks, int Deliv, int Bat, int Fb, int Adj, int AdjB,
-    double Ai, double Sim, double? Save, double? Completion, double? AvgMin, int Dl, int Late, int IncN, int IncOpen);
-public sealed record FrontendReportTotals(int Tasks, int Deliv, int Bat, int Fb, int Adj, int AdjB, double Ai, double Sim, double? Completion, double? AvgMin,
-    int Dl, int Late, double? Ontime, double? Save, double? FbRate, double? AdjRate, int IncN, int IncOpen);
+    FrontendPlanComparison Plans, double? Completion, double? AvgMin, int Dl, int Late, int IncN, int IncOpen);
+public sealed record FrontendReportTotals(int Tasks, int Deliv, int Bat, int Fb, int Adj, int AdjB, FrontendPlanComparison Plans, double? Completion, double? AvgMin,
+    int Dl, int Late, double? Ontime, double? FbRate, double? AdjRate, int IncN, int IncOpen);
+/// <summary>The plans against the same missions one after the other (base…): seconds until the last robot is back, weighted late minutes, metres.</summary>
+public sealed record FrontendPlanComparison(int Duration, int BaseDuration, double? Saving, double Late, double BaseLate, double Distance, double BaseDistance);
 public sealed record FrontendLateCause(string Key, string Label, string Hint, int Count);
 public sealed record FrontendLateDepartment(string Code, string Label, int N, int Late, double? Rate, string Cause, string CauseLabel);
 public sealed record FrontendIncidentReport(int Op, int Auto, double? AvgOp, double? MaxOp, IReadOnlyList<FrontendOperatorIncidents> ByOperator,
@@ -35,9 +37,9 @@ public sealed record FrontendIncidentType(string Type, string Label, int N, doub
 
 /// <summary>SC-23 Hiệu suất robot (pgPerf): robotStats per robot and fleetStats.</summary>
 public sealed record FrontendPerformance(string Floor, IReadOnlyList<FrontendRobotPerformance> Robots, FrontendFleetPerformance Fleet, int Retired);
-public sealed record FrontendRobotPerformance(string Id, string Type, string TypeName, string Floor, int? Score, int Done, int Failed, int DlN, int LateN,
+public sealed record FrontendRobotPerformance(string Id, string Type, string TypeName, string Floor, int? Score, int Done, int ByHuman, int Failed, int DlN, int LateN,
     double? Completion, double? Ontime, double? Avail, double Dist, int Trips, int Incs, int IncsOpen);
-public sealed record FrontendFleetPerformance(int? Score, int ScoredN, int Count, int Done, int Failed, int DlN, int LateN, double? Completion, double? Ontime,
+public sealed record FrontendFleetPerformance(int? Score, int ScoredN, int Count, int Done, int ByHuman, int Failed, int DlN, int LateN, double? Completion, double? Ontime,
     double? Avail);
 
 /// <summary>SC-22: a released plan with the missions it sent (the open row of the history).</summary>
@@ -91,11 +93,10 @@ public static class FrontendReportMapper
         var totals = report.Totals;
         return new FrontendReport(report.From.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), report.To.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), 0,
             report.Days.Select(day => new FrontendReportDay(day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Label(day.Date), DayNames[(int)day.Date.DayOfWeek],
-                day.Date == today, false, day.Tasks, day.Deliveries, day.Batches, day.Fallback, day.Adjustments, day.AdjustedBatches, day.Ai, day.Baseline,
-                day.Baseline > 0 ? 1 - day.Ai / day.Baseline : null, day.Completion, day.AverageMinutes, day.DeadlineCount, day.LateCount, day.Incidents,
-                day.IncidentsOpen)).ToList(),
-            new FrontendReportTotals(totals.Tasks, totals.Deliveries, totals.Batches, totals.Fallback, totals.Adjustments, totals.AdjustedBatches, totals.Ai,
-                totals.Baseline, totals.Completion, totals.AverageMinutes, totals.DeadlineCount, totals.LateCount, totals.OnTime, totals.Saving, totals.FallbackRate,
+                day.Date == today, false, day.Tasks, day.Deliveries, day.Batches, day.Fallback, day.Adjustments, day.AdjustedBatches, day.Plans.ToFrontend(),
+                day.Completion, day.AverageMinutes, day.DeadlineCount, day.LateCount, day.Incidents, day.IncidentsOpen)).ToList(),
+            new FrontendReportTotals(totals.Tasks, totals.Deliveries, totals.Batches, totals.Fallback, totals.Adjustments, totals.AdjustedBatches,
+                totals.Plans.ToFrontend(), totals.Completion, totals.AverageMinutes, totals.DeadlineCount, totals.LateCount, totals.OnTime, totals.FallbackRate,
                 totals.AdjustedRate, totals.Incidents, totals.IncidentsOpen),
             report.Causes.OrderByDescending(cause => cause.Value).Select(cause => new FrontendLateCause(cause.Key, LateCauses[cause.Key].Label,
                 LateCauses[cause.Key].Hint, cause.Value)).ToList(),
@@ -105,11 +106,14 @@ public static class FrontendReportMapper
                 report.Incidents.Types.Select(item => new FrontendIncidentType(item.Type, IncidentRules.TypeName(item.Type), item.Count, item.AverageSeconds)).ToList()));
     }
 
+    private static FrontendPlanComparison ToFrontend(this PlanComparison plans) =>
+        new(plans.Seconds, plans.BaselineSeconds, plans.TimeSaving, plans.Late, plans.BaselineLate, plans.Distance, plans.BaselineDistance);
+
     public static FrontendPerformance ToFrontend(this RobotPerformanceReport report, string? floor) => new(floor ?? "all",
-        report.Robots.Select(robot => new FrontendRobotPerformance(robot.Code, robot.Type, robot.TypeName, robot.Floor, robot.Score, robot.Done, robot.Failed,
+        report.Robots.Select(robot => new FrontendRobotPerformance(robot.Code, robot.Type, robot.TypeName, robot.Floor, robot.Score, robot.Done, robot.ByHuman, robot.Failed,
             robot.DeadlineCount, robot.LateCount, robot.Completion, robot.OnTime, robot.Availability, robot.Distance, robot.Trips, robot.Incidents,
             robot.IncidentsOpen)).ToList(),
-        new FrontendFleetPerformance(report.Fleet.Score, report.Fleet.Scored, report.Robots.Count, report.Fleet.Done, report.Fleet.Failed, report.Fleet.DeadlineCount,
+        new FrontendFleetPerformance(report.Fleet.Score, report.Fleet.Scored, report.Robots.Count, report.Fleet.Done, report.Fleet.ByHuman, report.Fleet.Failed, report.Fleet.DeadlineCount,
             report.Fleet.LateCount, report.Fleet.Completion, report.Fleet.OnTime, report.Fleet.Availability), report.Retired);
 
     public static object ToFrontend(this PlanBatchDetail detail) => new
@@ -148,7 +152,10 @@ public static class FrontendReportMapper
             ["Tầng", floor ?? "Tất cả"], ["Xuất lúc", VietnamTime.Local(now).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)], [],
             ["Tổng nhiệm vụ", totals.Tasks], ["Nhiệm vụ giao hàng", totals.Deliveries], ["Hoàn thành", Percent(totals.Completion)], ["Giao đúng hạn", Percent(totals.OnTime)],
             ["Thời gian giao TB (phút)", Round(totals.AverageMinutes)], [],
-            ["1. Điều phối"], ["Quãng đường AI (m)", totals.Ai], ["Quãng đường theo thứ tự nhập (m)", totals.Baseline], ["Quãng đường tiết kiệm", Percent(totals.Saving)],
+            ["1. Điều phối (dự kiến lúc phát lệnh, so với xếp tuần tự cùng số đơn)"], ["Thời gian chạy (phút)", Minutes(totals.Plans.Seconds)],
+            ["Thời gian nếu xếp tuần tự (phút)", Minutes(totals.Plans.BaselineSeconds)], ["Xong sớm hơn (%)", Percent(totals.Plans.TimeSaving)],
+            ["Phút trễ, nhân ưu tiên", totals.Plans.Late], ["Phút trễ nếu xếp tuần tự", totals.Plans.BaselineLate],
+            ["Quãng đường (m)", totals.Plans.Distance], ["Quãng đường nếu xếp tuần tự (m)", totals.Plans.BaselineDistance],
             ["Số lô", totals.Batches], ["Lô dùng thuật toán dự phòng", totals.Fallback], ["Lô phải chỉnh tay", totals.AdjustedBatches], ["Số lần chỉnh tay", totals.Adjustments], [],
             ["2. Giao trễ"], ["Đơn có hạn đã giao", totals.DeadlineCount], ["Đơn giao trễ", totals.LateCount],
             ["Nguyên nhân chính", top.Value > 0 ? LateCauses[top.Key].Label : "—"], ["Khoa trễ nhiều nhất", department is null ? "—" : DepartmentLabel(department)],
@@ -186,15 +193,16 @@ public static class FrontendReportMapper
     private static readonly object?[] DayHeader =
     [
         "Ngày", "Thứ", "Nhiệm vụ", "Giao hàng", "Hoàn thành (%)", "Thời gian giao TB (phút)", "Đơn có hạn đã giao", "Đơn giao trễ", "Đúng hạn (%)", "Số lô",
-        "Lô dự phòng", "Số lần chỉnh tay", "Lô chỉnh tay", "Quãng đường AI (m)", "Quãng đường theo thứ tự nhập (m)", "Tiết kiệm (%)", "Sự cố", "Sự cố đang mở"
+        "Lô dự phòng", "Số lần chỉnh tay", "Lô chỉnh tay", "Thời gian chạy (phút)", "Thời gian nếu xếp tuần tự (phút)", "Xong sớm hơn (%)", "Phút trễ dự kiến",
+        "Phút trễ nếu xếp tuần tự", "Quãng đường (m)", "Quãng đường nếu xếp tuần tự (m)", "Sự cố", "Sự cố đang mở"
     ];
 
     private static IEnumerable<object?[]> DayRows(OperationsReport report) => report.Days.Select(day => new object?[]
     {
         day.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture), DayNames[(int)day.Date.DayOfWeek], day.Tasks, day.Deliveries, Percent(day.Completion),
         Round(day.AverageMinutes), day.DeadlineCount, day.LateCount, Percent(day.DeadlineCount == 0 ? null : 1 - (double)day.LateCount / day.DeadlineCount), day.Batches,
-        day.Fallback, day.Adjustments, day.AdjustedBatches, day.Ai, day.Baseline, Percent(day.Baseline > 0 ? 1 - day.Ai / day.Baseline : null), day.Incidents,
-        day.IncidentsOpen
+        day.Fallback, day.Adjustments, day.AdjustedBatches, Minutes(day.Plans.Seconds), Minutes(day.Plans.BaselineSeconds), Percent(day.Plans.TimeSaving), day.Plans.Late,
+        day.Plans.BaselineLate, day.Plans.Distance, day.Plans.BaselineDistance, day.Incidents, day.IncidentsOpen
     });
 
     private static void Table(IXLWorksheet sheet, IEnumerable<object?[]> rows)
@@ -216,6 +224,7 @@ public static class FrontendReportMapper
     };
 
     private static double? Percent(double? ratio) => ratio is { } value ? Math.Round(value * 100, 1) : null;
+    private static double Minutes(int seconds) => Math.Round(seconds / 60.0, 1);
     private static double? Round(double? value) => value is { } number ? Math.Round(number, 1) : null;
     private static string Label(DateOnly date) => date.ToString("dd'/'MM", CultureInfo.InvariantCulture);
 

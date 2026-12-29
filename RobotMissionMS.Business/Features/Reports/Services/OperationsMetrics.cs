@@ -35,6 +35,22 @@ public sealed record MissionFact(Guid Id, string Code, string Type, bool Deliver
     }
 }
 
+/// <summary>What a robot did with the missions it was sent with. Done, on time and late count what it delivered itself; a mission people had to deliver
+/// instead is no failure for the hospital, but it is not done by the robot.</summary>
+public sealed record RobotWork(int Done, int ByHuman, int Failed, int DeadlineCount, int LateCount)
+{
+    public static RobotWork Of(IReadOnlyCollection<MissionFact> missions, DateTime now)
+    {
+        var delivered = missions.Where(mission => mission.Status == MissionStatus.Completed).ToList();
+        var withDeadline = delivered.Where(mission => mission.DeadlineAt is not null).ToList();
+        return new RobotWork(delivered.Count, missions.Count(mission => mission.Status == MissionStatus.CompletedByHuman), missions.Count(mission => mission.Failed),
+            withDeadline.Count, withDeadline.Count(mission => mission.IsLate(now)));
+    }
+
+    public double? Completion => OperationsMetrics.Ratio(Done, Done + ByHuman + Failed);
+    public double? OnTime => DeadlineCount == 0 ? null : 1 - (double)LateCount / DeadlineCount;
+}
+
 /// <summary>Time a robot was watched since 06:00 and the part of it lost to faults, lost connection or maintenance.</summary>
 public sealed record RobotAvailability(double ObservedSeconds, double LostSeconds)
 {
@@ -53,11 +69,11 @@ public static class OperationsMetrics
     public static double? Ratio(double part, double whole) => whole > 0 ? part / whole : null;
 
     /// <summary>mkScore of engine.js: 40 % done, 25 % on time, 35 % available; a missing part is left out and the weights scale up.</summary>
-    public static int? Score(int done, int failed, double? onTime, double? availability)
+    public static int? Score(RobotWork work, double? availability)
     {
-        if (done + failed == 0) return null;
-        var parts = new List<(double Value, double Weight)> { ((double)done / (done + failed), 0.4) };
-        if (onTime is { } time) parts.Add((time, 0.25));
+        if (work.Completion is not { } completion) return null;
+        var parts = new List<(double Value, double Weight)> { (completion, 0.4) };
+        if (work.OnTime is { } time) parts.Add((time, 0.25));
         if (availability is { } available) parts.Add((available, 0.35));
         return (int)Math.Round(parts.Sum(part => part.Value * part.Weight) / parts.Sum(part => part.Weight) * 100, MidpointRounding.AwayFromZero);
     }

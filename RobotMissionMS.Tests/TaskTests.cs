@@ -186,6 +186,19 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_delivery_to_be_made_again_comes_into_the_draft_that_waits()
+    {
+        var failed = await AddAsync();
+        await FailAsync(failed);
+        await AddAsync();
+        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
+        Assert.Equal(200, (await oper.PostAsync($"/tasks/{failed}/redeliver")).Status);
+        var plan = await oper.GetAsync("/plans/current");
+        Assert.Equal("Tự soạn vì có đơn cần giao lại", plan.Text("why"));
+        Assert.Contains(failed, plan.Body!["trips"]!.ToJsonString());
+    }
+
+    [Fact]
     public async Task Redeliver_rules()
     {
         var code = await AddAsync();
@@ -287,8 +300,8 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(200, (await oper.PutAsync($"/tasks/{first}", Edit(6))).Status);
         Assert.Equal("Lập lại vì có nhiệm vụ vừa sửa", (await oper.GetAsync("/plans/current")).Text("why"));
         var later = await AddAsync();
+        Assert.Equal("Tự soạn vì có đơn mới vào hàng chờ", (await oper.GetAsync("/plans/current")).Text("why"));
         Assert.Equal(200, (await oper.PostAsync($"/tasks/{later}/cancel", new { })).Status);
-        Assert.Equal("Lập lại vì có nhiệm vụ vừa sửa", (await oper.GetAsync("/plans/current")).Text("why"));
         Assert.Equal(200, (await oper.PostAsync($"/tasks/{first}/cancel", new { })).Status);
         var plan = await oper.GetAsync("/plans/current");
         Assert.Equal(("Lập lại vì có nhiệm vụ bị huỷ", 1), (plan.Text("why")!, (int)plan.Body!["tasksCount"]!));

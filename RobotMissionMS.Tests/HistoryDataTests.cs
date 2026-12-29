@@ -59,7 +59,9 @@ public sealed class HistoryDataTests(ApiFixture api) : IAsyncLifetime
         var period = $"from={last.AddDays(-13):yyyy-MM-dd}&to={last:yyyy-MM-dd}";
         var report = (await supervisor.GetAsync("/reports/operations?" + period)).Body!;
         Assert.Equal(14, report["days"]!.AsArray().Count(day => (int)day!["tasks"]! > 0 && (int)day["bat"]! > 0 && (int)day["incN"]! > 0));
-        Assert.True((double)report["totals"]!["ai"]! < (double)report["totals"]!["sim"]!);
+        var plans = report["totals"]!["plans"]!;
+        Assert.True((int)plans["duration"]! < (int)plans["baseDuration"]!, plans.ToJsonString());
+        Assert.True((double)plans["late"]! <= (double)plans["baseLate"]!, plans.ToJsonString());
 
         foreach (var path in new[]
         {

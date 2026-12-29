@@ -62,7 +62,11 @@ public sealed class SupervisorReportService(RobotMissionDbContext db) : ISupervi
             && (floor == null || mission.Zone.Code == floor), cancellationToken);
         var plans = await db.DispatchPlans.AsNoTracking().Where(plan => plan.Status == DispatchPlanStatus.Released && plan.ReleasedAt >= start && plan.ReleasedAt < end
                 && (floor == null || plan.Zone.Code == floor))
-            .Select(plan => new { ReleasedAt = plan.ReleasedAt!.Value, plan.Source, plan.ManualEditCount, plan.EstimatedDistanceM, plan.BaselineDistanceM })
+            .Select(plan => new
+            {
+                ReleasedAt = plan.ReleasedAt!.Value, plan.Source, plan.ManualEditCount, plan.EstimatedDistanceM, plan.BaselineDistanceM, plan.EstimatedDurationSec,
+                plan.BaselineDurationSec, plan.LateMinutes, plan.BaselineLateMinutes
+            })
             .ToListAsync(cancellationToken);
         var alerts = await db.Alerts.AsNoTracking().Where(alert => alert.CreatedAt >= start && alert.CreatedAt < end
                 && (floor == null || (alert.Zone != null ? alert.Zone.Code : alert.Robot != null ? alert.Robot.Zone.Code : null) == floor))
@@ -81,10 +85,13 @@ public sealed class SupervisorReportService(RobotMissionDbContext db) : ISupervi
             var delivered = mine.Where(mission => mission.Delivery && mission.Done).ToList();
             var withDeadline = mine.Where(mission => mission.Done && mission.DeadlineAt is not null).ToList();
             var batches = plans.Where(plan => Day(plan.ReleasedAt) == date).ToList();
-            var ai = batches.Sum(plan => (double)(plan.EstimatedDistanceM ?? 0));
+            var timed = batches.Where(plan => plan.EstimatedDurationSec is not null && plan.BaselineDurationSec is not null).ToList();
+            var comparison = new PlanComparison(timed.Sum(plan => plan.EstimatedDurationSec!.Value), timed.Sum(plan => plan.BaselineDurationSec!.Value),
+                Math.Round(batches.Sum(plan => (double)(plan.LateMinutes ?? 0)), 1), Math.Round(batches.Sum(plan => (double)(plan.BaselineLateMinutes ?? plan.LateMinutes ?? 0)), 1),
+                Math.Round(batches.Sum(plan => (double)(plan.EstimatedDistanceM ?? 0))),
+                Math.Round(batches.Sum(plan => (double)(plan.BaselineDistanceM ?? plan.EstimatedDistanceM ?? 0))));
             return new OperationsDay(date, mine.Count, mine.Count(mission => mission.Delivery), batches.Count, batches.Count(plan => plan.Source == DispatchPlanSource.Fallback),
-                batches.Sum(plan => plan.ManualEditCount), batches.Count(plan => plan.ManualEditCount > 0), Math.Round(ai),
-                Math.Round(batches.Sum(plan => (double)(plan.BaselineDistanceM ?? plan.EstimatedDistanceM ?? 0))), OperationsMetrics.Ratio(done, done + failed),
+                batches.Sum(plan => plan.ManualEditCount), batches.Count(plan => plan.ManualEditCount > 0), comparison, OperationsMetrics.Ratio(done, done + failed),
                 delivered.Count == 0 ? null : delivered.Average(mission => (mission.DeliveredAt!.Value - mission.CreatedAt).TotalMinutes),
                 withDeadline.Count, withDeadline.Count(mission => mission.IsLate(now)),
                 closed.Count(alert => Day(alert.CreatedAt) == date) + alerts.Count(alert => alert.Open && Day(alert.CreatedAt) == date),
@@ -118,10 +125,11 @@ public sealed class SupervisorReportService(RobotMissionDbContext db) : ISupervi
             return total == 0 ? null : known.Sum(day => value(day)!.Value * weight(day)) / total;
         }
         var (batchCount, deadlineCount, lateCount) = (days.Sum(day => day.Batches), days.Sum(day => day.DeadlineCount), days.Sum(day => day.LateCount));
-        var (aiTotal, baseline) = (days.Sum(day => day.Ai), days.Sum(day => day.Baseline));
+        var plansTotal = new PlanComparison(days.Sum(day => day.Plans.Seconds), days.Sum(day => day.Plans.BaselineSeconds), Math.Round(days.Sum(day => day.Plans.Late), 1),
+            Math.Round(days.Sum(day => day.Plans.BaselineLate), 1), days.Sum(day => day.Plans.Distance), days.Sum(day => day.Plans.BaselineDistance));
         var totals = new OperationsTotals(days.Sum(day => day.Tasks), days.Sum(day => day.Deliveries), batchCount, days.Sum(day => day.Fallback), days.Sum(day => day.Adjustments),
-            days.Sum(day => day.AdjustedBatches), aiTotal, baseline, Weighted(day => day.Completion, day => day.Tasks), Weighted(day => day.AverageMinutes, day => day.Deliveries),
-            deadlineCount, lateCount, deadlineCount == 0 ? null : 1 - (double)lateCount / deadlineCount, baseline > 0 ? 1 - aiTotal / baseline : null,
+            days.Sum(day => day.AdjustedBatches), plansTotal, Weighted(day => day.Completion, day => day.Tasks), Weighted(day => day.AverageMinutes, day => day.Deliveries),
+            deadlineCount, lateCount, deadlineCount == 0 ? null : 1 - (double)lateCount / deadlineCount,
             OperationsMetrics.Ratio(days.Sum(day => day.Fallback), batchCount), OperationsMetrics.Ratio(days.Sum(day => day.AdjustedBatches), batchCount),
             days.Sum(day => day.Incidents), days.Sum(day => day.IncidentsOpen));
         return SupervisorReportResult<OperationsReport>.Success(new OperationsReport(from, to, days, totals, causes, departments, incidents));
@@ -155,24 +163,20 @@ public sealed class SupervisorReportService(RobotMissionDbContext db) : ISupervi
         var rows = robots.Select(robot =>
         {
             var mine = missions.Where(mission => mission.RobotId == robot.Id).ToList();
-            var (done, failed) = (mine.Count(mission => mission.Done), mine.Count(mission => mission.Failed));
-            var withDeadline = mine.Where(mission => mission.Done && mission.DeadlineAt is not null).ToList();
-            var late = withDeadline.Count(mission => mission.IsLate(now));
-            double? onTime = withDeadline.Count == 0 ? null : 1 - (double)late / withDeadline.Count;
+            var work = RobotWork.Of(mine, now);
             var available = availability.GetValueOrDefault(robot.Id)?.Ratio;
             var finished = trips.Where(trip => trip.RobotId == robot.Id).ToList();
             var robotIncidents = incidents.Where(alert => alert.RobotId == robot.Id).ToList();
-            return new RobotPerformance(robot.RobotCode, robot.Type, robot.TypeName, robot.Floor, done, failed, withDeadline.Count, late,
-                OperationsMetrics.Ratio(done, done + failed), onTime, available, Math.Round(finished.Sum(trip => distances[trip.Id])), finished.Count,
-                robotIncidents.Count, robotIncidents.Count(alert => alert.Open), OperationsMetrics.Score(done, failed, onTime, available));
+            return new RobotPerformance(robot.RobotCode, robot.Type, robot.TypeName, robot.Floor, work.Done, work.ByHuman, work.Failed, work.DeadlineCount, work.LateCount,
+                work.Completion, work.OnTime, available, Math.Round(finished.Sum(trip => distances[trip.Id])), finished.Count,
+                robotIncidents.Count, robotIncidents.Count(alert => alert.Open), OperationsMetrics.Score(work, available));
         }).ToList();
 
-        var (doneAll, failedAll) = (rows.Sum(row => row.Done), rows.Sum(row => row.Failed));
-        var (deadlineAll, lateAll) = (rows.Sum(row => row.DeadlineCount), rows.Sum(row => row.LateCount));
+        var all = new RobotWork(rows.Sum(row => row.Done), rows.Sum(row => row.ByHuman), rows.Sum(row => row.Failed), rows.Sum(row => row.DeadlineCount), rows.Sum(row => row.LateCount));
         var watched = availability.Values.OfType<RobotAvailability>().ToList();
         var scored = rows.Where(row => row.Score is not null).ToList();
         var fleet = new FleetPerformance(scored.Count == 0 ? null : (int)Math.Round(scored.Average(row => row.Score!.Value), MidpointRounding.AwayFromZero), scored.Count,
-            doneAll, failedAll, deadlineAll, lateAll, OperationsMetrics.Ratio(doneAll, doneAll + failedAll), deadlineAll == 0 ? null : 1 - (double)lateAll / deadlineAll,
+            all.Done, all.ByHuman, all.Failed, all.DeadlineCount, all.LateCount, all.Completion, all.OnTime,
             new RobotAvailability(watched.Sum(item => item.ObservedSeconds), watched.Sum(item => item.LostSeconds)).Ratio);
         return SupervisorReportResult<RobotPerformanceReport>.Success(new RobotPerformanceReport(rows, fleet, retired));
     }

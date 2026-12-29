@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using RobotMissionMS.Business.Common;
 using RobotMissionMS.Business.Features.Requests.Services;
 
@@ -25,7 +26,10 @@ public static class FrontendJson
 /// <summary>rowDto of the frontend: preview of a single request and rows of an import.</summary>
 public sealed record FrontendRequestRow(int Row, string? RequestCode, string Department, string? DepartmentName, string ItemCode, string? ItemName,
     string? Unit, string Quantity, string Priority, string? Deadline, string Note, string? MissionType, string? TypeName, string? Floor,
-    string? PickupName, int? CapPerSlot, bool Valid, string? Error, IReadOnlyList<FrontendSplit>? Parts);
+    string? PickupName, int? CapPerSlot, bool Valid, string? Error, IReadOnlyList<FrontendSplit>? Parts,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FrontendImportedRow? Imported = null);
+/// <summary>The same row was imported before: at that time, from that file.</summary>
+public sealed record FrontendImportedRow(string At, string FileName);
 public sealed record FrontendSplit(int Quantity, decimal WeightKg);
 public sealed record FrontendRequestDetail(string RequestCode, IReadOnlyList<FrontendTask> Tasks);
 
