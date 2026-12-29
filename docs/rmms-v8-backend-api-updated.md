@@ -334,7 +334,7 @@ Màn SC-10 Tạo nhiệm vụ. Import đi theo 2 bước: tải lên để kiể
 | GET | /imports/template | Operator | Tải file mẫu .xlsx “RMMS-YC v3” sinh từ danh mục hiện tại (sheet YeuCau, DanhMuc, _RMMS) |
 | POST | /imports | Operator | multipart/form-data, field file (.xlsx), tối đa 10 MiB. Đọc và kiểm tra từng dòng, lưu lô ở trạng thái DRAFT. File phải có sheet `YeuCau`, `DanhMuc`, `_RMMS`, metadata `maxRows = 600`, và 1–600 dòng có dữ liệu. Với Operator, dòng của khoa ở tầng khác bị loại, lý do “Operator tầng X nhập dòng này”. Mã yêu cầu được chuẩn hóa thành chữ hoa và dòng trùng trong file hoặc với mã đã có bị loại với `REQUEST_CODE_DUPLICATE`. Trả bảng dòng: hợp lệ không, lý do (C1, C3), cách chia ngăn; mẫu `RMMS-YC` cũ trả cảnh báo |
 | GET | /imports/{importId} | Operator, Supervisor | Chi tiết một lô import |
-| POST | /imports/{importId}/commit | Operator | Tạo nhiệm vụ từ các dòng hợp lệ; lô thành COMMITTED, ghi số dòng nhận, loại, số nhiệm vụ sinh ra |
+| POST | /imports/{importId}/commit | Operator | Tạo nhiệm vụ từ các dòng hợp lệ; lô thành COMMITTED, ghi số dòng nhận, loại, số nhiệm vụ sinh ra. Có dòng giống hệt dòng đã nhập trước đó (cùng mã yêu cầu, khoa, món, số lượng; không có mã thì giống cả dòng trong 12 giờ qua; đơn đã huỷ hết thì không tính) mà không nói rõ: 409 IMPORT_DUPLICATE, chưa tạo gì. Gửi lại kèm {includeImported: false} để chỉ tạo dòng mới, true để tạo cả dòng đã nhập. Trả {id, status, fileName, accepted, skipped, rejected, tasks} |
 | DELETE | /imports/{importId} | Operator | Bỏ lô đang DRAFT |
 | GET | /imports | Operator, Supervisor | Lịch sử import; lọc date, status |
 | GET | /hospital-files | Operator | Hộp thư file bệnh viện gửi xuống (tên file, người gửi, giờ, đã import chưa) |
@@ -438,6 +438,8 @@ Màn SC-11 Điều phối, SC-17 Chuyến đang chạy, SC-22 Lịch sử điề
 | GET | /trips/{tripId} | Tất cả | Chi tiết chuyến: status, điểm dừng, điểm hiện tại, từng ngăn (nhiệm vụ, cảm biến báo còn hàng hay trống, lúc nào trống) |
 
 Backend tự soạn kế hoạch khi một robot vừa rảnh mà còn đơn chờ đúng loại, rồi bắn sự kiện realtime plan.drafted để màn Điều phối hiện thông báo. Sau khi phát lệnh, chuyến chỉ đổi được qua API sự cố (BR-14).
+
+Đang có bản nháp mà có đơn vào hàng chờ (tạo đơn lẻ, import, giao lại, trả về sau sự cố) thì backend soạn lại bản nháp cho có đơn đó, why ghi lý do. Bản nháp đã chỉnh tay (adjust > 0) thì giữ nguyên (BR-14); màn Điều phối so hàng chờ với bản nháp và nhắc Operator lập lại. Chưa có bản nháp thì không tự soạn.
 
 `GET /plans/current` trả `204` khi tầng không có kế hoạch `DRAFT`. Operator luôn bị giới hạn ở tầng trong token; Supervisor và Admin phải truyền `floor` để truy vấn một kế hoạch nháp xác định, nếu không API trả `400 PLANS_INVALID_QUERY`. Các API đọc plan và trip trả `403 FLOOR_FORBIDDEN` khi Operator truy cập bản ghi của tầng khác.
 

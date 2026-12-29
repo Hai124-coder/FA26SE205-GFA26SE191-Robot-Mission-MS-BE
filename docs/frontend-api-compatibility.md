@@ -102,7 +102,7 @@ Acceptance: đăng nhập, refresh trang, first-password, đổi password, forgo
 | `GET /imports/template` | XLSX Blob | Có. Verify headers/sheets `YeuCau`, `DanhMuc`, `_RMMS`. |
 | `POST /imports` | multipart `file`; draft `{ id,status,fileName,warning,rows,summary }` | Có; map draft fields. |
 | `GET /imports`, `GET /imports/:id` | history `{ items }`; draft shape above | Có; mapper and stable public draft ID. |
-| `POST /imports/:id/commit` | `{ id,status,fileName,accepted,rejected,tasks }` | Có; map result. |
+| `POST /imports/:id/commit` | optional body `{ includeImported }`; `{ id,status,fileName,accepted,skipped,rejected,tasks }`; rows imported before and no answer => 409 `IMPORT_DUPLICATE` | Có; map result. |
 | `DELETE /imports/:id` | `{ ok: true }` | Có; normalize response. |
 | `POST /imports/sample` | Draft response | Missing; Development-only sample endpoint. |
 | `GET /hospital-files` | `{ items: [{ id,fileName,from,receivedAt,rows,imported }] }` | Có; map fields. |
@@ -124,11 +124,11 @@ Acceptance: đăng nhập, refresh trang, first-password, đổi password, forgo
 | `PATCH /plans/current/tasks/:taskId/priority` | `{ priority }`; returns `planDto` | Exists; map. |
 | `DELETE /plans/current/trips/:robotId` | returns `planDto` | Exists; adapter resolves code. |
 | `DELETE /plans/current` | `{ ok: true }` | Exists; normalize shape. |
-| `POST /plans/current/release` | `{ batch: { id,time,by,source,adjust,trips,tasks,distance,baseDistance,result } }`; stale => 409 `PLAN_STALE` with `plan` extension | Exists; response/error adapter required. |
+| `POST /plans/current/release` | `{ batch: { id,time,by,source,adjust,trips,tasks,late,baseLate,duration,baseDuration,distance,baseDistance,result } }`; stale => 409 `PLAN_STALE` with `plan` extension | Exists; response/error adapter required. |
 | `GET /plans` | `{ items: batchDto[] }` | Exists but paged/domain shape differs. |
 | `GET /trips` | `{ active: tripDto[], finished: [], lowBattery }` | Exists but Backend returns paged domain trips, not this operation screen DTO. |
 
-`planDto` needs the UI aggregates used by `PlanView`: `tasksCount`, `lateCount`, `baseLateCount`, `late`, `baseLate`, `distance`, `baseDistance`, `finish`, `stopSeconds`, `trips`, `waiting`, `lateRows`, `busy`.
+`planDto` needs the UI aggregates used by `PlanView`: `tasksCount`, `lateCount`, `baseLateCount`, `late`, `baseLate`, `distance`, `baseDistance`, `finish`, `baseFinish`, `duration`, `baseDuration` (seconds), `stopSeconds`, `trips`, `waiting`, `lateRows`, `busy`.
 
 ## 8. Nhóm 6 — Incidents và developer scenarios (P1)
 
