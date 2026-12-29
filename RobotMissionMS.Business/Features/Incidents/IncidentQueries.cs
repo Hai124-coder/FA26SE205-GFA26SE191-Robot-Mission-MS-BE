@@ -44,7 +44,7 @@ internal static class IncidentQueries
         .OrderByDescending(trip => trip.CreatedAt).FirstOrDefaultAsync(ct);
 
     public static Task<int> MinDispatchBatteryAsync(this RobotMissionDbContext db, CancellationToken ct) => db.SettingAsync(MinBatteryKey, 20, ct);
-    public static Task<int> HeartbeatTimeoutAsync(this RobotMissionDbContext db, CancellationToken ct) => db.SettingAsync(HeartbeatKey, 5, ct);
+    public static Task<int> HeartbeatTimeoutAsync(this RobotMissionDbContext db, CancellationToken ct) => db.SettingAsync(HeartbeatKey, 4, ct);
 
     private static async Task<int> SettingAsync(this RobotMissionDbContext db, string key, int fallback, CancellationToken ct)
     {

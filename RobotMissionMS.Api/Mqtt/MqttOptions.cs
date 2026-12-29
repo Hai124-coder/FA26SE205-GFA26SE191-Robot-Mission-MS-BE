@@ -16,5 +16,5 @@ public sealed class MqttOptions
     /// <summary>SENT this long without COMMAND_DONE from a connected robot: sent again, at most MaxResends times.</summary>
     public int AckTimeoutSeconds { get; init; } = 15;
     public int MaxResends { get; init; } = 3;
-    public int HeartbeatTimeoutSeconds { get; init; } = 5;
+    public int HeartbeatTimeoutSeconds { get; init; } = 4;
 }

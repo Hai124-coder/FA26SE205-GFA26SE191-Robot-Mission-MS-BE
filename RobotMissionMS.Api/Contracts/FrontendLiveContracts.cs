@@ -80,7 +80,7 @@ public static class FrontendLiveContractMapper
     };
 
     public static FrontendItemsResponse ToFrontendItems(this IReadOnlyList<ItemResponse> items, string templateVersion) => new(
-        items.Where(item => item.IsActive).Select(ToFrontendItem).ToList(), RequestRowRules.MaxQuantityPerRow, templateVersion);
+        items.Select(ToFrontendItem).ToList(), RequestRowRules.MaxQuantityPerRow, templateVersion);
 
     public static FrontendItem ToFrontendItem(this ItemResponse item) => new(item.Code, item.Name, item.MissionType,
         item.Unit, item.Packaging, item.KgPerUnit, item.MaxQtyPerSlot, item.CapacityLimitNote ?? LimitReason(item.CapacityLimitReason),

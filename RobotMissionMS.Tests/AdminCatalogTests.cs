@@ -17,7 +17,7 @@ public sealed class AdminCatalogTests(ApiFixture api) : IAsyncLifetime
 
     private static readonly object Config = new
     {
-        stopProd = 60, lowBat = 20, schedWait = 15, timeout = 5, levels = P(10, 30, 60),
+        stopProd = 60, lowBat = 20, schedWait = 15, timeout = 4, levels = P(10, 30, 60),
         w = P(1, 3, 6), beta = 0.005m
     };
 
@@ -133,13 +133,27 @@ public sealed class AdminCatalogTests(ApiFixture api) : IAsyncLifetime
                 (int)created.Body["item"]!["slotLoadPct"]!));
             Assert.Equal("VOLUME", await api.DbAsync(db => db.Items.Where(item => item.Code == "TST-GAUZE").Select(item => item.CapacityLimitReason).SingleAsync()));
 
+            // F-14: the Operator orders a new item at once; an item that is off can neither be ordered nor imported until it is on again.
+            Task<ApiReply> OrderAsync() => oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TST-GAUZE", quantity = "60", priority = "NORMAL" });
+            Assert.Equal((201, 2), ((await OrderAsync()).Status, await api.DbAsync(db => db.Missions.CountAsync(mission => mission.Item!.Code == "TST-GAUZE"))));
+
             var off = await admin.PatchAsync("/items/TST-GAUZE/status", new { active = false });
             Assert.False(off.Body!["active"]!.GetValue<bool>());
+            var refused = await OrderAsync();
+            Assert.Equal((400, true), (refused.Status, refused.Text("detail").Contains("không có trong danh mục hàng robot chở")));
+            Assert.Equal(["TST-GAUZE"], (await admin.GetAsync("/items?active=false")).Body!["items"]!.AsArray().Select(item => item!["code"]!.ToString()));
             Assert.DoesNotContain("TST-GAUZE", (await oper.GetAsync("/items")).Body!["items"]!.AsArray().Select(item => item!["code"]!.ToString()));
             Assert.False((await admin.PatchAsync("/items/TST-GAUZE/status", new { active = false })).Body!["changed"]!.GetValue<bool>());
             (await admin.PatchAsync("/items/TST-GAUZE/status", new { })).IsProblem(400, "VALIDATION");
+            Assert.True((await admin.PatchAsync("/items/TST-GAUZE/status", new { active = true })).Body!["active"]!.GetValue<bool>());
+            Assert.Empty((await admin.GetAsync("/items?active=false")).Body!["items"]!.AsArray());
+            Assert.Contains("TST-GAUZE", (await oper.GetAsync("/items")).Body!["items"]!.AsArray().Select(item => item!["code"]!.ToString()));
         }
-        finally { await api.DbAsync(db => db.Items.Where(item => item.Code == "TST-GAUZE").ExecuteDeleteAsync()); }
+        finally
+        {
+            await api.ClearOperationsAsync();
+            await api.DbAsync(db => db.Items.Where(item => item.Code == "TST-GAUZE").ExecuteDeleteAsync());
+        }
     }
 
     [Fact]
@@ -215,7 +229,7 @@ public sealed class AdminCatalogTests(ApiFixture api) : IAsyncLifetime
     {
         object With(object? stopProd = null, object? lowBat = null, object? timeout = null, object? levels = null, object? w = null, object? beta = null) => new
         {
-            stopProd = stopProd ?? 60, lowBat = lowBat ?? 20, schedWait = 15, timeout = timeout ?? 5,
+            stopProd = stopProd ?? 60, lowBat = lowBat ?? 20, schedWait = 15, timeout = timeout ?? 4,
             levels = levels ?? P(10, 30, 60), w = w ?? P(1, 3, 6), beta = beta ?? 0.005m
         };
         (await admin.PutAsync("/config", With(stopProd: 3))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Thời gian dừng khi vận hành phải là số nguyên từ 5 đến 600");
@@ -237,7 +251,7 @@ public sealed class AdminCatalogTests(ApiFixture api) : IAsyncLifetime
             Assert.True(saved.Body!["changed"]!.GetValue<bool>());
             Assert.Equal((25, 7, 8m, 0.01m), ((int)saved.Body["config"]!["lowBat"]!, (int)saved.Body["config"]!["timeout"]!,
                 (decimal)saved.Body["config"]!["w"]!["URGENT"]!, (decimal)saved.Body["config"]!["beta"]!));
-            Assert.Equal("pin thấp 20 → 25; mất kết nối 5 → 7; trọng số AI Khẩn 6 → 8; β 0.005 → 0.01", await LastLogAsync("SYSTEM_CONFIGURATION_UPDATED"));
+            Assert.Equal("pin thấp 20 → 25; mất kết nối 4 → 7; trọng số AI Khẩn 6 → 8; β 0.005 → 0.01", await LastLogAsync("SYSTEM_CONFIGURATION_UPDATED"));
             Assert.True(catalog.Stale);
             Assert.Equal("25", await api.DbAsync(db => db.SystemSettings.Where(setting => setting.Key == "Battery.MinDispatchPercent").Select(setting => setting.Value).SingleAsync()));
 

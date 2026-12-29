@@ -11,7 +11,7 @@ public sealed class ItemCatalogService(IItemCatalogRepository repository) : IIte
         ArgumentNullException.ThrowIfNull(query);
         if (!Validator.TryValidateObject(query, new ValidationContext(query), null, true)) return ItemListResult.Failure();
         var rows = await repository.GetItemsAsync(string.IsNullOrWhiteSpace(query.MissionType) ? null : query.MissionType.Trim(),
-            query.Active, cancellationToken);
+            query.Active ?? true, cancellationToken);
         return ItemListResult.Success(rows.Select(ToResponse).ToList());
     }
 

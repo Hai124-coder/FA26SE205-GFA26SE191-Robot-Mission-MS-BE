@@ -202,7 +202,7 @@ internal static class ReferenceCatalog
     [
         ("Battery.MinDispatchPercent", "20"), ("Battery.ChargeCompletePercent", "90"),
         ("Battery.WarningPercent", "20"), ("Battery.CriticalPercent", "10"),
-        ("Pickup.LoadingSeconds", "60"), ("Robot.HeartbeatTimeoutSeconds", "5"),
+        ("Pickup.LoadingSeconds", "60"), ("Robot.HeartbeatTimeoutSeconds", "4"),
         ("Incident.OperatorWaitSeconds", "120"), ("Schedule.MaxWaitMinutes", "15"),
         ("Queue.NormalPriority", "10"), ("Queue.HighPriority", "30"), ("Queue.UrgentPriority", "60"),
         ("Queue.WaitStepMinutes", "3"), ("Queue.MaxWaitBonus", "20"), ("Queue.RedeliveryBonus", "15"),

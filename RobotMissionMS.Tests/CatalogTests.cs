@@ -81,7 +81,7 @@ public sealed class CatalogTests(ApiFixture api)
         var config = (await (await api.LoginAsync("Operator1")).GetAsync("/config")).Body!;
         Assert.Equal(["beta", "levels", "lowBat", "priorities", "schedWait", "stopProd", "timeout", "w"], Keys(config));
         Assert.Equal("""{"NORMAL":10,"HIGH":30,"URGENT":60}""", config["levels"]!.ToJsonString());
-        Assert.Equal((60, 20, 15, 5, 0.005m), ((int)config["stopProd"]!, (int)config["lowBat"]!, (int)config["schedWait"]!, (int)config["timeout"]!, (decimal)config["beta"]!));
+        Assert.Equal((60, 20, 15, 4, 0.005m), ((int)config["stopProd"]!, (int)config["lowBat"]!, (int)config["schedWait"]!, (int)config["timeout"]!, (decimal)config["beta"]!));
     }
 
     [Fact]
