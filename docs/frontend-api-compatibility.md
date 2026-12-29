@@ -26,7 +26,7 @@ Các DTO compatibility thuộc `RobotMissionMS.Api` (ví dụ `Contracts/Fronten
 | Scope floor | Operator chỉ đọc/ghi dữ liệu tầng trong claim. Query `floor` khác không được mở rộng phạm vi. |
 | Lỗi | RFC ProblemDetails với `type` là code nghiệp vụ FE hiển thị/điều hướng được. |
 | Danh sách | Không áp dụng một envelope duy nhất. Giữ đúng schema mock mỗi endpoint; nhiều màn đang cần `{ items: [...] }` mà không dùng phân trang. |
-| Thời gian | Các màn kiểu A hiện đọc nhiều thời điểm ở dạng `HH:mm` (`deadline`, `time`, `back`, `eta`). Compatibility DTO phải trả đúng dạng này. Business/internal API vẫn có thể giữ ISO 8601. |
+| Thời gian | Các màn kiểu A hiện đọc nhiều thời điểm ở dạng `HH:mm` (`deadline`, `time`, `back`, `eta`). Compatibility DTO phải trả đúng dạng này. Thời điểm để hiển thị thuộc ngày khác thì là `dd/MM HH:mm`. `deadline` luôn là `HH:mm` vì ô nhập giờ đọc nó; câu để hiển thị nằm ở `deadlineText` (`08:00 sáng mai`, `30/12 08:00`). Business/internal API vẫn có thể giữ ISO 8601. |
 | IDs public | Payload compatibility trả và nhận stable ID mà FE đang dùng (mã robot/nhiệm vụ/chuyến như `MED-01`, `MIS-1042`). Mapper/API tự resolve sang GUID nội bộ. Không trộn GUID và code trong cùng trường `id`. |
 | Thao tác ghi | Nếu mock trả `{ task, changed }`, `{ user, changed }`, `{ batch }`, `{ messages }`, Backend compatibility phải trả cùng shape. |
 | No content | `GET /plans/current` không có nháp: `204`, được `apiClient` chuyển thành `null`. |
@@ -105,14 +105,14 @@ Acceptance: đăng nhập, refresh trang, first-password, đổi password, forgo
 | `POST /imports/:id/commit` | optional body `{ includeImported }`; `{ id,status,fileName,accepted,skipped,rejected,tasks }`; rows imported before and no answer => 409 `IMPORT_DUPLICATE` | Có; map result. |
 | `DELETE /imports/:id` | `{ ok: true }` | Có; normalize response. |
 | `POST /imports/sample` | Draft response | Missing; Development-only sample endpoint. |
-| `GET /hospital-files` | `{ items: [{ id,fileName,from,receivedAt,rows,imported }] }` | Có; map fields. |
+| `GET /hospital-files` | `{ items: [{ id,fileName,from,receivedAt,rows,imported }] }` | Có; map fields. Operator chỉ thấy file có dòng giao cho tầng của mình. |
 | `POST /hospital-files/:id/import` | Draft response | Có; map fields. |
 | `GET /tasks/queue?filter=` | `{ filter,filters,items: taskDto[],stats,pendingCount }` | Endpoint exists but accepts domain `floor/type`, returns a different queue DTO. Implement `filter` adapter and presentation DTO. |
 | `GET /tasks/:id` | `taskDto` | Endpoint exists but uses GUID and a different DTO. |
 | `PUT /tasks/:id` | `{ task: taskDto, changed }` | Endpoint exists but response incompatible. |
 | `POST /tasks/:id/cancel`, `/redeliver` | `{ task: taskDto }` | Endpoints exist but response incompatible. |
 
-`taskDto` is the common compatibility type. Required fields include `id`, `requestCode`, `part`, `parts`, `type`, `typeName`, item fields, `department`, `departmentName`, `floor`, `priority`, `deadline`, `late`, `waitedSeconds`, `score`, `status`, `statusLabel`, `statusTone`, `robotId`, `slot`, `failReason`, `failCount`, `onboard`, `actions`.
+`taskDto` is the common compatibility type. Required fields include `id`, `requestCode`, `part`, `parts`, `type`, `typeName`, item fields, `department`, `departmentName`, `floor`, `priority`, `deadline`, `deadlineText`, `late`, `waitedSeconds`, `score`, `status`, `statusLabel`, `statusTone`, `robotId`, `slot`, `failReason`, `failCount`, `onboard`, `actions`.
 
 ## 7. Nhóm 5 — Dispatch và trips (P1)
 

@@ -104,13 +104,14 @@ làm tròn 2 chữ số. Có ở phát lệnh kế hoạch, chuyến định k�
 dừng cuối). Phát kế hoạch hoặc chuyến định kỳ có điểm không tới được (cạnh đang khoá) bị từ chối `MAP_NO_ROUTE`; B1 và `RETURN` khi đó
 gửi không có `path`, robot tự tìm đường. Tầng đang bảo trì không lập kế hoạch và không phát chuyến mới (`FLOOR_MAINTENANCE`, lịch định kỳ lỗi
 `FLOOR_MAINTENANCE`). Bản đồ phát hành mới không được dời điểm đang có quá 0,05 m hay đổi kích thước tầng (`MAP_WORLD_MISMATCH`), nên
-toạ độ trong `path` luôn khớp world Webots.
+toạ độ trong `path` luôn khớp world Webots. Tầng đã có bản đồ thì chỉ phát hành bản mới khi đang bảo trì và không còn chuyến chạy
+(`MAP_NEEDS_MAINTENANCE`), nên không có chuyến nào đang chạy theo bản đồ vừa bị thay.
 
 Số giây ở điểm dừng (v0.8, dựng ở `Business/Features/Robots/Services/RobotOrderStops`, dùng chung cho phát lệnh và giao lại B1):
 `PICKUP` có `timeoutSec` = setting `Pickup.LoadingSeconds`, không có `graceSec` (hết giờ thì robot chờ Operator, A5); `DELIVER` có
 `timeoutSec` = `WaitTimeoutSec` lớn nhất của loại nhiệm vụ ở điểm (không gửi khi bằng 0), `graceSec` = 120 (A1_GRACE), `departSec` =
 `DepartDelaySec` lớn nhất hoặc 15 (A2). **Robot đếm các mốc này và là chuẩn**; backend chỉ phản ứng theo event (bảng ở `contracts/mqtt.md` 1d).
-Backend đếm mất kết nối 5 giây (setting `Robot.HeartbeatTimeoutSeconds`) và mất broker.
+Backend đếm mất kết nối 4 giây (setting `Robot.HeartbeatTimeoutSeconds`; backend xem lại mỗi giây nên cảnh báo hiện trong 5 giây, NFR-02) và mất broker.
 
 Controller chỉ chấp nhận order khi:
 

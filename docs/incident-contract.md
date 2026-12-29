@@ -13,6 +13,7 @@ SYSTEM (không gắn tầng, mọi Operator thấy); còn lại là ROBOT.
 Hàng (`CargoState`) tính từ chuyến của robot lúc phát hiện: ONBOARD (đã lấy hàng), PICKUP (hàng còn ở điểm lấy), ROUTE (chuyến định kỳ),
 NONE. Đề xuất (`propose()`): B5 chờ kết nối, B6 ghi nhận, B4 cho chạy tiếp (khi chưa "coi như hỏng"); NONE → bảo trì (pin: sạc); ONBOARD
 → cử người; PICKUP có robot cùng loại rảnh → giao lại (hệ thống tự làm, B1), không có → về hàng chờ; ROUTE → giao lại hoặc cử người.
+Câu tả hàng trên màn sự cố tính theo hiện tại (`CargoNow`): sự cố còn mở mà robot không còn đơn nào của nó thì ghi là hết hàng.
 
 ## Giai đoạn và hành động
 
@@ -76,7 +77,7 @@ theo event (`contracts/mqtt.md` 1d).
 | `BATTERY_CRITICAL` (B6C) | LOW_BATTERY "coi như hỏng", robot ERROR | Operator xử lý |
 | `state` ERROR `OBSTACLE` | OBSTACLE, giai đoạn SELF, không gửi `STOP` | lần tự thử sau `RECOVERED {error: OBSTACLE}`; không có thì sau 3 lần sang DECIDE |
 | `state` ERROR mã khác | FAULT (B1/B2) | Operator xử lý |
-| quá `Robot.HeartbeatTimeoutSeconds` (5 s) không có `state` (B5) | DISCONNECTED | robot báo lại (RECONNECTED) |
+| quá `Robot.HeartbeatTimeoutSeconds` (4 s) không có `state` (B5) | DISCONNECTED | robot báo lại (RECONNECTED) |
 | robot báo rảnh quá 15 s mà chuyến còn mở (STALLED) | FAULT, đề xuất AS_FAULT, chưa có lựa chọn khác tới khi Operator trả lời hàng ở đâu | Operator xử lý |
 | lệnh đổi việc của robot gửi mãi không được (`mqtt-webots-contract.md` mục 5) | FAULT (B1/B2) | Operator xử lý |
 | mất broker quá timeout | một BROKER_DOWN cho cả hệ thống | Operator bấm "Broker đã chạy lại" |
