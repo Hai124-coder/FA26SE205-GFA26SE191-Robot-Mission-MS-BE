@@ -47,8 +47,10 @@ Code: `Business/Features/Reports/Services/OperationsMetrics.cs` (luật tính ch
 `GET /api/v1/logs?actor&action&from&to&q&page&pageSize` – Supervisor, Administrator.
 
 - `actor` là `UserId`; `action` khớp chính xác không phân biệt hoa thường.
-- `q` tìm không phân biệt hoa thường trong username, full name, action và
-  `targetObject`.
+- `q` tìm không phân biệt hoa thường trong username, full name, action, nội dung
+  và mã công khai của đối tượng: dòng lưu `Mission:{id}` được tìm bằng `NV-…`,
+  mã chuyến `CH-…` ra mọi dòng của chuyến đó. Không tìm trong GUID vì màn hình
+  không hiện GUID.
 - `page` mặc định 1; `pageSize` mặc định 20, tối đa 100.
 - Kết quả sắp xếp `timestamp DESC, id DESC`.
 

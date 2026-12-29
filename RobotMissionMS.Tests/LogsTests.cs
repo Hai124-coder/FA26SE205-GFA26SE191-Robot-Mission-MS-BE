@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Api.Contracts;
 using RobotMissionMS.Api.Mqtt;
 using RobotMissionMS.DataAccess.Entities;
+using RobotMissionMS.DataAccess.Enums;
 using Xunit;
 
 namespace RobotMissionMS.Tests;
@@ -59,6 +60,69 @@ public sealed class LogsTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(["Lịch chờ robot quá lâu"], (await sup.GetAsync("/logs?who=Hệ thống")).Body!["items"]!.AsArray().Select(item => item!["act"]!.ToString()));
         Assert.Equal(["Sửa cấu hình"], (await sup.GetAsync("/logs?q=PIN THẤP")).Body!["items"]!.AsArray().Select(item => item!["act"]!.ToString()));
         Assert.Equal(["Tạm ngưng robot"], (await sup.GetAsync("/logs?q=tạm ngưng")).Body!["items"]!.AsArray().Select(item => item!["act"]!.ToString()));
+    }
+
+    /// <summary>A line holds the ID of what it is about and the screen shows its code: whatever is shown has to be found.</summary>
+    [Fact]
+    public async Task A_line_is_found_by_the_code_the_screen_shows()
+    {
+        var oper = await api.LoginAsync("Operator1");
+        Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Status);
+        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
+        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        Assert.Equal(200, (await oper.PostAsync("/robots/MED-02/charge")).Status);
+        var kinds = await api.DbAsync(async db =>
+        {
+            var floor = await db.Zones.SingleAsync(zone => zone.Code == "F2");
+            var waste = await db.MissionTypes.SingleAsync(type => type.Code == "WASTE_COLLECTION");
+            var schedule = new MissionSchedule { Id = Guid.NewGuid(), Name = "Gom rác thử", MissionTypeId = waste.Id, ZoneId = floor.Id, DaysOfWeek = [1], RunTime = new TimeOnly(7, 0), CreatedAt = DateTime.UtcNow };
+            var run = new MissionScheduleRun { Id = Guid.NewGuid(), ScheduleId = schedule.Id, ScheduledFor = DateTime.UtcNow, Status = ScheduleRunStatus.WaitingForRobot, CreatedAt = DateTime.UtcNow };
+            var batch = new Batch { Id = Guid.NewGuid(), BatchCode = "LO-9001", ZoneId = floor.Id, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
+            db.AddRange(schedule, run, batch);
+            var about = new Dictionary<string, Guid>
+            {
+                ["User"] = (await db.Users.SingleAsync(user => user.Username == "Operator2")).Id, ["Robot"] = (await db.Robots.SingleAsync(robot => robot.RobotCode == "SUP-01")).Id,
+                ["RobotType"] = (await db.RobotTypes.SingleAsync(type => type.TypeCode == "CLEAN_BOT")).Id, ["Trip"] = (await db.Trips.SingleAsync()).Id,
+                ["Mission"] = (await db.Missions.SingleAsync()).Id, ["DispatchPlan"] = (await db.DispatchPlans.SingleAsync()).Id, ["Zone"] = floor.Id,
+                ["Schedule"] = schedule.Id, ["ScheduleRun"] = run.Id, ["ChargingSession"] = (await db.ChargingSessions.SingleAsync()).Id,
+                ["ChargingStation"] = (await db.ChargingStations.OrderBy(station => station.Location.Code).FirstAsync()).Id, ["Batch"] = batch.Id,
+                ["Request"] = (await db.Requests.SingleAsync()).Id, ["RobotCommandOutbox"] = (await db.RobotCommandOutbox.FirstAsync(row => row.CommandType == "DISPATCH_TRIP")).Id
+            };
+            db.ActivityLogs.AddRange(about.Select(pair => new ActivityLog { Timestamp = DateTime.UtcNow, Action = "TEST_LINE", TargetObject = $"{pair.Key}:{pair.Value:D}" }));
+            await db.SaveChangesAsync();
+            return about.Keys.ToList();
+        });
+
+        var sup = await api.LoginAsync("Supervisor1");
+        async Task<List<string>> ShownAsync(string q = "") => (await sup.GetAsync($"/logs?act=TEST_LINE&q={Uri.EscapeDataString(q)}")).Body!["items"]!.AsArray()
+            .Select(item => item!["obj"]!.ToString()).ToList();
+        var lines = await ShownAsync();
+        Assert.Equal(kinds.Count, lines.Count);
+        Assert.Empty(lines.Intersect(kinds)); // every line shows a code, not the name of its kind
+        foreach (var line in lines) Assert.Contains(line, await ShownAsync(line.ToLowerInvariant()));
+        var mission = lines.Single(line => line.StartsWith("NV-"));
+        Assert.Equal([mission], await ShownAsync(mission));
+        Assert.Equal([lines.Single(line => line.StartsWith("CH-"))], await ShownAsync("ch-"));
+        Assert.Contains($"\"TEST_LINE\",\"{mission}\"", Encoding.UTF8.GetString(await sup.DownloadAsync("/logs/export?q=" + mission)));
+    }
+
+    [Fact]
+    public async Task The_search_does_not_look_in_the_id_that_the_screen_hides()
+    {
+        await api.DbAsync(async db =>
+        {
+            var oper = await db.Users.SingleAsync(user => user.Username == "Operator2");
+            db.ActivityLogs.AddRange(
+                new ActivityLog { Timestamp = DateTime.UtcNow, Action = "TEST_LINE", TargetObject = "PasswordResetRequest:c0de1234-0000-4000-8000-000000000000" },
+                new ActivityLog { Timestamp = DateTime.UtcNow, Action = "TEST_LINE", TargetObject = $"User:{oper.Id:D};Active:False" });
+            await db.SaveChangesAsync();
+        });
+        var sup = await api.LoginAsync("Supervisor1");
+        async Task<List<string>> ShownAsync(string q) => (await sup.GetAsync($"/logs?act=TEST_LINE&q={q}")).Body!["items"]!.AsArray().Select(item => item!["obj"]!.ToString()).ToList();
+        Assert.Empty(await ShownAsync("c0de"));
+        Assert.Empty(await ShownAsync("1234-00"));
+        Assert.Equal(["PasswordResetRequest"], await ShownAsync("passwordreset"));
+        Assert.Equal(["Operator2 · tắt"], await ShownAsync("operator2")); // the code is found when more text follows the ID
     }
 
     [Fact]

@@ -16,6 +16,38 @@ public sealed class ActivityLogService(RobotMissionDbContext db) : IActivityLogS
     /// <summary>A token refresh every few minutes says nothing to the reader of the log.</summary>
     private static readonly string[] Hidden = ["AUTH_REFRESH"];
 
+    /// <summary>LIKE pattern of a target that holds an ID ("Mission:{id}"); the ID starts right after the colon.</summary>
+    private const string WithId = "%:________-____-____-____-____________%";
+    private const int IdLength = 36;
+
+    private sealed class CodedRow
+    {
+        public Guid Id { get; init; }
+        public string Code { get; init; } = "";
+    }
+
+    /// <summary>
+    /// The public code of everything a line can be about. The screen shows this code instead of the ID and the search looks in it,
+    /// so a kind that is added here is both shown and found.
+    /// </summary>
+    private Dictionary<string, IQueryable<CodedRow>> Coded => new()
+    {
+        ["User"] = db.Users.Select(x => new CodedRow { Id = x.Id, Code = x.Username }),
+        ["Robot"] = db.Robots.Select(x => new CodedRow { Id = x.Id, Code = x.RobotCode }),
+        ["RobotType"] = db.RobotTypes.Select(x => new CodedRow { Id = x.Id, Code = x.TypeCode }),
+        ["Trip"] = db.Trips.Select(x => new CodedRow { Id = x.Id, Code = x.TripCode }),
+        ["Mission"] = db.Missions.Select(x => new CodedRow { Id = x.Id, Code = x.MissionCode }),
+        ["DispatchPlan"] = db.DispatchPlans.Select(x => new CodedRow { Id = x.Id, Code = x.Zone.Code }),
+        ["Zone"] = db.Zones.Select(x => new CodedRow { Id = x.Id, Code = x.Code }),
+        ["Schedule"] = db.MissionSchedules.Select(x => new CodedRow { Id = x.Id, Code = x.Name }),
+        ["ScheduleRun"] = db.MissionScheduleRuns.Select(x => new CodedRow { Id = x.Id, Code = x.Schedule.Name }),
+        ["ChargingSession"] = db.ChargingSessions.Select(x => new CodedRow { Id = x.Id, Code = x.Robot.RobotCode }),
+        ["ChargingStation"] = db.ChargingStations.Select(x => new CodedRow { Id = x.Id, Code = x.Location.Code }),
+        ["Batch"] = db.Batches.Select(x => new CodedRow { Id = x.Id, Code = x.BatchCode }),
+        ["Request"] = db.Requests.Select(x => new CodedRow { Id = x.Id, Code = x.RequestCode }),
+        ["RobotCommandOutbox"] = db.RobotCommandOutbox.Select(x => new CodedRow { Id = x.Id, Code = x.Robot.RobotCode + " " + x.CommandType })
+    };
+
     public async Task<ActivityLogPage> GetAsync(ActivityLogQuery query, CancellationToken cancellationToken = default)
     {
         var error = Validate(query);
@@ -88,12 +120,21 @@ public sealed class ActivityLogService(RobotMissionDbContext db) : IActivityLogS
         {
             var term = query.Q.Trim().ToUpperInvariant();
             var labelled = query.QActions ?? [];
+            var about = TargetsWithCode(term);
+            var partOfAnId = term.All(letter => char.IsAsciiHexDigit(letter) || letter == '-'); // "A1" is in many IDs, and the screen hides them
             logs = logs.Where(log => log.Action.ToUpper().Contains(term) || labelled.Contains(log.Action)
-                || log.TargetObject.ToUpper().Contains(term) || (log.DisplayText != null && log.DisplayText.ToUpper().Contains(term))
+                || about.Contains(log.TargetObject.Substring(0, log.TargetObject.IndexOf(":") + 1 + IdLength))
+                || (log.TargetObject.ToUpper().Contains(term) && !(partOfAnId && EF.Functions.Like(log.TargetObject, WithId)))
+                || (log.DisplayText != null && log.DisplayText.ToUpper().Contains(term))
                 || (log.User != null && (log.User.Username.ToUpper().Contains(term) || log.User.FullName.ToUpper().Contains(term))));
         }
         return logs;
     }
+
+    /// <summary>"Mission:{id}" of every row whose public code contains the text (in upper case).</summary>
+    private IQueryable<string> TargetsWithCode(string term) => Coded
+        .Select(kind => kind.Value.Where(row => row.Code.ToUpper().Contains(term)).Select(row => kind.Key + ":" + row.Id.ToString()))
+        .Aggregate((all, next) => all.Concat(next));
 
     private static ActivityLogQueryError? Validate(ActivityLogQuery query)
     {
@@ -137,43 +178,9 @@ public sealed class ActivityLogService(RobotMissionDbContext db) : IActivityLogS
             .Select(part => (Kind: part[0], Ok: Guid.TryParse(part[1], out var id), Id: id)).Where(part => part.Ok).GroupBy(part => part.Kind)
             .ToDictionary(group => group.Key, group => group.Select(part => part.Id).Distinct().ToList());
         var codes = new Dictionary<(string, Guid), string>();
-        async Task Add<T>(string kind, IQueryable<T> rows, Func<T, Guid> id, Func<T, string> code)
-        {
-            if (!wanted.ContainsKey(kind)) return;
-            foreach (var row in await rows.ToListAsync(cancellationToken)) codes[(kind, id(row))] = code(row);
-        }
-        List<Guid> Ids(string kind) => wanted.GetValueOrDefault(kind) ?? [];
-        var users = Ids("User");
-        await Add("User", db.Users.AsNoTracking().Where(x => users.Contains(x.Id)).Select(x => new { x.Id, x.Username }), x => x.Id, x => x.Username);
-        var robots = Ids("Robot");
-        await Add("Robot", db.Robots.AsNoTracking().Where(x => robots.Contains(x.Id)).Select(x => new { x.Id, x.RobotCode }), x => x.Id, x => x.RobotCode);
-        var types = Ids("RobotType");
-        await Add("RobotType", db.RobotTypes.AsNoTracking().Where(x => types.Contains(x.Id)).Select(x => new { x.Id, x.TypeCode }), x => x.Id, x => x.TypeCode);
-        var trips = Ids("Trip");
-        await Add("Trip", db.Trips.AsNoTracking().Where(x => trips.Contains(x.Id)).Select(x => new { x.Id, x.TripCode }), x => x.Id, x => x.TripCode);
-        var missions = Ids("Mission");
-        await Add("Mission", db.Missions.AsNoTracking().Where(x => missions.Contains(x.Id)).Select(x => new { x.Id, x.MissionCode }), x => x.Id, x => x.MissionCode);
-        var plans = Ids("DispatchPlan");
-        await Add("DispatchPlan", db.DispatchPlans.AsNoTracking().Where(x => plans.Contains(x.Id)).Select(x => new { x.Id, x.Zone.Code }), x => x.Id, x => x.Code);
-        var zones = Ids("Zone");
-        await Add("Zone", db.Zones.AsNoTracking().Where(x => zones.Contains(x.Id)).Select(x => new { x.Id, x.Code }), x => x.Id, x => x.Code);
-        var schedules = Ids("Schedule");
-        await Add("Schedule", db.MissionSchedules.AsNoTracking().Where(x => schedules.Contains(x.Id)).Select(x => new { x.Id, x.Name }), x => x.Id, x => x.Name);
-        var runs = Ids("ScheduleRun");
-        await Add("ScheduleRun", db.MissionScheduleRuns.AsNoTracking().Where(x => runs.Contains(x.Id)).Select(x => new { x.Id, x.Schedule.Name }), x => x.Id, x => x.Name);
-        var sessions = Ids("ChargingSession");
-        await Add("ChargingSession", db.ChargingSessions.AsNoTracking().Where(x => sessions.Contains(x.Id)).Select(x => new { x.Id, x.Robot.RobotCode }),
-            x => x.Id, x => x.RobotCode);
-        var stations = Ids("ChargingStation");
-        await Add("ChargingStation", db.ChargingStations.AsNoTracking().Where(x => stations.Contains(x.Id)).Select(x => new { x.Id, x.Location.Code }),
-            x => x.Id, x => x.Code);
-        var batches = Ids("Batch");
-        await Add("Batch", db.Batches.AsNoTracking().Where(x => batches.Contains(x.Id)).Select(x => new { x.Id, x.BatchCode }), x => x.Id, x => x.BatchCode);
-        var requests = Ids("Request");
-        await Add("Request", db.Requests.AsNoTracking().Where(x => requests.Contains(x.Id)).Select(x => new { x.Id, x.RequestCode }), x => x.Id, x => x.RequestCode);
-        var commands = Ids("RobotCommandOutbox");
-        await Add("RobotCommandOutbox", db.RobotCommandOutbox.AsNoTracking().Where(x => commands.Contains(x.Id))
-            .Select(x => new { x.Id, x.Robot.RobotCode, x.CommandType }), x => x.Id, x => $"{x.RobotCode} {x.CommandType}");
+        foreach (var (kind, rows) in Coded)
+            if (wanted.GetValueOrDefault(kind) is { } ids)
+                foreach (var row in await rows.Where(row => ids.Contains(row.Id)).ToListAsync(cancellationToken)) codes[(kind, row.Id)] = row.Code;
         return codes;
     }
 }
