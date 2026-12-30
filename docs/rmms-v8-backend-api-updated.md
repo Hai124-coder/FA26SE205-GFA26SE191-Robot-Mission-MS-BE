@@ -259,7 +259,8 @@ Màn SC-05 Robot (Admin), SC-14 Chi tiết robot, SC-13 Bản đồ trực tiế
 | GET | /robots/{id}/history | Tất cả | Chuyến, sự cố, lần sạc trong khoảng thời gian from, to |
 | POST | /robots | Admin | Thêm robot: mã, loại, tầng, trạm nhà, ghi chú. Robot mới là INACTIVE, isConnected = false tới khi gửi trạng thái đầu tiên |
 | PUT | /robots/{id} | Admin | Sửa trạm nhà, ghi chú. Trạm phải nằm trong phòng của loại robot: thuốc ở Phòng thuốc, vật tư ở Kho vật tư, rác ở Trạm rác (400 `ROBOTS_HOME_INVALID`) |
-| DELETE | /robots/{id} | Admin | Cho robot ngừng hoạt động (xoá mềm, giữ lịch sử); từ chối nếu đang ON_TRIP |
+| DELETE | /robots/{id} | Admin | Ngừng dùng robot: rời đội và bản đồ, giữ lịch sử; từ chối nếu đang ON_TRIP |
+| POST | /robots/{id}/restore | Admin | Dùng lại robot đã ngừng dùng. Robot thành INACTIVE, chờ gửi trạng thái đầu tiên như robot mới. 409 `ROBOTS_NOT_RETIRED`, `ROBOTS_FLOOR_DELETED`, `ROBOTS_HOME_MISSING` |
 | POST | /robots/{id}/suspend | Operator, Admin | Tạm ngưng: robot làm nốt chuyến đang chạy rồi thành INACTIVE |
 | POST | /robots/{id}/resume | Operator, Admin | INACTIVE → AVAILABLE |
 | POST | /robots/{id}/charge | Operator | Gửi robot AVAILABLE về sạc |

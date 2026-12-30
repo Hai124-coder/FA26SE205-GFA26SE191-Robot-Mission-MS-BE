@@ -39,7 +39,7 @@ Code: `Business/Features/Reports/Services/OperationsMetrics.cs` (luật tính ch
 - `GET /reports/operations/export?…&format=csv|xlsx`: CSV một bảng theo ngày, 18 cột tiếng Việt, UTF-8 BOM, dấu phẩy, CRLF,
   ô văn bản trong nháy kép, ô bắt đầu bằng `= + - @` thêm `'`. XLSX (ClosedXML) 4 sheet: Tổng hợp, Theo ngày, Giao trễ theo khoa,
   Sự cố theo Operator. Tên file `RMMS_bao-cao-van-hanh_yyyyMMdd-HHmm.csv|xlsx`.
-- `GET /reports/robot-performance?floor`: từ 06:00 hôm nay, robot chưa xoá; `retired` đếm mọi robot đã xoá.
+- `GET /reports/robot-performance?floor`: từ 06:00 hôm nay, robot đang trong đội; `retired` đếm mọi robot đã ngừng dùng.
 - `GET /plans/{code}` (ở `PlansController`, Operator tầng mình và Supervisor): lô theo mã `L-…` cùng các nhiệm vụ đã phát.
 
 ## 4. Nhật ký hoạt động
