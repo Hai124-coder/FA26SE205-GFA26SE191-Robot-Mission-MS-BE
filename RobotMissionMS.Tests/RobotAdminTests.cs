@@ -148,7 +148,63 @@ public sealed class RobotAdminTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(("MED_CART", "F3", "Tên Admin12345"), (retired["type"]!.ToString(), retired["floor"]!.ToString(), retired["by"]!.ToString()));
         (await admin.GetAsync($"/robots/{code}")).IsProblem(404, "ROBOTS_NOT_FOUND");
         (await admin.PostAsync("/robots", new { id = code, type = "MED_CART", floor = "F2", home = "F2-CS-PH" }))
-            .IsProblem(409, "ROBOTS_CODE_RETIRED", "Mã này thuộc một robot đã xoá. Dùng mã khác để lịch sử không bị lẫn.");
+            .IsProblem(409, "ROBOTS_CODE_RETIRED", "Mã này thuộc một robot đã ngừng dùng. Mở bảng “Robot đã ngừng dùng” rồi bấm “Dùng lại”.");
+    }
+
+    [Fact]
+    public async Task A_retired_robot_comes_back_with_its_history_and_waits_for_its_first_state()
+    {
+        var code = "TST-" + Random.Shared.Next(100, 999);
+        Assert.Equal(201, (await admin.PostAsync("/robots", new { id = code, type = "MED_CART", floor = "F2", home = "F2-CS-PH", note = "Giữ lại" })).Status);
+        var before = await RobotAsync(code);
+        (await admin.PostAsync($"/robots/{code}/restore")).IsProblem(409, "ROBOTS_NOT_RETIRED", $"{code} vẫn đang ở trong đội");
+        Assert.Equal(204, (await admin.DeleteAsync($"/robots/{code}")).Status);
+        try
+        {
+            Assert.Equal(403, (await oper.PostAsync($"/robots/{code}/restore")).Status);
+            (await admin.PostAsync("/robots/TST-0/restore")).IsProblem(404, "ROBOTS_NOT_FOUND");
+
+            var restored = await admin.PostAsync($"/robots/{code}/restore");
+            Assert.Equal((200, "waiting", "F2", "Giữ lại"), (restored.Status, restored.Body!["robot"]!["displayState"]!.ToString(),
+                restored.Body["robot"]!["floor"]!.ToString(), restored.Body["robot"]!["note"]!.ToString()));
+            var after = await RobotAsync(code);
+            Assert.Equal((before.Id, before.HomeChargingStationId, true, false), (after.Id, after.HomeChargingStationId, after.AwaitingFirstConnection, after.IsConnected));
+
+            var list = (await admin.GetAsync("/robots")).Body!;
+            Assert.Contains(code, Ids(list["robots"]));
+            Assert.DoesNotContain(code, Ids(list["retired"]));
+            var log = (await admin.GetAsync($"/logs?q={code}")).Body!.ToJsonString(new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+            Assert.Contains("Ngừng dùng robot", log);
+            Assert.Contains("Dùng lại robot", log);
+        }
+        finally { await admin.DeleteAsync($"/robots/{code}"); }
+    }
+
+    [Fact]
+    public async Task A_retired_robot_stays_out_while_its_floor_or_its_station_is_gone()
+    {
+        var code = "TST-" + Random.Shared.Next(100, 999);
+        Assert.Equal(201, (await admin.PostAsync("/robots", new { id = code, type = "CLEAN_BOT", floor = "F3", home = "F3-CLEAN" })).Status);
+        var home = (await RobotAsync(code)).HomeChargingStationId;
+        Assert.Equal(204, (await admin.DeleteAsync($"/robots/{code}")).Status);
+        Task StationAsync(bool active) => api.DbAsync(db => db.Locations.Where(location => location.Code == "F3-CLEAN")
+            .ExecuteUpdateAsync(set => set.SetProperty(location => location.IsActive, active)));
+        Task FloorAsync(bool active) => api.DbAsync(db => db.Zones.Where(zone => zone.Code == "F3").ExecuteUpdateAsync(set => set.SetProperty(zone => zone.IsActive, active)));
+        try
+        {
+            await FloorAsync(false);
+            (await admin.PostAsync($"/robots/{code}/restore")).IsProblem(409, "ROBOTS_FLOOR_DELETED", $"Tầng F3 đã bị xoá nên không dùng lại được {code}");
+            await FloorAsync(true);
+            await StationAsync(false);
+            (await admin.PostAsync($"/robots/{code}/restore")).IsProblem(409, "ROBOTS_HOME_MISSING");
+            await StationAsync(true);
+
+            // Without the station it had, it takes one of its floor that suits its type.
+            await api.DbAsync(db => db.Robots.Where(robot => robot.RobotCode == code).ExecuteUpdateAsync(set => set.SetProperty(robot => robot.HomeChargingStationId, (Guid?)null)));
+            Assert.Equal(200, (await admin.PostAsync($"/robots/{code}/restore")).Status);
+            Assert.Equal(home, (await RobotAsync(code)).HomeChargingStationId);
+        }
+        finally { await StationAsync(true); await FloorAsync(true); await admin.DeleteAsync($"/robots/{code}"); }
     }
 
     [Fact]
@@ -161,7 +217,7 @@ public sealed class RobotAdminTests(ApiFixture api) : IAsyncLifetime
 
         await api.DbAsync(db => db.Robots.Where(robot => robot.RobotCode == "MED-01").ExecuteUpdateAsync(set => set.SetProperty(robot => robot.State, RobotState.OnTrip)));
         var refused = await admin.DeleteAsync("/robots/MED-01");
-        refused.IsProblem(409, "ROBOTS_IN_USE", "Chưa xoá được MED-01: đang chạy chuyến, còn sự cố chưa xử lý");
+        refused.IsProblem(409, "ROBOTS_IN_USE", "Chưa ngừng dùng được MED-01: đang chạy chuyến, còn sự cố chưa xử lý");
         Assert.Equal(["đang chạy chuyến", "còn sự cố chưa xử lý"], refused.Body!["references"]!.AsArray().Select(item => item!.ToString()));
         Assert.Null((await RobotAsync("MED-01")).DecommissionedAt);
         await admin.PutAsync("/robots/MED-01", new { type = "MED_CART", floor = "F2", home = "F2-CS-PH", note = "" });

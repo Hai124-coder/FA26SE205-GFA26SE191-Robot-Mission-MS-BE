@@ -93,7 +93,7 @@ public static class FrontendRobotAdminMapper
         {
             "ROBOT_CREATED" => "Đăng ký robot", "ROBOT_UPDATED" => "Sửa robot", "ROBOT_SUSPENDED" => "Tạm ngưng robot",
             "ROBOT_SUSPEND_REQUESTED" => "Hẹn tạm ngưng robot", "ROBOT_RESUMED" => "Kích hoạt lại robot", "ROBOT_MAINTENANCE_ENTERED" => "Gửi bảo trì",
-            "ROBOT_BACK_IN_SERVICE" => "Đưa về hoạt động", "ROBOT_DECOMMISSIONED" => "Xoá robot", "CHARGING_SESSION_QUEUED" => "Gửi đi sạc",
+            "ROBOT_BACK_IN_SERVICE" => "Đưa về hoạt động", "ROBOT_DECOMMISSIONED" => "Ngừng dùng robot", "ROBOT_RESTORED" => "Dùng lại robot", "CHARGING_SESSION_QUEUED" => "Gửi đi sạc",
             "CHARGING_SESSION_STARTED" => "Bắt đầu sạc", "CHARGING_SESSION_COMPLETED" => "Sạc xong", "CHARGING_SESSION_INTERRUPTED" => "Ngừng sạc",
             _ => item.Action
         };

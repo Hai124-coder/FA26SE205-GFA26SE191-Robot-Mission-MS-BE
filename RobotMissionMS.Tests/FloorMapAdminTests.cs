@@ -148,7 +148,7 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
     {
         var refused = await admin.DeleteAsync("/floors/F2");
         refused.IsProblem(409, "FLOOR_IN_USE", "Không thể xoá tầng này");
-        Assert.Equal(["Còn 5 robot gắn với tầng này. Xoá robot trước."], References(refused));
+        Assert.Equal(["Còn 5 robot gắn với tầng này. Ngừng dùng robot trước."], References(refused));
         Assert.Contains("F2", Codes((await admin.GetAsync("/floors")).Body!["items"]));
     }
 

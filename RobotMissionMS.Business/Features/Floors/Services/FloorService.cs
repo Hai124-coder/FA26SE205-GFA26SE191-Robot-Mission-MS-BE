@@ -127,7 +127,7 @@ public sealed partial class FloorService(IFloorRepository repository) : IFloorSe
         if (result.Deleted) return FloorWriteResult<FloorResponse>.Success(ToFloorResponse(floor with { IsActive = false }, null));
         var blockers = new List<string>();
         if (result.OnlyFloor) blockers.Add("Đây là tầng duy nhất của bệnh viện");
-        if (result.Robots > 0) blockers.Add($"Còn {result.Robots} robot gắn với tầng này. Xoá robot trước.");
+        if (result.Robots > 0) blockers.Add($"Còn {result.Robots} robot gắn với tầng này. Ngừng dùng robot trước.");
         if (result.OpenTasks > 0) blockers.Add($"Còn {result.OpenTasks} nhiệm vụ chưa xong trên tầng này");
         return FloorWriteResult<FloorResponse>.Failure(FloorError.InUse, blockers);
     }

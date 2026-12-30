@@ -18,6 +18,7 @@ public interface IRobotAdminService
     Task<RobotWriteResult<RobotRef>> CreateAsync(Guid actorUserId, SaveRobotRequest request, DateTime now, CancellationToken cancellationToken = default);
     Task<RobotWriteResult<RobotSaved>> UpdateAsync(Guid actorUserId, string code, SaveRobotRequest request, DateTime now, CancellationToken cancellationToken = default);
     Task<RobotWriteResult<RobotRef>> DeleteAsync(Guid actorUserId, string code, DateTime now, CancellationToken cancellationToken = default);
+    Task<RobotWriteResult<RobotRef>> RestoreAsync(Guid actorUserId, string code, DateTime now, CancellationToken cancellationToken = default);
     Task<RobotWriteResult<RobotSuspended>> SuspendAsync(Guid actorUserId, string code, DateTime now, CancellationToken cancellationToken = default);
     Task<RobotWriteResult<RobotRef>> ResumeAsync(Guid actorUserId, string code, DateTime now, CancellationToken cancellationToken = default);
     Task<RobotWriteResult<RobotRef>> MaintenanceAsync(Guid actorUserId, string code, DateTime now, CancellationToken cancellationToken = default);
@@ -148,6 +149,35 @@ public sealed partial class RobotAdminService(RobotMissionDbContext db) : IRobot
             Log(actorUserId, now, "ROBOT_DECOMMISSIONED", $"Robot:{robot.RobotCode}");
             return Done(robot);
         }, cancellationToken);
+
+    /// <summary>Takes a retired robot back with its history. Like a new robot it waits for its first state before it works.</summary>
+    public async Task<RobotWriteResult<RobotRef>> RestoreAsync(Guid actorUserId, string code, DateTime now, CancellationToken cancellationToken = default)
+    {
+        var value = code.Trim();
+        var id = await db.Robots.AsNoTracking().Where(robot => robot.RobotCode == value).Select(robot => (Guid?)robot.Id).SingleOrDefaultAsync(cancellationToken);
+        if (id is null) return RobotWriteResult<RobotRef>.Failure(RobotError.NotFound);
+        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionWithRetryAsync(cancellationToken) : null;
+        var robot = (await db.LockRobotAsync(id.Value, cancellationToken))!;
+        if (robot.DecommissionedAt is null) return RobotWriteResult<RobotRef>.Failure(RobotError.NotRetired, robot.RobotCode);
+        var zone = await db.Zones.SingleAsync(item => item.Id == robot.ZoneId, cancellationToken);
+        if (!zone.IsActive) return RobotWriteResult<RobotRef>.Failure(RobotError.FloorRetired, zone.Code, robot.RobotCode);
+
+        // Its station may have been removed meanwhile: only robots in the team keep a station from being removed.
+        var type = await db.RobotTypes.SingleAsync(item => item.Id == robot.RobotTypeId, cancellationToken);
+        var station = await FreeHomeAsync(type, zone, robot.HomeChargingStationId, cancellationToken);
+        if (station is null) return RobotWriteResult<RobotRef>.Failure(RobotError.NoHomeLeft, zone.Code, HomeLabel(type), robot.RobotCode);
+
+        robot.HomeChargingStationId = station.Id;
+        robot.DecommissionedAt = null;
+        robot.SuspendRequestedAt = null;
+        robot.State = RobotState.Inactive;
+        robot.AwaitingFirstConnection = true;
+        robot.IsConnected = false;
+        Log(actorUserId, now, "ROBOT_RESTORED", $"Robot:{robot.RobotCode}");
+        await db.SaveChangesAsync(cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+        return RobotWriteResult<RobotRef>.Success(new RobotRef(robot.Id, robot.RobotCode, zone.Code));
+    }
 
     public async Task<RobotWriteResult<RobotSuspended>> SuspendAsync(Guid actorUserId, string code, DateTime now, CancellationToken cancellationToken = default)
     {
@@ -394,6 +424,17 @@ public sealed partial class RobotAdminService(RobotMissionDbContext db) : IRobot
         await db.SaveChangesAsync(cancellationToken);
         if (transaction is not null) await transaction.CommitAsync(cancellationToken);
         return RobotWriteResult<RobotRef>.Success(result.Response! with { Floor = found.Floor });
+    }
+
+    /// <summary>The station the robot had, or the first one of its floor that suits its type.</summary>
+    private async Task<ChargingStation?> FreeHomeAsync(RobotType type, Zone zone, Guid? current, CancellationToken cancellationToken)
+    {
+        var codes = await db.ChargingStations.AsNoTracking().Where(station => station.Location.ZoneId == zone.Id && station.Location.IsActive)
+            .OrderByDescending(station => station.Id == current).ThenBy(station => station.Location.Code).Select(station => station.Location.Code)
+            .ToListAsync(cancellationToken);
+        foreach (var code in codes)
+            if (await HomeAsync(type, zone, code, cancellationToken) is { } station) return station;
+        return null;
     }
 
     private async Task<ChargingStation?> HomeAsync(RobotType type, Zone zone, string? home, CancellationToken cancellationToken)

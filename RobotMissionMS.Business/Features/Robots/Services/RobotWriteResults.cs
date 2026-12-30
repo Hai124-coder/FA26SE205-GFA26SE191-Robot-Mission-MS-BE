@@ -4,7 +4,7 @@ public enum RobotError
 {
     InvalidRequest, NotFound, TypeNotFound, FloorNotFound, CodeInvalid, CodeTaken, CodeRetired, HomeInvalid, NoteTooLong, HasHistory, InUse,
     OpenIncident, AlreadySuspended, InMaintenanceSuspend, NotSuspended, Suspended, SuspendedBack, OnTrip, AlreadyInMaintenance,
-    NotInMaintenance, Offline, Waiting,
+    NotInMaintenance, Offline, Waiting, NotRetired, FloorRetired, NoHomeLeft,
     TypeNameRequired, TypeHomeRequired, TypeNameTaken, TypeSpeedInvalid, TypeSlotsInvalid, TypeSlotsInUse, TypePlanOverSlots,
     TypePayloadInvalid, TypeSlotKgInvalid, TypePayloadExceeded, TypeItemOverSlot
 }

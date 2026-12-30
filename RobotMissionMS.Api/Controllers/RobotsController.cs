@@ -134,7 +134,7 @@ public sealed class RobotsController(
         return Ok(new FrontendRobotUpdated((await RobotAsync(result.Response.Robot.Code, cancellationToken))!, result.Response.Changed));
     }
 
-    /// <summary>Soft delete: the history stays. Refused while the robot runs a trip, is in a draft plan or has an open incident.</summary>
+    /// <summary>Retires the robot: the history stays and it can come back (restore). Refused while the robot runs a trip, is in a draft plan or has an open incident.</summary>
     [HttpDelete("{code}")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
     public async Task<IActionResult> DeleteRobot(string code, CancellationToken cancellationToken)
@@ -144,6 +144,18 @@ public sealed class RobotsController(
         if (!result.IsSuccess) return FrontendProblems.From(result).ToResult();
         await changes.ChangedAsync(result.Response!.Code, result.Response.Floor);
         return NoContent();
+    }
+
+    /// <summary>Takes a retired robot back into the team. It waits for its first state message like a new one ("Chờ kết nối").</summary>
+    [HttpPost("{code}/restore")]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
+    public async Task<IActionResult> RestoreRobot(string code, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actorUserId)) return Unauthorized();
+        var result = await admin.RestoreAsync(actorUserId, code, DateTime.UtcNow, cancellationToken);
+        if (!result.IsSuccess) return FrontendProblems.From(result).ToResult();
+        await changes.ChangedAsync(result.Response!.Code, result.Response.Floor);
+        return Ok(new FrontendRobotCreated((await RobotAsync(result.Response.Code, cancellationToken))!));
     }
 
     /// <summary>A running robot finishes its trip and goes back first (pending); an idle robot is suspended at once. Sends SUSPEND.</summary>

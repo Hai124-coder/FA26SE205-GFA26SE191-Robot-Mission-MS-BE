@@ -62,7 +62,7 @@ public static class FrontendLogContractMapper
         ["LOCATION_STATUS_CHANGED"] = "Tắt vị trí", ["CHARGING_STATION_CREATED"] = "Thêm trạm sạc", ["CHARGING_STATION_UPDATED"] = "Sửa trạm sạc",
         ["MAP_VERSION_IMPORTED"] = "Tải bản đồ dẫn đường", ["MAP_VERSION_PUBLISHED"] = "Phát hành bản đồ",
         ["MAP_EDGE_BLOCKED"] = "Khoá đoạn đường", ["MAP_EDGE_UNBLOCKED"] = "Mở đoạn đường",
-        ["ROBOT_CREATED"] = "Đăng ký robot", ["ROBOT_UPDATED"] = "Sửa robot", ["ROBOT_DECOMMISSIONED"] = "Xoá robot",
+        ["ROBOT_CREATED"] = "Đăng ký robot", ["ROBOT_UPDATED"] = "Sửa robot", ["ROBOT_DECOMMISSIONED"] = "Ngừng dùng robot", ["ROBOT_RESTORED"] = "Dùng lại robot",
         ["ROBOT_SUSPENDED"] = "Tạm ngưng robot", ["ROBOT_SUSPEND_REQUESTED"] = "Hẹn tạm ngưng robot", ["ROBOT_RESUMED"] = "Kích hoạt lại robot",
         ["ROBOT_MAINTENANCE_ENTERED"] = "Gửi bảo trì", ["ROBOT_BACK_IN_SERVICE"] = "Đưa về hoạt động", ["ROBOT_CHARGE_REQUESTED"] = "Gửi đi sạc",
         ["ROBOT_TYPE_UPDATED"] = "Sửa loại robot", ["ROBOT_COMPARTMENT_EMPTY"] = "Cảm biến xác nhận giao hàng",
