@@ -58,7 +58,7 @@ public sealed partial class CatalogAdminService(RobotMissionDbContext db, IConfi
         Apply(item, request);
         item.SortOrder = await db.Items.Where(value => value.MissionTypeId == type.Id).MaxAsync(value => (int?)value.SortOrder, cancellationToken) + 1 ?? 1000;
         db.Items.Add(item);
-        Log(actorUserId, now, "ITEM_CREATED", $"Item:{code}", $"{code} · {item.Name} · {type.Code}");
+        Log(actorUserId, now, "ITEM_CREATED", $"Item:{code}", $"{code} · {item.Name} · {type.Name}");
         await db.SaveChangesAsync(cancellationToken);
         return CatalogWriteResult<ItemSaved>.Success(new ItemSaved(ToItemResponse(item, type), true));
     }
@@ -191,7 +191,7 @@ public sealed partial class CatalogAdminService(RobotMissionDbContext db, IConfi
                         UpdatedByUserId = actorUserId
                     });
             }
-            Log(actorUserId, now, "MISSION_TYPE_UPDATED", $"MissionType:{type.Code}", $"{type.Code} · {string.Join(", ", changes)}");
+            Log(actorUserId, now, "MISSION_TYPE_UPDATED", $"MissionType:{type.Code}", $"{type.Name} · {string.Join(", ", changes)}");
             await db.SaveChangesAsync(cancellationToken);
         }
         return CatalogWriteResult<MissionTypeSaved>.Success(new MissionTypeSaved(await TypeResponseAsync(type.Id, cancellationToken), changes.Count > 0));

@@ -131,6 +131,7 @@ public sealed class AdminCatalogTests(ApiFixture api) : IAsyncLifetime
             Assert.Equal(201, created.Status);
             Assert.Equal(("TST-GAUZE", "Thể tích ngăn", 100), (created.Body!["item"]!["code"]!.ToString(), created.Body["item"]!["limitedBy"]!.ToString(),
                 (int)created.Body["item"]!["slotLoadPct"]!));
+            Assert.Equal("TST-GAUZE · Gạc thử nghiệm · Giao vật tư", await LastLogAsync("ITEM_CREATED"));
             Assert.Equal("VOLUME", await api.DbAsync(db => db.Items.Where(item => item.Code == "TST-GAUZE").Select(item => item.CapacityLimitReason).SingleAsync()));
 
             // F-14: the Operator orders a new item at once; an item that is off can neither be ordered nor imported until it is on again.
@@ -185,7 +186,7 @@ public sealed class AdminCatalogTests(ApiFixture api) : IAsyncLifetime
             var saved = await admin.PutAsync("/mission-types/MEDICINE_DELIVERY", TypeBody(medicine, timeout: 200));
             Assert.True(saved.Body!["changed"]!.GetValue<bool>());
             Assert.Equal(("F2-PHARM", 200), (saved.Body["missionType"]!["pickups"]!["F2"]!.ToString(), (int)saved.Body["missionType"]!["confirmTimeout"]!));
-            Assert.Equal("MEDICINE_DELIVERY · thời gian chờ 180 → 200 s", await LastLogAsync("MISSION_TYPE_UPDATED"));
+            Assert.Equal("Giao thuốc · thời gian chờ 180 → 200 s", await LastLogAsync("MISSION_TYPE_UPDATED"));
 
             await AddTaskAsync();
             Assert.Equal(1, (int)(await TypeAsync("MEDICINE_DELIVERY"))["today"]!);

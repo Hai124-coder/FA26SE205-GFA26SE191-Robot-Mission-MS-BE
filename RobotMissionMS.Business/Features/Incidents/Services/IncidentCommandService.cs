@@ -53,7 +53,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var item = new Case(alert) { Robot = robot, Trip = trip, AsFault = request.AsFault, Unsure = request.CargoUnsure };
         if (request.Alert)
         {
-            alert.CargoState = request.Cargo ?? IncidentCargoState.None;
+            // A warning about the battery: the robot drives on, with or without cargo.
+            alert.CargoState = request.Cargo ?? (type == "LOW_BATTERY" && trip is not null ? TripCargo.Of(trip).State : IncidentCargoState.None);
             item.Remaining = request.MissionIds is { Count: > 0 } ids ? await MissionsAsync(ids, cancellationToken) : [];
             item.Pickup = trip is null ? null : PickupStop(trip)?.Location;
             if (request.ClosedTripId is { } closedTrip) TakeBack(item, closedTrip, request.Slots, work);
@@ -770,7 +771,8 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         var home = await db.ChargingStations.AsNoTracking().Where(value => value.Id == target.HomeChargingStationId).Select(value => value.Location.MapNodeCode).SingleOrDefaultAsync(ct);
         var stopNodes = stops.Select(value => (value.Stop.Seq, value.Location.MapNodeCode)).ToList();
         // Without a way (a locked edge) the order goes without path and the robot finds its own way.
-        var leg = stopNodes.Count == 0 ? null : RobotPaths.Build(await MapRoutes.LoadAsync(db, trip.MapVersionId, ct), home ?? stopNodes[0].MapNodeCode, stopNodes, home);
+        var routes = await MapRoutes.LoadAsync(db, trip.MapVersionId, ct);
+        var leg = stopNodes.Count == 0 ? null : RobotPaths.Build(routes, routes.Start(home, target.CurrentX, target.CurrentY, stopNodes[0].MapNodeCode), stopNodes, home);
         var orderStops = await RobotOrderStops.LoadAsync(db, ct);
         var commandId = Guid.NewGuid();
         var order = new

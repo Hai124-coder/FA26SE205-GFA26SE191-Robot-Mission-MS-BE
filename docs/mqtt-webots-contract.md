@@ -101,7 +101,8 @@ bản đồ Webots phù hợp với bản đồ đã phát hành.
 `path` và `returnPath` (v1.0, phiên 7a; dựng ở `Business/Features/Plans/Services/RobotPaths`): đường ngắn nhất trên bản đồ đã phát
 hành (`MapRoutes`), bỏ các cạnh `IsBlocked`, từ trạm nhà qua các điểm dừng (`stopSeq`) và từ điểm cuối về trạm nhà; toạ độ theo mét,
 làm tròn 2 chữ số. Có ở chuyến giao hàng, chuyến định kỳ, giao lại B1 và lệnh `RETURN` (`addStop` kèm `path`/`returnPath` từ điểm
-dừng cuối). Chuyến có điểm không tới được (cạnh đang khoá) thì không gửi: đơn ở lại hàng chờ, bấm Cho đi thì `MAP_NO_ROUTE`; B1 và `RETURN` khi đó
+dừng cuối). Robot đang đứng xa trạm quá 3 m (vừa được đưa về hoạt động giữa hành lang) thì `path` bắt đầu ở một đầu của đoạn hành
+lang nó đang đứng (`MapRoutes.Start`), không phải ở trạm. Chuyến có điểm không tới được (cạnh đang khoá) thì không gửi: đơn ở lại hàng chờ, bấm Cho đi thì `MAP_NO_ROUTE`; B1 và `RETURN` khi đó
 gửi không có `path`, robot tự tìm đường. Tầng đang bảo trì không có chuyến mới (`FLOOR_MAINTENANCE`, lịch định kỳ lỗi
 `FLOOR_MAINTENANCE`). Bản đồ phát hành mới không được dời điểm đang có quá 0,05 m hay đổi kích thước tầng (`MAP_WORLD_MISMATCH`), nên
 toạ độ trong `path` luôn khớp world Webots. Tầng đã có bản đồ thì chỉ phát hành bản mới khi đang bảo trì và không còn chuyến chạy

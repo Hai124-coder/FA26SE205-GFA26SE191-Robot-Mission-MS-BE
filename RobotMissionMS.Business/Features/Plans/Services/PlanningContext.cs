@@ -120,7 +120,10 @@ public sealed class PlanningContext
         double Charge(double battery) => Math.Max(0, (ChargedPercent - battery) / ChargePerSecond);
         switch (robot.State)
         {
-            case RobotState.Available: return robot.Battery >= minBattery ? new Turn(now, false, robot.Battery) : null;
+            case RobotState.Available:
+                // Brought back into service far from home: its trip is that much longer than one from the station.
+                var away = home is null ? 0 : routes.Distance(routes.Start(home, robot.CurrentX, robot.CurrentY, home), home);
+                return robot.Battery >= minBattery ? new Turn(now, false, robot.Battery - (int)Math.Ceiling(away * settings.Battery.PercentPerMeter)) : null;
             case RobotState.Charging: return new Turn(now.AddSeconds(Charge(robot.Battery)), true, Math.Max(robot.Battery, (int)ChargedPercent));
             case RobotState.OnTrip:
                 if (trip is null) return new Turn(now, false, robot.Battery);

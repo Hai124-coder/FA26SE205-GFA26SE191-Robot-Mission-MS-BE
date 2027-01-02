@@ -3,12 +3,13 @@ using System.Text.Json;
 using RobotMissionMS.Business.Features.Floors.DTOs;
 using RobotMissionMS.Business.Features.Floors.Services;
 using RobotMissionMS.Business.Features.Maps.DTOs;
+using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Enums;
 using RobotMissionMS.DataAccess.Repositories.Interfaces;
 
 namespace RobotMissionMS.Business.Features.Maps.Services;
 
-public sealed class MapService(IMapRepository repository) : IMapService
+public sealed class MapService(IMapRepository repository, IDispatchSignal? dispatch = null) : IMapService
 {
     public async Task<MapResult<MapImportResponse>> ImportDraftAsync(Guid userId, string floorCode, MapImportRequest request,
         CancellationToken cancellationToken = default)
@@ -87,6 +88,7 @@ public sealed class MapService(IMapRepository repository) : IMapService
         if (floor is null) return MapResult<MapEdgeUpdateResponse>.Failure(MapError.FloorNotFound);
         var reason = request.Blocked ? (string.IsNullOrWhiteSpace(request.Reason) ? "Khoá tạm thời" : request.Reason.Trim()) : null;
         var result = await repository.UpdateEdgeAsync(floor.Id, parts[0], parts[1], request.Blocked, reason, userId, DateTime.UtcNow, cancellationToken);
+        dispatch?.Wake(floor.Code); // other ways, other trips
         return result == MapEdgeUpdateData.Success
             ? MapResult<MapEdgeUpdateResponse>.Success(new MapEdgeUpdateResponse(MapEdgeResponse.CodeOf(parts[0], parts[1]), request.Blocked, reason))
             : MapResult<MapEdgeUpdateResponse>.Failure(MapError.EdgeNotFound);
@@ -102,6 +104,7 @@ public sealed class MapService(IMapRepository repository) : IMapService
         if (floor is null) return MapResult<FloorMaintenanceResponse>.Failure(MapError.FloorNotFound);
         var result = await repository.UpdateMaintenanceAsync(floor.Id, request.Enabled, userId, DateTime.UtcNow, cancellationToken)
             ?? throw new InvalidOperationException("The floor disappeared after its maintenance update.");
+        dispatch?.Wake(floor.Code); // orders that waited for the end of the maintenance leave at once
         return MapResult<FloorMaintenanceResponse>.Success(new FloorMaintenanceResponse { Floor = result.FloorCode,
             OperationMode = FloorService.ModeName(result.OperationMode), ActiveTripCount = result.ActiveTripCount });
     }

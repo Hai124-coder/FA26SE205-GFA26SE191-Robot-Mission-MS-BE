@@ -235,7 +235,7 @@ public sealed class DispatchService(RobotMissionDbContext db, DispatchBoard boar
             list.Add(mission);
         }
         if (list.Count == 0) return (DispatchError.TripChanged, null);
-        if (robot.Battery < planner.BatteryNeeded(planned, list)) return (DispatchError.RobotNotReady, null);
+        if (planned.Battery < planner.BatteryNeeded(planned, list)) return (DispatchError.RobotNotReady, null);
 
         var evaluation = planner.Evaluate(new Dictionary<Guid, List<PlannerMission>> { [planned.Id] = list }, fixedOrder: true);
         var route = evaluation.Trips.Single();
@@ -247,7 +247,8 @@ public sealed class DispatchService(RobotMissionDbContext db, DispatchBoard boar
         var locationIds = stops.Select(stop => stop.LocationId).Distinct().ToList();
         var locations = await db.Locations.AsNoTracking().Where(location => locationIds.Contains(location.Id)).ToDictionaryAsync(location => location.Id, ct);
         var nodes = stops.Select(stop => (stop.Seq, locations[stop.LocationId].MapNodeCode)).ToList();
-        if (RobotPaths.Build(context.Routes, planned.Home ?? nodes[0].MapNodeCode, nodes, planned.Home) is not { } leg) return (DispatchError.NoRoute, null);
+        var start = context.Routes.Start(planned.Home, robot.CurrentX, robot.CurrentY, nodes[0].MapNodeCode);
+        if (RobotPaths.Build(context.Routes, start, nodes, planned.Home) is not { } leg) return (DispatchError.NoRoute, null);
 
         db.DispatchPlans.Add(plan);
         var trip = new Trip

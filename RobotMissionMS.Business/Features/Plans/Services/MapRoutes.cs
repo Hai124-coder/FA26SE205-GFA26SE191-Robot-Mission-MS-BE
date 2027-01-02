@@ -6,6 +6,9 @@ namespace RobotMissionMS.Business.Features.Plans.Services;
 /// <summary>Shortest distances in metres on a published map (Dijkstra, blocked edges left out), like gd() of engine.js.</summary>
 public sealed class MapRoutes
 {
+    /// <summary>The ports of a charging station lie up to two metres from its point on the map.</summary>
+    private const double AtHomeMeters = 3;
+
     private readonly Dictionary<string, (double X, double Y)> nodes;
     private readonly Dictionary<string, List<(string To, double Length)>> edges = [];
     private readonly Dictionary<string, (Dictionary<string, double> Distance, Dictionary<string, string> Previous)> fromCache = [];
@@ -60,6 +63,27 @@ public sealed class MapRoutes
         while (codes[^1] != from) codes.Add(previous[codes[^1]]);
         codes.Reverse();
         return codes.Select(code => (code, nodes[code].X, nodes[code].Y)).ToList();
+    }
+
+    /// <summary>
+    /// Node the way of a new trip begins at: home while the robot stands there, or never told its position. A robot that was brought back into service
+    /// can stand anywhere on the floor: it begins at the better end of the corridor section it stands on. Sent from its home, it would drive there
+    /// in a straight line, through the walls.
+    /// </summary>
+    public string Start(string? home, double? robotX, double? robotY, string firstStop)
+    {
+        if (robotX is not { } x || robotY is not { } y || home is not null && nodes.TryGetValue(home, out var station) && Away(station) <= AtHomeMeters) return home ?? firstStop;
+        var ends = edges.SelectMany(edge => edge.Value.Select(link => (From: edge.Key, link.To))).Select(edge => (edge.From, edge.To, Away: ToSection(nodes[edge.From], nodes[edge.To])))
+            .OrderBy(edge => edge.Away).Select(edge => new[] { edge.From, edge.To }).FirstOrDefault() ?? [];
+        return ends.Where(end => Reachable(end, firstStop)).OrderBy(end => Away(nodes[end]) + Distance(end, firstStop)).FirstOrDefault() ?? home ?? firstStop;
+
+        double Away((double X, double Y) node) => Math.Sqrt(Math.Pow(node.X - x, 2) + Math.Pow(node.Y - y, 2));
+        double ToSection((double X, double Y) a, (double X, double Y) b)
+        {
+            var (dx, dy) = (b.X - a.X, b.Y - a.Y);
+            var along = dx == 0 && dy == 0 ? 0 : Math.Clamp(((x - a.X) * dx + (y - a.Y) * dy) / (dx * dx + dy * dy), 0, 1);
+            return Away((a.X + along * dx, a.Y + along * dy));
+        }
     }
 
     private void Link(string from, string to, double length)

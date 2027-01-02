@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.DataAccess.Entities;
 using RobotMissionMS.DataAccess.Enums;
@@ -344,7 +345,12 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
             var board = (await oper.GetAsync("/dispatch")).Body!;
             Assert.Equal((true, 0, 1), (board["maintenance"]!.GetValue<bool>(), board["next"]!.AsArray().Count, board["waiting"]!.AsArray().Count));
             Assert.Equal(0, await api.DbAsync(db => db.Trips.CountAsync()));
+            // The floor is not due again for a while; the end of the maintenance wakes it, so the order does not go on waiting.
+            var signal = api.Services.GetRequiredService<DispatchBoard>();
+            signal.TakeDue("F2", DateTime.MinValue);
+            Assert.False(signal.TakeDue("F2", DateTime.MinValue));
             await admin.PostAsync("/floors/F2/maintenance", new { enabled = false });
+            Assert.True(signal.TakeDue("F2", DateTime.MinValue));
             await oper.PostAsync("/dispatch/pause");
             await api.DispatchAsync();
 

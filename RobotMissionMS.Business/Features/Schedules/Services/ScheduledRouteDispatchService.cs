@@ -34,7 +34,7 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         var candidates = await db.Robots.AsNoTracking().Where(x => x.ZoneId == run.Schedule.ZoneId && x.IsConnected
             && x.State == RobotState.Available && x.Battery >= minimum && x.RobotType.TypeCode == requiredType
             && !x.AwaitingFirstConnection && x.SuspendRequestedAt == null && x.DecommissionedAt == null)
-            .OrderBy(x => x.RobotCode).Select(x => new { x.Id, x.Battery, Home = x.HomeChargingStation == null ? null : x.HomeChargingStation.Location.MapNodeCode })
+            .OrderBy(x => x.RobotCode).Select(x => new { x.Id, x.Battery, x.CurrentX, x.CurrentY, Home = x.HomeChargingStation == null ? null : x.HomeChargingStation.Location.MapNodeCode })
             .ToListAsync(cancellationToken);
         if (candidates.Count == 0) return ScheduledRouteDispatchResult.NoEligibleRobot;
         var map = await db.MapVersions.SingleOrDefaultAsync(x => x.ZoneId == run.Schedule.ZoneId && x.Status == MapVersionStatus.Published, cancellationToken);
@@ -44,8 +44,8 @@ public sealed class ScheduledRouteDispatchService(RobotMissionDbContext db, IMis
         if (locations.Count != codes.Distinct().Count()) return ScheduledRouteDispatchResult.InvalidSnapshot;
         var routes = await MapRoutes.LoadAsync(db, map.Id, cancellationToken);
         var stopNodes = snapshot.Stops.OrderBy(x => x.Seq).Select(x => (x.Seq, locations.Single(l => l.Code == x.Code).MapNodeCode)).ToList();
-        var ways = candidates.Select(x => (x.Id, x.Battery, Leg: RobotPaths.Build(routes, x.Home ?? stopNodes[0].MapNodeCode, stopNodes, x.Home),
-            Distance: routes.Length([x.Home, .. stopNodes.Select(stop => stop.MapNodeCode), x.Home]))).Where(x => x.Leg is not null).ToList();
+        var ways = candidates.Select(x => (x.Id, x.Battery, x.Home, Start: routes.Start(x.Home, x.CurrentX, x.CurrentY, stopNodes[0].MapNodeCode)))
+            .Select(x => (x.Id, x.Battery, Leg: RobotPaths.Build(routes, x.Start, stopNodes, x.Home), Distance: routes.Length([x.Start, .. stopNodes.Select(stop => stop.MapNodeCode), x.Home]))).Where(x => x.Leg is not null).ToList();
         if (ways.Count == 0) return ScheduledRouteDispatchResult.NoRoute;
         // BR-12: the battery lasts for the whole round. Otherwise the run waits, and the robot charges at its station.
         var battery = await TripBattery.LoadAsync(db, cancellationToken);

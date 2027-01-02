@@ -143,7 +143,7 @@ public sealed class ApiFixture : IAsyncLifetime
                 """);
             await db.Robots.ExecuteUpdateAsync(set => set.SetProperty(robot => robot.State, RobotState.Available).SetProperty(robot => robot.IsConnected, true)
                 .SetProperty(robot => robot.AwaitingFirstConnection, false).SetProperty(robot => robot.Battery, 90)
-                .SetProperty(robot => robot.SuspendRequestedAt, (DateTime?)null));
+                .SetProperty(robot => robot.SuspendRequestedAt, (DateTime?)null).SetProperty(robot => robot.CurrentX, (double?)null).SetProperty(robot => robot.CurrentY, (double?)null));
         });
     }
 

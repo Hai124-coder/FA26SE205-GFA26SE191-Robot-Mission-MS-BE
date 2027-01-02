@@ -59,6 +59,9 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
         var options = IncidentRules.Options(alert.AlertType, summary.Cargo, summary.AsFault, unsure);
         var cargo = decide && alert.Robot is { } lost && (unsure || !lost.IsConnected) && options.Contains(IncidentAction.AsFault)
             ? TripCargo.Of(await db.TripsWithCargo().AsNoTracking().OpenOfAsync(lost.Id, cancellationToken)) : null;
+        // Only warned about its battery, the robot drives on: the cargo is what is on it now.
+        var carried = summary is { Open: true, Type: "LOW_BATTERY", AsFault: false } && alert.RobotId is { } warned
+            ? TripCargo.Of(await db.TripsWithCargo().AsNoTracking().OpenOfAsync(warned, cancellationToken)).State : summary.Cargo;
         var timeline = alert.TimelineEntries.Where(entry => entry.Note is not null).OrderBy(entry => entry.OccurredAt).ThenBy(entry => entry.Id)
             .Select(entry => new IncidentTimelineResponse(entry.OccurredAt, entry.Note!, entry.ActorUser?.FullName)).ToList();
         var tries = IncidentFlags.SelfTries(alert.TimelineEntries);
@@ -68,7 +71,7 @@ public sealed class IncidentReadService(RobotMissionDbContext db, TimeProvider? 
         return IncidentDetailResult.Success(new IncidentDetailResponse
         {
             Id = summary.Id, Type = summary.Type, Category = summary.Category, RobotCode = summary.RobotCode, Open = summary.Open, DetectedAt = summary.DetectedAt,
-            Severity = summary.Severity, Phase = summary.Phase, Cargo = summary.Cargo, AsFault = summary.AsFault, SelfFailed = summary.SelfFailed,
+            Severity = summary.Severity, Phase = summary.Phase, Cargo = carried, AsFault = summary.AsFault, SelfFailed = summary.SelfFailed,
             RobotExists = alert.Robot is { DecommissionedAt: null }, RobotConnected = alert.Robot is { IsConnected: true }, ResolvedAt = alert.ResolvedAt, Resolution = alert.ResolutionNote,
             ResolvedBy = alert.ResolvedByUser?.FullName ?? (alert.Status == AlertStatus.Resolved ? SystemName : null),
             Proposal = alert.SuggestedAction, ProposalTarget = alert.SuggestedAction == IncidentAction.Reassign ? alert.ReplacementRobot?.RobotCode : null,

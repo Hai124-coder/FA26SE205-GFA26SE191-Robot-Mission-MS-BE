@@ -116,6 +116,26 @@ public sealed class DispatchTests(ApiFixture api) : IAsyncLifetime
         Assert.Empty((await BoardAsync())["waiting"]!.AsArray());
     }
 
+    [Theory]
+    [InlineData(44, 23.3)] // in the long corridor, between two doors
+    [InlineData(66, 10.2)] // in the short corridor at the back
+    [InlineData(36, 24.5)] // on the threshold of a ward
+    public async Task A_robot_brought_back_into_service_in_a_corridor_starts_from_there(double x, double y)
+    {
+        await RobotAsync("MED-02", robot => robot.IsConnected = false);
+        await RobotAsync("MED-01", robot => (robot.CurrentX, robot.CurrentY) = (x, y));
+        await AddAsync();
+        await api.DispatchAsync();
+
+        var order = JsonNode.Parse((await api.DbAsync(db => db.RobotCommandOutbox.SingleAsync(command => command.CommandType == "DISPATCH_TRIP"))).PayloadJson)!;
+        var first = order["path"]![0]!;
+        // Not its home, which is behind the walls of the pharmacy: an end of the section it stands on, in a straight line along that section.
+        Assert.NotEqual("F2-CS-PH", first["nodeId"]!.ToString());
+        var (dx, dy) = (Math.Abs((double)first["x"]! - x), Math.Abs((double)first["y"]! - y));
+        Assert.True(Math.Min(dx, dy) <= 0.5 && Math.Max(dx, dy) < 16, $"{first} from {x}, {y}");
+        Assert.Equal("F2-CS-PH", order["returnPath"]!.AsArray()[^1]!["nodeId"]!.ToString());
+    }
+
     [Fact]
     public async Task Fallback_gives_one_mission_per_robot_by_queue_score()
     {

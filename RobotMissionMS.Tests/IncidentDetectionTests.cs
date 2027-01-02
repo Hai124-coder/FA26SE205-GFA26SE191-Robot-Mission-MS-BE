@@ -201,6 +201,7 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
         var low = await OpenAsync("LOW_BATTERY");
         Assert.Equal(IncidentAction.Notify, low.SuggestedAction);
         Assert.Contains("pin còn 14% khi đang chạy chuyến " + trip.TripCode, low.Message);
+        Assert.Equal(IncidentCargoState.Onboard, low.CargoState); // the screen says the cargo is on the robot
 
         Send(trip, "BATTERY_CRITICAL", battery: 9);
         Assert.StartsWith("Pin xuống 9%", (await ClosedAsync(low.Id)).ResolutionNote);
