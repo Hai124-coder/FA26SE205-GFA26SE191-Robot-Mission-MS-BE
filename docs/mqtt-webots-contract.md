@@ -196,7 +196,7 @@ gửi, không đếm, broker chạy lại thì gửi tiếp theo thứ tự (`Ro
 Dạng tin, quy tắc và bảng xử lý: `contracts/mqtt.md` mục 2 tới 3. Các điểm backend phải giữ:
 
 - `status`: `IDLE`, `MOVING`, `AT_STOP`, `RETURNING`, `CHARGING`, `ERROR`.
-- Trạng thái mới nhất và heartbeat nằm trong bộ nhớ (`RobotLiveStore`), heartbeat theo giờ **nhận** tin; quá 5 giây là mất kết nối.
+- Trạng thái mới nhất và heartbeat nằm trong bộ nhớ (`RobotLiveStore`), heartbeat theo giờ **nhận** tin; quá 4 giây là mất kết nối.
 - Hàm nhận tin không chờ database. Telemetry: một dòng khi `status` đổi, tối đa 30 giây một dòng mỗi robot, giữ 7 ngày
   (`Telemetry:CleanupEnabled`, `Telemetry:RetentionDays`). Bảng `Robots`: khi đổi trạng thái hoặc kết nối, còn lại tối đa 30 giây một lần.
 - `synced: false`: không dùng pin và `status` của tin, gửi `INIT` với pin và trạng thái sạc của database, lặp mỗi 5 giây.

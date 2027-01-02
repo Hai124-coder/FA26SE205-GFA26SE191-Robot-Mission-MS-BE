@@ -39,7 +39,7 @@ Có 3 vai trò và 21 màn hình (SC-xx). Operator làm việc hằng ngày, Sup
 
 | Vai trò | Làm gì | Màn hình (theo menu) | Màn mở đầu |
 | --- | --- | --- | --- |
-| Operator | Tạo nhiệm vụ (đơn lẻ, import Excel), theo dõi điều phối và can thiệp khi cần, theo dõi chuyến, xử lý cảnh báo và sự cố, quản lý lịch định kỳ | Vận hành: SC-13 Bản đồ trực tiếp, SC-10 Tạo nhiệm vụ, SC-12 Hàng chờ, SC-11 Điều phối, SC-17 Chuyến đang chạy, SC-16 Cảnh báo & sự cố. Kế hoạch: SC-15 Lịch định kỳ, SC-19 Lịch sử nhiệm vụ, SC-18 Trạm sạc (chỉ xem) | SC-13 |
+| Operator | Tạo nhiệm vụ (đơn lẻ, import Excel), theo dõi điều phối và can thiệp khi cần, theo dõi chuyến, xử lý cảnh báo và sự cố, quản lý lịch định kỳ | Ba bước trên thanh đầu trang: SC-10 Tạo nhiệm vụ, SC-12 Hàng chờ (gồm cả SC-11 Điều phối), SC-13 Bản đồ. Menu bên trái: SC-16 Cảnh báo & sự cố, SC-15 Lịch định kỳ, SC-19 Lịch sử nhiệm vụ, SC-17 Chuyến đang chạy, SC-18 Trạm sạc (chỉ xem) | SC-10 |
 | Supervisor | Xem tổng quan, báo cáo, lịch sử điều phối, hiệu suất robot. Xem mọi màn vận hành ở chế độ chỉ xem | Giám sát: SC-20 Tổng quan, SC-13, SC-17, SC-12, SC-16, SC-15, SC-18. Phân tích: SC-23 Hiệu suất robot, SC-21 Báo cáo vận hành, SC-22 Lịch sử điều phối, SC-19. Hệ thống: SC-07 Nhật ký | SC-20 |
 | Administrator | Quản lý người dùng, tầng, bản đồ, điểm dừng, robot và loại robot, danh mục hàng, loại nhiệm vụ và luật | Thiết lập: SC-03 Tầng & bản đồ, SC-04 Vị trí & điểm dừng, SC-05 Robot, SC-08 Danh mục hàng, SC-06 Loại nhiệm vụ & luật. Theo dõi: SC-18 Trạm sạc (sửa số cổng). Hệ thống: SC-02 Người dùng & vai trò, SC-07 Nhật ký | SC-03 |
 
@@ -47,9 +47,9 @@ Màn SC-14 Chi tiết robot mở khi bấm vào một robot. Màn SC-00 Bản đ
 
 Nội dung chính của các màn Operator:
 
-- SC-10 Tạo nhiệm vụ: 2 tab. “Tạo đơn lẻ” nhập tay một món cho một khoa. “Import file Excel” kéo thả file .xlsx, xem bảng kiểm tra từng dòng, bấm Lưu; có hộp thư file bệnh viện gửi và lịch sử import trong ngày.
-- SC-12 Hàng chờ: nhiệm vụ chưa lên robot, điểm ưu tiên, Sửa/Huỷ khi còn PENDING, Giao lại/Huỷ cho đơn DELIVERY_FAILED đã về kho.
-- SC-11 Điều phối: bảng năm cột Chờ xếp, Sắp đi, Đang giao, Cần người xử lý, Đã xong. Robot tự đi; Operator giữ một đơn lại, chọn robot cho một đơn, cho robot đi ngay, hoặc tạm dừng tự động rồi cho từng robot đi.
+- SC-10 Tạo nhiệm vụ (bước 1): “Nhập tay” một món cho một khoa, chọn khi nào cần (Thường, Hẹn giờ, Khẩn). “File Excel” mở file bệnh viện gửi hoặc chọn file từ máy, dòng lỗi lên đầu kèm lý do. Tạo xong tự sang Hàng chờ.
+- SC-12 Hàng chờ (bước 2, gộp SC-11 Điều phối): bảng giờ robot đi: đơn cần người quyết định, robot sắp đi, đơn chờ robot, robot đang giao. Bấm vào một đơn mới hiện chi tiết: chọn robot, giữ lại, sửa, huỷ. Nút Tạm dừng để robot chờ người cho đi.
+- SC-13 Bản đồ (bước 3): bản đồ tầng và mỗi robot một câu đang làm gì.
 - SC-17 Chuyến đang chạy: từng chuyến, điểm dừng, ngăn nào đã lấy.
 - SC-16 Cảnh báo & sự cố: xem tài liệu “RMMS v8 – Xử lý cảnh báo và sự cố”.
 - SC-19 Lịch sử nhiệm vụ: tra theo mã nhiệm vụ hoặc mã yêu cầu, xem dòng thời gian từng nhiệm vụ.
@@ -213,13 +213,12 @@ Cách tính: đơn phải đi trước, rồi giờ hẹn sớm trước; lần 
 | Thời gian chờ | +1 mỗi 3 phút, tối đa +20 |
 | Đơn giao lại (RESCHEDULED) | +15 |
 
-### Thao tác của Operator trên màn Điều phối
+### Thao tác điều phối của Operator ở Hàng chờ
 
 Không bắt buộc thao tác nào. Khi muốn can thiệp:
 
-- Ô chọn trên từng đơn: để hệ thống chọn, giao cho một robot (hệ thống kiểm tra loại robot và số ngăn), hoặc giữ lại chưa giao.
-- Cho một robot đi ngay, không chờ hết 15 giây gom đơn.
-- Tạm dừng tự động: robot về trạm thì đứng chờ, Operator bấm Cho đi từng robot. Bật lại thì robot tự đi tiếp.
+- Bấm vào một đơn rồi chọn: để AI chọn, giao cho một robot (hệ thống kiểm tra loại robot và số ngăn), hoặc giữ lại chưa giao.
+- Tạm dừng: robot về trạm thì đứng chờ, Operator bấm Cho đi từng robot. Chạy tự động thì robot tự đi tiếp.
 - Đơn sửa, huỷ, giữ, đổi robot được tới lúc robot rời trạm. Sau đó chuyến chỉ đổi được qua xử lý sự cố (BR-14).
 ## 8. Giao hàng bằng cảm biến và trạng thái nhiệm vụ
 
@@ -295,7 +294,7 @@ Người dùng mẫu: 3 Operator (1 đang khoá), 1 Supervisor, 1 Administrator.
 
 ## 11. Giao tiếp với robot qua MQTT
 
-Backend và robot trong Webots nói chuyện qua MQTT broker, 4 topic cho mỗi robot. Robot gửi heartbeat qua topic state; mất quá 5 giây thì coi là mất kết nối (B5). Màn “Tin nhắn MQTT” trong prototype hiện từng tin để nhóm làm robot đối chiếu.
+Backend và robot trong Webots nói chuyện qua MQTT broker, 4 topic cho mỗi robot. Robot gửi heartbeat qua topic state; mất quá 4 giây thì coi là mất kết nối (B5). Màn “Tin nhắn MQTT” trong prototype hiện từng tin để nhóm làm robot đối chiếu.
 
 | Topic | Chiều | Nội dung |
 | --- | --- | --- |

@@ -420,7 +420,7 @@ Luồng điều phối/sự cố phải ghi `MISSION_CARGO_RETURNED` sau khi kho
 
 ## 8. Điều phối và chuyến
 
-Màn SC-11 Điều phối, SC-17 Chuyến đang chạy, SC-22 Lịch sử điều phối. Robot sẵn sàng thì tự đi; các API ghi ở đây là Operator can thiệp. Thuật toán AI, thuật toán dự phòng và 4 luật ghép chuyến (BR-10, 11, 13, cùng tầng) chạy ở backend.
+Màn SC-12 Hàng chờ (gộp SC-11 Điều phối), SC-17 Chuyến đang chạy, SC-22 Lịch sử điều phối. Robot sẵn sàng thì tự đi; các API ghi ở đây là Operator can thiệp. Thuật toán AI, thuật toán dự phòng và 4 luật ghép chuyến (BR-10, 11, 13, cùng tầng) chạy ở backend.
 
 
 | Method | Endpoint | Vai trò | Mô tả |
@@ -581,8 +581,8 @@ Khung “Giả lập tình huống” của prototype không có trong hệ th�
 | SC-13 Bản đồ trực tiếp | GET /floors/{f}/map, GET /robots?floor=, GET /events | — | robot.updated, trip.updated, event.logged |
 | SC-14 Chi tiết robot | GET /robots/{id}, GET /robots/{id}/history | suspend, resume, charge, maintenance, back-to-service | robot.updated |
 | SC-10 Tạo nhiệm vụ | GET /items, GET /locations?kind=DEPT, GET /hospital-files, GET /imports | POST /requests/preview, POST /requests, GET /imports/template, POST /imports, POST /imports/{id}/commit, DELETE /imports/{id} | import.received |
-| SC-12 Hàng chờ | GET /tasks/queue, GET /tasks?status=DELIVERY_FAILED | PUT /tasks/{id}, POST /tasks/{id}/cancel, POST /tasks/{id}/redeliver | queue.changed, task.updated |
-| SC-11 Điều phối | GET /dispatch, GET /trips, GET /incidents, GET /plans | POST /dispatch/pause, POST /dispatch/resume, POST /dispatch/robots/{robotId}/go, PATCH /dispatch/tasks/{taskId} | plan.drafted, task.updated, trip.updated |
+| SC-12 Hàng chờ, Supervisor | GET /tasks/queue | — | queue.changed, task.updated |
+| SC-12 Hàng chờ, Operator (gộp SC-11) | GET /dispatch, GET /trips, GET /tasks/queue?filter=wait, GET /tasks/queue?filter=fail, GET /tasks?view=history, GET /plans | POST /dispatch/pause, POST /dispatch/resume, POST /dispatch/robots/{robotId}/go, PATCH /dispatch/tasks/{taskId}, PUT /tasks/{id}, POST /tasks/{id}/cancel, POST /tasks/{id}/redeliver | plan.drafted, task.updated, trip.updated |
 | SC-17 Chuyến đang chạy | GET /trips?status=DISPATCHED,IN_PROGRESS | — | trip.updated, task.updated |
 | SC-16 Cảnh báo & sự cố | GET /incidents, GET /incidents/{id}, GET /incidents/stats | POST /incidents/{id}/actions | incident.created, incident.updated |
 | SC-15 Lịch định kỳ | GET /schedules | POST, PUT, status, run, DELETE lịch | — |
