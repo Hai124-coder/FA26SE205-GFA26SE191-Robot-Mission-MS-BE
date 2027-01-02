@@ -16,21 +16,21 @@ public sealed class ConfigurationService(IConfigurationRepository repository) : 
         internal const string Heartbeat = "Robot.HeartbeatTimeoutSeconds";
         internal const string ScheduleMaxWait = "Schedule.MaxWaitMinutes";
         internal const string NormalPriority = "Queue.NormalPriority";
-        internal const string HighPriority = "Queue.HighPriority";
         internal const string UrgentPriority = "Queue.UrgentPriority";
         internal const string QueueWaitStep = "Queue.WaitStepMinutes";
         internal const string QueueMaxWaitBonus = "Queue.MaxWaitBonus";
         internal const string QueueRedeliveryBonus = "Queue.RedeliveryBonus";
         internal const string SchedulerNormalWeight = "Scheduler.NormalWeight";
-        internal const string SchedulerHighWeight = "Scheduler.HighWeight";
         internal const string SchedulerUrgentWeight = "Scheduler.UrgentWeight";
         internal const string SchedulerDistanceBeta = "Scheduler.DistanceBeta";
         internal const string SchedulerGrace = "Scheduler.GraceSeconds";
+        internal const string SchedulerEarly = "Scheduler.EarlyMinutes";
+        internal const string SchedulerGather = "Scheduler.GatherSeconds";
 
         internal static readonly string[] All = [MinDispatchBattery, ChargeCompleteBattery, WarningBattery, CriticalBattery,
-            PickupLoading, Heartbeat, ScheduleMaxWait, NormalPriority, HighPriority, UrgentPriority, QueueWaitStep,
-            QueueMaxWaitBonus, QueueRedeliveryBonus, SchedulerNormalWeight, SchedulerHighWeight, SchedulerUrgentWeight,
-            SchedulerDistanceBeta, SchedulerGrace];
+            PickupLoading, Heartbeat, ScheduleMaxWait, NormalPriority, UrgentPriority, QueueWaitStep,
+            QueueMaxWaitBonus, QueueRedeliveryBonus, SchedulerNormalWeight, SchedulerUrgentWeight,
+            SchedulerDistanceBeta, SchedulerGrace, SchedulerEarly, SchedulerGather];
     }
 
     public async Task<ConfigurationResponse> GetAsync(CancellationToken cancellationToken = default) =>
@@ -42,11 +42,12 @@ public sealed class ConfigurationService(IConfigurationRepository repository) : 
         WarningBatteryPercent = GetInt(values, Keys.WarningBattery), CriticalBatteryPercent = GetInt(values, Keys.CriticalBattery),
         PickupLoadingSeconds = GetInt(values, Keys.PickupLoading), HeartbeatTimeoutSeconds = GetInt(values, Keys.Heartbeat),
         ScheduleMaxWaitMinutes = GetInt(values, Keys.ScheduleMaxWait), NormalPriorityPoints = GetInt(values, Keys.NormalPriority),
-        HighPriorityPoints = GetInt(values, Keys.HighPriority), UrgentPriorityPoints = GetInt(values, Keys.UrgentPriority),
+        UrgentPriorityPoints = GetInt(values, Keys.UrgentPriority),
         QueueWaitStepMinutes = GetInt(values, Keys.QueueWaitStep), QueueMaxWaitBonus = GetInt(values, Keys.QueueMaxWaitBonus),
         QueueRedeliveryBonus = GetInt(values, Keys.QueueRedeliveryBonus), SchedulerNormalWeight = GetDecimal(values, Keys.SchedulerNormalWeight),
-        SchedulerHighWeight = GetDecimal(values, Keys.SchedulerHighWeight), SchedulerUrgentWeight = GetDecimal(values, Keys.SchedulerUrgentWeight),
-        SchedulerDistanceBeta = GetDecimal(values, Keys.SchedulerDistanceBeta), SchedulerGraceSeconds = GetInt(values, Keys.SchedulerGrace)
+        SchedulerUrgentWeight = GetDecimal(values, Keys.SchedulerUrgentWeight),
+        SchedulerDistanceBeta = GetDecimal(values, Keys.SchedulerDistanceBeta), SchedulerGraceSeconds = GetInt(values, Keys.SchedulerGrace),
+        SchedulerEarlyMinutes = GetInt(values, Keys.SchedulerEarly), SchedulerGatherSeconds = GetInt(values, Keys.SchedulerGather)
     };
 
     private static int GetInt(IReadOnlyDictionary<string, string> values, string key) => values.TryGetValue(key, out var value)

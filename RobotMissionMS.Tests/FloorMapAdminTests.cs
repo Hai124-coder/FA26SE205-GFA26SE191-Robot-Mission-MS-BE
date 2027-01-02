@@ -325,28 +325,36 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Maintenance_and_locked_edges_stop_a_release_and_the_order_carries_its_path()
+    public async Task Maintenance_and_locked_edges_keep_a_robot_home_and_the_order_carries_its_path()
     {
         var oper = await api.LoginAsync("Operator1");
-        Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Status);
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
+        var created = await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" });
+        var code = created.Body!["tasks"]![0]!["id"]!.ToString();
+        await oper.PostAsync("/dispatch/pause");
+        await api.DispatchAsync();
+        object chosen = new { taskIds = new[] { code } };
         try
         {
             Assert.Equal("MAINTENANCE", (await admin.PostAsync("/floors/F2/maintenance", new { enabled = true })).Body!["operationMode"]!.ToString());
             Assert.Equal("MAINTENANCE", (await admin.GetAsync("/floors")).Body!["items"]!.AsArray().Single(item => item!["code"]!.ToString() == "F2")!["mode"]!.ToString());
-            (await oper.PostAsync("/plans/current/release")).IsProblem(409, "FLOOR_MAINTENANCE", "Tầng đang bảo trì, chưa phát chuyến mới");
-            // No new plan either: the draft made before the maintenance stays as it is and no robot makes one by itself.
-            (await oper.PostAsync("/plans")).IsProblem(409, "FLOOR_MAINTENANCE", "Tầng đang bảo trì, chưa lập kế hoạch được. Nhiệm vụ vẫn nằm ở Hàng chờ.");
-            var robot = await api.DbAsync(db => db.Robots.Where(value => value.RobotCode == "MED-01").Select(value => value.Id).SingleAsync());
-            await api.ServiceAsync<IPlanCommandService, bool>(async service => { await service.AutoDraftAsync(robot); return true; });
-            Assert.Equal(1, await api.DbAsync(db => db.DispatchPlans.CountAsync()));
+            (await oper.PostAsync("/dispatch/robots/MED-01/go", chosen)).IsProblem(409, "FLOOR_MAINTENANCE", "Tầng đang bảo trì, chưa phát chuyến mới");
+            // No robot leaves by itself either, and nothing is chosen: the map may still change.
+            await oper.PostAsync("/dispatch/resume");
+            await api.DispatchAsync();
+            var board = (await oper.GetAsync("/dispatch")).Body!;
+            Assert.Equal((true, 0, 1), (board["maintenance"]!.GetValue<bool>(), board["next"]!.AsArray().Count, board["waiting"]!.AsArray().Count));
+            Assert.Equal(0, await api.DbAsync(db => db.Trips.CountAsync()));
             await admin.PostAsync("/floors/F2/maintenance", new { enabled = false });
+            await oper.PostAsync("/dispatch/pause");
+            await api.DispatchAsync();
 
             var locked = await admin.PatchAsync($"/floors/F2/edges/{Uri.EscapeDataString("F2-ICU~J:F2-ICU")}", new { blocked = true, reason = "Sửa sàn" });
             Assert.Equal((200, true, "Sửa sàn"), (locked.Status, locked.Body!["blocked"]!.GetValue<bool>(), locked.Body["reason"]!.ToString()));
             var edge = (await admin.GetAsync("/floors/F2/map")).Body!["edges"]!.AsArray().Single(item => item!["code"]!.ToString() == "F2-ICU~J:F2-ICU")!;
             Assert.True(edge["blocked"]!.GetValue<bool>());
-            (await oper.PostAsync("/plans/current/release")).IsProblem(409, "MAP_NO_ROUTE");
+            (await oper.PostAsync("/dispatch/robots/MED-01/go", chosen)).IsProblem(409, "MAP_NO_ROUTE");
+            await api.DispatchAsync();
+            Assert.Empty((await oper.GetAsync("/dispatch")).Body!["next"]!.AsArray());
             (await admin.PatchAsync("/floors/F2/edges/KHONG~CO", new { blocked = true })).IsProblem(404, "NOT_FOUND", "Không có đoạn đường này trên bản đồ đang dùng");
         }
         finally
@@ -355,7 +363,8 @@ public sealed class FloorMapAdminTests(ApiFixture api) : IAsyncLifetime
             await admin.PatchAsync($"/floors/F2/edges/{Uri.EscapeDataString("F2-ICU~J:F2-ICU")}", new { blocked = false });
         }
 
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await oper.PostAsync("/dispatch/resume");
+        await api.DispatchAsync();
         var order = JsonNode.Parse(await api.DbAsync(db => db.RobotCommandOutbox.Select(command => command.PayloadJson).SingleAsync()))!;
         var path = order["path"]!.AsArray();
         Assert.Equal("F2-CS-PH", path[0]!["nodeId"]!.ToString());

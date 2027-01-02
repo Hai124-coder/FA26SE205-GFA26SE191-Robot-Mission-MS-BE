@@ -144,7 +144,7 @@ public sealed partial class HistoryDataSeeder
         return alert;
     }
 
-    private void AiBack(Alert alert, DateTime at) => Close(alert, at, null, "AI dispatcher hoạt động lại, kế hoạch dùng AI", null, "AI dispatcher phản hồi lại, tự đóng sự cố");
+    private void AiBack(Alert alert, DateTime at) => Close(alert, at, null, "AI dispatcher hoạt động lại, robot đi theo cách xếp của AI", null, "AI dispatcher phản hồi lại, tự đóng sự cố");
 
     /// <summary>E1: the only waste robot is in maintenance since the evening before. Returns the time the round starts.</summary>
     private DateTime LateRound(MissionScheduleRun run, MissionSchedule schedule, Machine machine, DateTime slot, Random random)

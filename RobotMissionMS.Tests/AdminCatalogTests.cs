@@ -17,12 +17,12 @@ public sealed class AdminCatalogTests(ApiFixture api) : IAsyncLifetime
 
     private static readonly object Config = new
     {
-        stopProd = 60, lowBat = 20, schedWait = 15, timeout = 4, levels = P(10, 30, 60),
-        w = P(1, 3, 6), beta = 0.005m
+        stopProd = 60, lowBat = 20, schedWait = 15, timeout = 4, levels = P(10, 60),
+        w = P(1, 6), beta = 0.005m, early = 10, late = 5, gather = 0
     };
 
     // Keys stay upper case: the test client would turn the properties of an anonymous object into camelCase.
-    private static Dictionary<string, decimal> P(decimal normal, decimal high, decimal urgent) => new() { ["NORMAL"] = normal, ["HIGH"] = high, ["URGENT"] = urgent };
+    private static Dictionary<string, decimal> P(decimal normal, decimal urgent) => new() { ["NORMAL"] = normal, ["URGENT"] = urgent };
 
     public async Task InitializeAsync()
     {
@@ -227,45 +227,46 @@ public sealed class AdminCatalogTests(ApiFixture api) : IAsyncLifetime
     [Fact]
     public async Task SaveCfg_checks_every_value_and_takes_effect_at_once()
     {
-        object With(object? stopProd = null, object? lowBat = null, object? timeout = null, object? levels = null, object? w = null, object? beta = null) => new
+        object With(object? stopProd = null, object? lowBat = null, object? timeout = null, object? levels = null, object? w = null, object? beta = null, object? early = null, object? late = null) => new
         {
             stopProd = stopProd ?? 60, lowBat = lowBat ?? 20, schedWait = 15, timeout = timeout ?? 4,
-            levels = levels ?? P(10, 30, 60), w = w ?? P(1, 3, 6), beta = beta ?? 0.005m
+            levels = levels ?? P(10, 60), w = w ?? P(1, 6), beta = beta ?? 0.005m, early = early ?? 10, late = late ?? 5, gather = 0
         };
         (await admin.PutAsync("/config", With(stopProd: 3))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Thời gian dừng khi vận hành phải là số nguyên từ 5 đến 600");
         (await admin.PutAsync("/config", With(lowBat: 20.5))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Ngưỡng pin thấp phải là số nguyên từ 5 đến 60");
         (await admin.PutAsync("/config", With(timeout: 1))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Thời gian mất kết nối phải là số nguyên từ 2 đến 120");
-        (await admin.PutAsync("/config", With(levels: P(10, 300, 60))))
+        (await admin.PutAsync("/config", With(levels: P(10, 300))))
             .IsProblem(400, "CONFIG_INVALID_REQUEST", "Điểm mức ưu tiên phải là số nguyên từ 0 đến 200");
-        (await admin.PutAsync("/config", With(levels: P(30, 30, 60)))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Điểm phải tăng dần: Thường < Cao < Khẩn");
-        (await admin.PutAsync("/config", With(w: P(0, 3, 6)))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Trọng số AI phải là số nguyên từ 1 đến 50");
-        (await admin.PutAsync("/config", With(w: P(4, 3, 6)))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Trọng số AI phải không giảm: Thường ≤ Cao ≤ Khẩn");
+        (await admin.PutAsync("/config", With(levels: P(30, 30)))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Điểm phải tăng dần: Thường < Khẩn");
+        (await admin.PutAsync("/config", With(w: P(0, 6)))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Trọng số AI phải là số nguyên từ 1 đến 50");
+        (await admin.PutAsync("/config", With(w: P(4, 3)))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Trọng số AI phải không giảm: Thường ≤ Khẩn");
         (await admin.PutAsync("/config", With(beta: 2))).IsProblem(400, "CONFIG_INVALID_REQUEST", "β phải từ 0 đến 1");
+        (await admin.PutAsync("/config", With(early: 61))).IsProblem(400, "CONFIG_INVALID_REQUEST", "Số phút tới sớm nhất trước giờ hẹn phải là số nguyên từ 0 đến 60");
         Assert.False((await admin.PutAsync("/config", Config)).Body!["changed"]!.GetValue<bool>());
 
         var catalog = api.Services.GetRequiredService<RobotLiveCatalog>();
         catalog.Stale = false;
         try
         {
-            var saved = await admin.PutAsync("/config", With(lowBat: 25, timeout: 7, w: P(1, 3, 8), beta: 0.01m));
+            var saved = await admin.PutAsync("/config", With(lowBat: 25, timeout: 7, w: P(1, 8), beta: 0.01m, early: 12, late: 3));
             Assert.True(saved.Body!["changed"]!.GetValue<bool>());
             Assert.Equal((25, 7, 8m, 0.01m), ((int)saved.Body["config"]!["lowBat"]!, (int)saved.Body["config"]!["timeout"]!,
                 (decimal)saved.Body["config"]!["w"]!["URGENT"]!, (decimal)saved.Body["config"]!["beta"]!));
-            Assert.Equal("pin thấp 20 → 25; mất kết nối 4 → 7; trọng số AI Khẩn 6 → 8; β 0.005 → 0.01", await LastLogAsync("SYSTEM_CONFIGURATION_UPDATED"));
+            Assert.Equal("pin thấp 20 → 25; mất kết nối 4 → 7; trọng số AI Khẩn 6 → 8; β 0.005 → 0.01; tới sớm nhất trước giờ hẹn (phút) 10 → 12; tới trễ nhất sau giờ hẹn (phút) 5 → 3", await LastLogAsync("SYSTEM_CONFIGURATION_UPDATED"));
             Assert.True(catalog.Stale);
             Assert.Equal("25", await api.DbAsync(db => db.SystemSettings.Where(setting => setting.Key == "Battery.MinDispatchPercent").Select(setting => setting.Value).SingleAsync()));
 
             AiPlanConfig? sent = null;
             (api.Ai.Enabled, api.Ai.Answer) = (true, request => { sent = request.Config; return null; });
             await AddTaskAsync();
-            Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-            Assert.Equal((25d, 0.01, 8d), (sent!.MinBattery, sent.Beta, sent.PriorityWeight["URGENT"]));
+            await api.DispatchAsync();
+            Assert.Equal((25d, 0.01, 8d, 180d), (sent!.MinBattery, sent.Beta, sent.PriorityWeight["URGENT"], sent.GraceSeconds));
         }
         finally
         {
             api.Ai.Reset();
             await admin.PutAsync("/config", Config);
         }
-        Assert.Equal("""{"NORMAL":1,"HIGH":3,"URGENT":6}""", (await oper.GetAsync("/config")).Body!["w"]!.ToJsonString());
+        Assert.Equal("""{"NORMAL":1,"URGENT":6}""", (await oper.GetAsync("/config")).Body!["w"]!.ToJsonString());
     }
 }

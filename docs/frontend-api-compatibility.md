@@ -29,7 +29,7 @@ Các DTO compatibility thuộc `RobotMissionMS.Api` (ví dụ `Contracts/Fronten
 | Thời gian | Các màn kiểu A hiện đọc nhiều thời điểm ở dạng `HH:mm` (`deadline`, `time`, `back`, `eta`). Compatibility DTO phải trả đúng dạng này. Thời điểm để hiển thị thuộc ngày khác thì là `dd/MM HH:mm`. `deadline` luôn là `HH:mm` vì ô nhập giờ đọc nó; câu để hiển thị nằm ở `deadlineText` (`08:00 sáng mai`, `30/12 08:00`). Business/internal API vẫn có thể giữ ISO 8601. |
 | IDs public | Payload compatibility trả và nhận stable ID mà FE đang dùng (mã robot/nhiệm vụ/chuyến như `MED-01`, `MIS-1042`). Mapper/API tự resolve sang GUID nội bộ. Không trộn GUID và code trong cùng trường `id`. |
 | Thao tác ghi | Nếu mock trả `{ task, changed }`, `{ user, changed }`, `{ batch }`, `{ messages }`, Backend compatibility phải trả cùng shape. |
-| No content | `GET /plans/current` không có nháp: `204`, được `apiClient` chuyển thành `null`. |
+| No content | `GET /dispatch` khi chưa chọn tầng: `204`, được `apiClient` chuyển thành `null`. |
 
 ## 3. Nhóm 1 — Auth và session (P0)
 
@@ -118,14 +118,11 @@ Acceptance: đăng nhập, refresh trang, first-password, đổi password, forgo
 
 | Request FE | Response FE cần | Hiện trạng/gap |
 | --- | --- | --- |
-| `GET /plans/current` | `null` (204) or `planDto` | Endpoint has 204 behavior but current detail DTO differs greatly. |
-| `POST /plans` | `planDto` | Endpoint exists; map. |
-| `PATCH /plans/current/tasks/:taskId` | body `{ robotId: code|null }`; returns `planDto` | Exists but currently GUID-based/domain DTO. Adapter resolves code. |
-| `PATCH /plans/current/tasks/:taskId/priority` | `{ priority }`; returns `planDto` | Exists; map. |
-| `DELETE /plans/current/trips/:robotId` | returns `planDto` | Exists; adapter resolves code. |
-| `DELETE /plans/current` | `{ ok: true }` | Exists; normalize shape. |
-| `POST /plans/current/release` | `{ batch: { id,time,by,source,adjust,trips,tasks,late,baseLate,duration,baseDuration,distance,baseDistance,result } }`; stale => 409 `PLAN_STALE` with `plan` extension | Exists; response/error adapter required. |
-| `GET /plans` | `{ items: batchDto[] }` | Exists but paged/domain shape differs. |
+| `GET /dispatch` | `null` (204) or `{ floor, paused, pausedBy, pausedAt, maintenance, source, gatherSeconds, earlyMinutes, lateMinutes, robots[], next[], waiting[] }` | `DispatchController`, `FrontendOperationsContracts.ToFrontend`. |
+| `POST /dispatch/pause`, `POST /dispatch/resume` | the board | Exists. |
+| `POST /dispatch/robots/:robotId/go` | body `{ taskIds }`; returns the board | 409 `DISPATCH_CHANGED`, `ROBOTS_NOT_READY`. |
+| `PATCH /dispatch/tasks/:taskId` | body `{ robotId }`, `{ hold: true }` or `{}`; returns the board | 409 `BR-11_SLOT_FULL`, `BR-13_ROBOT_TYPE`, `ROBOTS_NOT_AVAILABLE`. |
+| `GET /plans` | `{ items: [{ id, date, time, by, source, robots, adjust, trips, tasks, late, baseLate, avg, baseAvg, distance, result }] }` | One row per robot that left; `by` is empty when it left by itself. |
 | `GET /trips` | `{ active: tripDto[], finished: [], lowBattery }` | Exists but Backend returns paged domain trips, not this operation screen DTO. |
 
 `planDto` needs the UI aggregates used by `PlanView`: `tasksCount`, `lateCount`, `baseLateCount`, `late`, `baseLate`, `distance`, `baseDistance`, `finish`, `baseFinish`, `duration`, `baseDuration` (seconds), `stopSeconds`, `trips`, `waiting`, `lateRows`, `busy`.

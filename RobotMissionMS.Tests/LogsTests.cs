@@ -68,8 +68,7 @@ public sealed class LogsTests(ApiFixture api) : IAsyncLifetime
     {
         var oper = await api.LoginAsync("Operator1");
         Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Status);
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await api.DispatchAsync();
         Assert.Equal(200, (await oper.PostAsync("/robots/MED-02/charge")).Status);
         var kinds = await api.DbAsync(async db =>
         {

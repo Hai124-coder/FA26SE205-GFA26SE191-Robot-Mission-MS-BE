@@ -14,11 +14,13 @@ public sealed record AiPlanConfig(IReadOnlyDictionary<string, double> PriorityWe
     public double ReserveBattery { get; init; }
 }
 
-/// <summary>Node: the home of the robot. AvailableAt: only for busy robots, when they can take work again.</summary>
+/// <summary>Node: the home of the robot. AvailableAt: when it can leave, null when it can leave now.</summary>
 public sealed record AiPlanRobot(string RobotId, string Type, string Node, double Speed, int Slots, int Battery, DateTime? AvailableAt = null);
 
-/// <summary>Deadline: of the mission, or its due time by age and priority when it has none (PlannerSettings.Due).</summary>
-public sealed record AiPlanTask(string TaskId, string Priority, string RobotType, string Pickup, string Dropoff, int Slots, DateTime? Deadline);
+/// <summary>Deadline: the appointment of the mission, or its due time by age and priority when it has none (PlannerSettings.Due). Earliest: an appointment is
+/// not met before this. RobotId: the robot the Operator chose.</summary>
+public sealed record AiPlanTask(string TaskId, string Priority, string RobotType, string Pickup, string Dropoff, int Slots, DateTime? Deadline, DateTime? Earliest = null,
+    string? RobotId = null);
 
 public sealed record AiPlanReply(IReadOnlyList<AiPlanTrip>? Plans, AiPlanMeta? Meta);
 

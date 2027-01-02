@@ -75,7 +75,7 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
     public async Task A1_grace_runs_out_then_the_cargo_goes_back_to_the_pickup_and_the_robot_charges()
     {
         var (trip, code) = await StartedAsync();
-        var waiting = await AddAsync(); // must not be drafted for a robot that charges
+        var waiting = await AddAsync(); // must not leave with a robot that charges
         Send(trip, "ARRIVED", stop: 2);
         Send(trip, "NOT_RECEIVED", stop: 2, tasks: [code]);
         var alert = await OpenAsync("NOT_RECEIVED");
@@ -101,9 +101,11 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
         Assert.DoesNotContain(await FeedAsync(), text => text == "MED-01 đã về trạm, sẵn sàng");
         var session = await api.DbAsync(db => db.ChargingSessions.SingleAsync(value => value.RobotId == robot.Id));
         Assert.Equal(ChargingSessionStatus.Charging, session.Status);
-        Assert.Equal(204, (await oper.GetAsync("/plans/current")).Status);
+        // It charges: its next trip waits until it is charged.
+        await oper.PostAsync("/dispatch/pause");
+        Assert.DoesNotContain((await api.DispatchAsync()).Trips, next => next.RobotCode == "MED-01" && next.Ready);
 
-        // Back to IDLE at 95 %: the session ends, the robot is free and the waiting mission can be planned for it.
+        // Back to IDLE at 95 %: the session ends, the robot is free and may take the waiting mission.
         Assert.True(await api.ServiceAsync<IChargingSessionService, bool>(service => service.FollowRobotAsync(robot.Id, "IDLE", 95, DateTime.UtcNow)));
         Assert.Equal(RobotState.Available, (await api.DbAsync(db => db.Robots.SingleAsync(value => value.Id == robot.Id))).State);
         Assert.Equal(ChargingSessionStatus.Completed, (await api.DbAsync(db => db.ChargingSessions.SingleAsync(value => value.Id == session.Id))).Status);
@@ -499,7 +501,6 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
     public async Task An_order_back_in_the_queue_leaves_it_when_the_lost_robot_has_delivered_it()
     {
         var (trip, code) = await QueuedAgainAsync();
-        Assert.Equal(200, (await oper.GetAsync("/plans/current")).Status); // drafted for MED-02
 
         Send(trip, "STOP_DONE", stop: 1, by: "SENSOR", tasks: [code], action: "PICKUP");
         Send(trip, "SLOT", slot: 1, occupied: false, taskId: code);
@@ -509,7 +510,7 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal("COMPLETED", (await oper.GetAsync($"/tasks/{code}")).Text("status"));
         Assert.Equal(trip.Id, await api.DbAsync(db => db.Missions.Where(mission => mission.MissionCode == code).Select(mission => mission.TripId).SingleAsync()));
         Assert.Equal(0, (int)(await oper.GetAsync("/tasks/queue")).Body!["stats"]!["waiting"]!);
-        Assert.False(await api.DbAsync(db => db.DispatchPlans.AnyAsync(plan => plan.Status == DispatchPlanStatus.Draft)));
+        Assert.Empty((await api.DispatchAsync()).Trips);
         Assert.Single(await FeedAsync(), $"MED-01 đã giao {code} trong lúc mất kết nối (cảm biến báo ngăn trống), đơn rời hàng chờ");
         Assert.Equal(0, await api.DbAsync(db => db.Alerts.CountAsync(value => value.Status != AlertStatus.Resolved)));
     }
@@ -527,7 +528,7 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
             + "lấy hàng trong robot giao tay (không xuất kho lần 2)", alert.Message);
         var mission = await api.DbAsync(db => db.Missions.AsNoTracking().SingleAsync(value => value.MissionCode == code));
         Assert.Equal((MissionStatus.InProgress, trip.Id, 2), (mission.Status, mission.TripId, mission.SlotNo));
-        Assert.False(await api.DbAsync(db => db.DispatchPlans.AnyAsync(plan => plan.Status == DispatchPlanStatus.Draft)));
+        Assert.Empty((await api.DispatchAsync()).Trips);
         Assert.Equal(2, await CommandCountAsync("CANCEL"));
         await HeardAgainAsync(trip, new RobotCompartmentMessage(2, true, code)); // once more: nothing new
         Assert.Equal((1, 2), (await CountAsync("FAULT", open: true), await CommandCountAsync("CANCEL")));
@@ -546,7 +547,7 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
     public async Task Cargo_left_in_a_robot_that_was_cancelled_while_it_was_offline_is_not_forgotten(string mission)
     {
         var (trip, code) = await QueuedAgainAsync();
-        if (mission.StartsWith("MED-02", StringComparison.Ordinal)) Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        if (mission.StartsWith("MED-02", StringComparison.Ordinal)) await ResumeAsync();
         if (mission == "MED-02 delivered it")
         {
             var second = await api.DbAsync(db => db.Trips.AsNoTracking().Include(value => value.Robot).OrderByDescending(value => value.CreatedAt).FirstAsync());
@@ -571,7 +572,7 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
     public async Task Two_robots_with_the_same_cargo_are_reported_to_the_operator()
     {
         var (trip, code) = await QueuedAgainAsync();
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await ResumeAsync();
         Assert.Equal("MED-02", (await oper.GetAsync($"/tasks/{code}")).Text("robotId"));
 
         for (var i = 0; i < 2; i++) Send(trip, "STOP_DONE", stop: 2, by: "SENSOR", tasks: [code], action: "DELIVER", button: true);
@@ -617,9 +618,17 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
         var alert = await GivenUpAsync(trip, "PICKUP");
         Assert.Equal(200, (await oper.PostAsync($"/incidents/{alert}/actions", new { action = "ACCEPT" })).Status);
         Assert.Equal((TripStatus.Aborted, "RESCHEDULED"), ((await TripAsync(trip.Id)).Status, (await oper.GetAsync($"/tasks/{code}")).Text("status")));
+        // The floor is paused, so the order is still in the queue when MED-01 is heard of again.
+        await oper.PostAsync("/dispatch/pause");
         await ConnectAsync("MED-02", true);
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
+        Assert.Equal("MED-02", (await api.DispatchAsync()).Trips.Single().RobotCode);
         return (trip, code);
+    }
+
+    private async Task ResumeAsync()
+    {
+        Assert.Equal(200, (await oper.PostAsync("/dispatch/resume")).Status);
+        await api.DispatchAsync();
     }
 
     /// <summary>MED-01 reports again, still on the order of this trip, or standing without one.</summary>
@@ -780,11 +789,8 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
         Assert.True(await api.ServiceAsync<IChargingSessionService, bool>(service => service.StartBySelfAsync(robot.Id, DateTime.UtcNow)));
         Assert.False(await api.ServiceAsync<IChargingSessionService, bool>(service => service.StartBySelfAsync(robot.Id, DateTime.UtcNow)));
         await AddAsync();
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        var plan = (await oper.GetAsync("/plans/current")).Body!;
-        var robots = plan["trips"]!.AsArray().Select(item => item!["robotId"]!.ToString()).ToList();
-        Assert.NotEmpty(robots);
-        Assert.DoesNotContain("MED-01", robots);
+        await api.DispatchAsync();
+        Assert.Equal("MED-02", await api.DbAsync(db => db.Trips.Select(trip => trip.Robot.RobotCode).SingleAsync()));
     }
 
     // ---------- Helpers ----------
@@ -803,8 +809,7 @@ public sealed class IncidentDetectionTests(ApiFixture api) : IAsyncLifetime
 
     private async Task<Trip> ReleaseAsync()
     {
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await api.DispatchAsync();
         return await api.DbAsync(db => db.Trips.Include(trip => trip.Missions).OrderByDescending(trip => trip.CreatedAt).FirstAsync());
     }
 

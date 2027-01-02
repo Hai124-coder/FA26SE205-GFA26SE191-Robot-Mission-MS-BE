@@ -26,8 +26,8 @@ public sealed record FrontendReportDay(string Date, string Label, string Dow, bo
     FrontendPlanComparison Plans, double? Completion, double? AvgMin, int Dl, int Late, int IncN, int IncOpen);
 public sealed record FrontendReportTotals(int Tasks, int Deliv, int Bat, int Fb, int Adj, int AdjB, FrontendPlanComparison Plans, double? Completion, double? AvgMin,
     int Dl, int Late, double? Ontime, double? FbRate, double? AdjRate, int IncN, int IncOpen);
-/// <summary>The plans against the same missions one after the other (base…): seconds until the last robot is back, weighted late minutes, metres.</summary>
-public sealed record FrontendPlanComparison(int Duration, int BaseDuration, double? Saving, double Late, double BaseLate, double Distance, double BaseDistance);
+/// <summary>The choices against first come, first served (base…): average seconds until the delivery and weighted late minutes, per trip. N: trips with these numbers.</summary>
+public sealed record FrontendPlanComparison(int N, double Avg, double BaseAvg, double? Saving, double Late, double BaseLate);
 public sealed record FrontendLateCause(string Key, string Label, string Hint, int Count);
 public sealed record FrontendLateDepartment(string Code, string Label, int N, int Late, double? Rate, string Cause, string CauseLabel);
 public sealed record FrontendIncidentReport(int Op, int Auto, double? AvgOp, double? MaxOp, IReadOnlyList<FrontendOperatorIncidents> ByOperator,
@@ -55,9 +55,8 @@ public static class FrontendReportMapper
     public static readonly IReadOnlyDictionary<string, (string Label, string Hint)> LateCauses = new Dictionary<string, (string, string)>
     {
         ["INCIDENT"] = ("Sự cố robot", "chuyến bị gián đoạn bởi sự cố"),
-        ["WAIT_ROBOT"] = ("Chờ robot rảnh", "không có robot đúng loại rảnh để vào kế hoạch"),
-        ["WAIT_PLAN"] = ("Chờ phát lệnh", "từ lúc nhập đến lúc phát lệnh lâu hơn thời gian giao"),
-        ["TRANSIT"] = ("Đường giao dài, nhiều điểm dừng", "đã phát lệnh kịp nhưng chuyến chạy lâu")
+        ["WAIT_ROBOT"] = ("Chờ robot", "nằm ở hàng chờ lâu hơn thời gian giao"),
+        ["TRANSIT"] = ("Đường giao dài, nhiều điểm dừng", "robot đi kịp nhưng chuyến chạy lâu")
     };
 
     public static string TypeColor(string type) => type switch
@@ -107,7 +106,7 @@ public static class FrontendReportMapper
     }
 
     private static FrontendPlanComparison ToFrontend(this PlanComparison plans) =>
-        new(plans.Seconds, plans.BaselineSeconds, plans.TimeSaving, plans.Late, plans.BaselineLate, plans.Distance, plans.BaselineDistance);
+        new(plans.Count, plans.AverageSeconds, plans.FirstComeSeconds, plans.TimeSaving, Math.Round(plans.Late, 1), Math.Round(plans.FirstComeLate, 1));
 
     public static FrontendPerformance ToFrontend(this RobotPerformanceReport report, string? floor) => new(floor ?? "all",
         report.Robots.Select(robot => new FrontendRobotPerformance(robot.Code, robot.Type, robot.TypeName, robot.Floor, robot.Score, robot.Done, robot.ByHuman, robot.Failed,
@@ -150,14 +149,13 @@ public static class FrontendReportMapper
         [
             ["Từ ngày", report.From.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)], ["Đến ngày", report.To.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)],
             ["Tầng", floor ?? "Tất cả"], ["Xuất lúc", VietnamTime.Local(now).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture)], [],
-            ["Tổng nhiệm vụ", totals.Tasks], ["Nhiệm vụ giao hàng", totals.Deliveries], ["Hoàn thành", Percent(totals.Completion)], ["Giao đúng hạn", Percent(totals.OnTime)],
-            ["Thời gian giao TB (phút)", Round(totals.AverageMinutes)], [],
-            ["1. Điều phối (dự kiến lúc phát lệnh, so với xếp tuần tự cùng số đơn)"], ["Thời gian chạy (phút)", Minutes(totals.Plans.Seconds)],
-            ["Thời gian nếu xếp tuần tự (phút)", Minutes(totals.Plans.BaselineSeconds)], ["Xong sớm hơn (%)", Percent(totals.Plans.TimeSaving)],
-            ["Phút trễ, nhân ưu tiên", totals.Plans.Late], ["Phút trễ nếu xếp tuần tự", totals.Plans.BaselineLate],
-            ["Quãng đường (m)", totals.Plans.Distance], ["Quãng đường nếu xếp tuần tự (m)", totals.Plans.BaselineDistance],
-            ["Số lô", totals.Batches], ["Lô dùng thuật toán dự phòng", totals.Fallback], ["Lô phải chỉnh tay", totals.AdjustedBatches], ["Số lần chỉnh tay", totals.Adjustments], [],
-            ["2. Giao trễ"], ["Đơn có hạn đã giao", totals.DeadlineCount], ["Đơn giao trễ", totals.LateCount],
+            ["Tổng nhiệm vụ", totals.Tasks], ["Nhiệm vụ giao hàng", totals.Deliveries], ["Hoàn thành", Percent(totals.Completion)], ["Tới đúng giờ hẹn", Percent(totals.OnTime)],
+            ["Thời gian giao TB trừ đơn hẹn giờ (phút)", Round(totals.AverageMinutes)], [],
+            ["1. Điều phối (dự kiến lúc robot đi, so với ai đặt trước đi trước, cùng hàng chờ)"], ["Giao trung bình sau (phút)", Minutes(totals.Plans.AverageSeconds)],
+            ["Nếu ai đặt trước đi trước (phút)", Minutes(totals.Plans.FirstComeSeconds)], ["Nhanh hơn (%)", Percent(totals.Plans.TimeSaving)],
+            ["Phút trễ mỗi lượt, nhân ưu tiên", Math.Round(totals.Plans.Late, 1)], ["Phút trễ mỗi lượt nếu ai đặt trước đi trước", Math.Round(totals.Plans.FirstComeLate, 1)],
+            ["Số lượt robot đi", totals.Batches], ["Lượt xếp bằng cách dự phòng", totals.Fallback], ["Lượt có người chọn robot", totals.AdjustedBatches], ["Số đơn người chọn robot", totals.Adjustments], [],
+            ["2. Giao trễ"], ["Đơn có giờ hẹn đã giao", totals.DeadlineCount], ["Đơn giao trễ", totals.LateCount],
             ["Nguyên nhân chính", top.Value > 0 ? LateCauses[top.Key].Label : "—"], ["Khoa trễ nhiều nhất", department is null ? "—" : DepartmentLabel(department)],
             .. report.Causes.OrderByDescending(cause => cause.Value).Select(cause => new object?[] { "Trễ vì: " + LateCauses[cause.Key].Label, cause.Value }), [],
             ["3. Xử lý sự cố"], ["Sự cố", totals.Incidents], ["Đang mở", totals.IncidentsOpen], ["Do Operator xử lý", report.Incidents.ByOperator],
@@ -192,17 +190,17 @@ public static class FrontendReportMapper
 
     private static readonly object?[] DayHeader =
     [
-        "Ngày", "Thứ", "Nhiệm vụ", "Giao hàng", "Hoàn thành (%)", "Thời gian giao TB (phút)", "Đơn có hạn đã giao", "Đơn giao trễ", "Đúng hạn (%)", "Số lô",
-        "Lô dự phòng", "Số lần chỉnh tay", "Lô chỉnh tay", "Thời gian chạy (phút)", "Thời gian nếu xếp tuần tự (phút)", "Xong sớm hơn (%)", "Phút trễ dự kiến",
-        "Phút trễ nếu xếp tuần tự", "Quãng đường (m)", "Quãng đường nếu xếp tuần tự (m)", "Sự cố", "Sự cố đang mở"
+        "Ngày", "Thứ", "Nhiệm vụ", "Giao hàng", "Hoàn thành (%)", "Thời gian giao TB trừ đơn hẹn giờ (phút)", "Đơn có giờ hẹn đã giao", "Đơn giao trễ", "Đúng hẹn (%)", "Số lượt robot đi",
+        "Lượt dự phòng", "Số đơn người chọn robot", "Lượt có người chọn robot", "Giao TB dự kiến (phút)", "Nếu ai đặt trước đi trước (phút)", "Nhanh hơn (%)", "Phút trễ dự kiến mỗi lượt",
+        "Phút trễ mỗi lượt nếu ai đặt trước đi trước", "Sự cố", "Sự cố đang mở"
     ];
 
     private static IEnumerable<object?[]> DayRows(OperationsReport report) => report.Days.Select(day => new object?[]
     {
         day.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture), DayNames[(int)day.Date.DayOfWeek], day.Tasks, day.Deliveries, Percent(day.Completion),
         Round(day.AverageMinutes), day.DeadlineCount, day.LateCount, Percent(day.DeadlineCount == 0 ? null : 1 - (double)day.LateCount / day.DeadlineCount), day.Batches,
-        day.Fallback, day.Adjustments, day.AdjustedBatches, Minutes(day.Plans.Seconds), Minutes(day.Plans.BaselineSeconds), Percent(day.Plans.TimeSaving), day.Plans.Late,
-        day.Plans.BaselineLate, day.Plans.Distance, day.Plans.BaselineDistance, day.Incidents, day.IncidentsOpen
+        day.Fallback, day.Adjustments, day.AdjustedBatches, Minutes(day.Plans.AverageSeconds), Minutes(day.Plans.FirstComeSeconds), Percent(day.Plans.TimeSaving), Math.Round(day.Plans.Late, 1),
+        Math.Round(day.Plans.FirstComeLate, 1), day.Incidents, day.IncidentsOpen
     });
 
     private static void Table(IXLWorksheet sheet, IEnumerable<object?[]> rows)
@@ -224,7 +222,7 @@ public static class FrontendReportMapper
     };
 
     private static double? Percent(double? ratio) => ratio is { } value ? Math.Round(value * 100, 1) : null;
-    private static double Minutes(int seconds) => Math.Round(seconds / 60.0, 1);
+    private static double Minutes(double seconds) => Math.Round(seconds / 60.0, 1);
     private static double? Round(double? value) => value is { } number ? Math.Round(number, 1) : null;
     private static string Label(DateOnly date) => date.ToString("dd'/'MM", CultureInfo.InvariantCulture);
 

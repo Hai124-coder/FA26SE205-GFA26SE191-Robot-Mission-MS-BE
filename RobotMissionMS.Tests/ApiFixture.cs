@@ -116,7 +116,15 @@ public sealed class ApiFixture : IAsyncLifetime
         });
         await AddUserAsync("Admin12345", "ADMIN", isFixed: true);
         await DbAsync(db => new ReferenceDataSeeder(db, Password).RunAsync());
+        // A free robot leaves at once, unless a test is about the moment it waits for more orders.
+        await SettingAsync("Scheduler.GatherSeconds", "0");
     }
+
+    public Task SettingAsync(string key, string value) =>
+        DbAsync(db => db.SystemSettings.Where(setting => setting.Key == key).ExecuteUpdateAsync(set => set.SetProperty(setting => setting.Value, value)));
+
+    /// <summary>One look of the dispatch worker at a floor: the robots that are ready leave with what was chosen for them.</summary>
+    public Task<DispatchPreview> DispatchAsync(string floor = "F2") => ServiceAsync<IDispatchService, DispatchPreview>(service => service.RunAsync(floor));
 
     /// <summary>Removes every mission, request, import, plan, trip, schedule and charging session, makes the seeded robots ready to work and turns the AI off.</summary>
     public async Task ClearOperationsAsync()
@@ -124,8 +132,10 @@ public sealed class ApiFixture : IAsyncLifetime
         Clock.Offset = TimeSpan.Zero;
         Ai.Reset();
         Stall.Reset();
+        Services.GetRequiredService<DispatchBoard>().Clear();
         await DbAsync(async db =>
         {
+            await db.Zones.ExecuteUpdateAsync(set => set.SetProperty(zone => zone.DispatchPausedAt, (DateTime?)null).SetProperty(zone => zone.DispatchPausedByUserId, (Guid?)null));
             await db.Database.ExecuteSqlRawAsync("""
                 TRUNCATE public."Missions", public."Requests", public."Batches", public."BatchRows", public."HospitalFiles", public."DispatchPlans",
                     public."Trips", public."Alerts", public."ActivityLogs", public."RobotCommandOutbox", public."ChargingSessions",

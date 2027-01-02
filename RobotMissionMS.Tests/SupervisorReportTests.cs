@@ -55,12 +55,12 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_dashboard_counts_the_day_with_one_minute_of_grace()
+    public async Task The_dashboard_counts_the_day_with_five_minutes_of_grace()
     {
         await MissionAsync(At(11, 0), MissionStatus.Completed, At(11, 50), At(11, 50).AddSeconds(-30));
         await MissionAsync(At(11, 0), MissionStatus.Completed, At(11, 55), At(11, 48));
-        var overdue = await MissionAsync(At(11, 0), MissionStatus.Pending, deadline: now.AddMinutes(-2));
-        await MissionAsync(At(11, 0), MissionStatus.Pending, deadline: now.AddSeconds(-30));
+        var overdue = await MissionAsync(At(11, 0), MissionStatus.Pending, deadline: now.AddMinutes(-6));
+        await MissionAsync(At(11, 0), MissionStatus.Pending, deadline: now.AddMinutes(-4));
         await MissionAsync(day.AddHours(-2), MissionStatus.Cancelled);
         var yesterday = await MissionAsync(day.AddHours(-3), MissionStatus.Rescheduled);
         var incident = await AlertAsync("DISCONNECTED", now.AddMinutes(-3), robot: "MED-01");
@@ -83,6 +83,15 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_chart_of_the_day_starts_earlier_when_something_was_delivered_at_night()
+    {
+        await MissionAsync(At(2, 0), MissionStatus.Completed, At(2, 10));
+        var hours = (await supervisor.GetAsync("/dashboard/overview")).Body!["byHour"]!.AsArray();
+        Assert.Equal(Enumerable.Range(2, 11), hours.Select(row => (int)row!["h"]!));
+        Assert.Equal(1, (int)hours[0]!["v"]![0]!);
+    }
+
+    [Fact]
     public async Task The_report_groups_days_of_vietnam_and_names_one_cause_for_each_late_delivery()
     {
         var yesterday = DateOnly.FromDateTime(VietnamTime.Local(day.AddDays(-1)).DateTime);
@@ -90,14 +99,13 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
         await MissionAsync(day.AddMinutes(-30), MissionStatus.Completed, day.AddMinutes(-10));
         var deadline = At(10, 0);
         var incident = await MissionAsync(At(9, 0), MissionStatus.Completed, At(11, 0), deadline);
-        var waitedRobot = await MissionAsync(At(9, 0), MissionStatus.Completed, At(11, 0), deadline);
         await MissionAsync(At(9, 0), MissionStatus.Completed, At(11, 0), deadline, released: At(10, 50));
         await MissionAsync(At(9, 0), MissionStatus.Completed, At(11, 0), deadline, released: At(9, 5));
         await MissionAsync(At(9, 0), MissionStatus.DeliveryFailed, deadline: deadline);
         await PlanAsync(DispatchPlanStatus.Released, DispatchPlanSource.Ai, At(9, 5), 2, 300, 400, change: plan =>
-            (plan.EstimatedDurationSec, plan.BaselineDurationSec, plan.LateMinutes, plan.BaselineLateMinutes) = (600, 750, 1.5m, 4m));
+            (plan.AverageDeliverySec, plan.BaselineAverageDeliverySec, plan.LateMinutes, plan.BaselineLateMinutes) = (600, 750, 1.5m, 4m));
         await PlanAsync(DispatchPlanStatus.Released, DispatchPlanSource.Fallback, At(10, 50), 0, 100, null);
-        await PlanAsync(DispatchPlanStatus.Discarded, DispatchPlanSource.Ai, At(9, 1), 0, 50, 50, waitedRobot);
+        await PlanAsync(DispatchPlanStatus.Discarded, DispatchPlanSource.Ai, At(9, 1), 0, 50, 50);
         var account = await api.DbAsync(db => db.Users.AsNoTracking().SingleAsync(user => user.Username == "Operator1"));
         (var operatorId, operatorName) = (account.Id, account.FullName);
         await api.DbAsync(db => db.Users.Where(user => user.Id == operatorId).ExecuteUpdateAsync(set => set.SetProperty(user => user.FullName, "=Trần Mai")));
@@ -109,20 +117,22 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(200, reply.Status);
         var report = reply.Body!;
         var days = report["days"]!.AsArray();
-        Assert.Equal([(yesterday.ToString("dd'/'MM"), false, 1), (today.ToString("dd'/'MM"), true, 5)],
+        Assert.Equal([(yesterday.ToString("dd'/'MM"), false, 1), (today.ToString("dd'/'MM"), true, 4)],
             days.Select(item => (item!["label"]!.ToString(), (bool)item["today"]!, (int)item["tasks"]!)));
         var current = days[1]!;
-        Assert.Equal((2, 1, 2, 1, 0.8, 4, 4, 3, 1), ((int)current["bat"]!, (int)current["fb"]!, (int)current["adj"]!, (int)current["adjB"]!,
+        Assert.Equal((2, 1, 2, 1, 0.75, 3, 3, 3, 1), ((int)current["bat"]!, (int)current["fb"]!, (int)current["adj"]!, (int)current["adjB"]!,
             (double)current["completion"]!, (int)current["dl"]!, (int)current["late"]!, (int)current["incN"]!, (int)current["incOpen"]!));
-        // The second plan has no times: it counts for the metres only.
-        Assert.Equal("""{"duration":600,"baseDuration":750,"saving":0.2,"late":1.5,"baseLate":4,"distance":400,"baseDistance":500}""", Rounded(current["plans"]!));
+        // The second plan was stored without the average: it is left out of the comparison.
+        Assert.Equal("""{"n":1,"avg":600,"baseAvg":750,"saving":0.2,"late":1.5,"baseLate":4}""", Rounded(current["plans"]!));
         Assert.Equal(Rounded(current["plans"]!), Rounded(report["totals"]!["plans"]!));
-        Assert.Equal(120, (double)current["avgMin"]!, 3);
+        // Every delivery of today has an appointment: only the one of yesterday, 20 minutes after its request, tells the speed
+        Assert.Null(current["avgMin"]);
+        Assert.Equal((20.0, 20.0), ((double)days[0]!["avgMin"]!, (double)report["totals"]!["avgMin"]!));
         Assert.Equal(0, (int)report["sampleDays"]!);
-        Assert.Equal(["INCIDENT", "WAIT_ROBOT", "WAIT_PLAN", "TRANSIT"], report["causes"]!.AsArray().Select(cause => cause!["key"]!.ToString()));
+        Assert.Equal(["INCIDENT", "WAIT_ROBOT", "TRANSIT"], report["causes"]!.AsArray().Select(cause => cause!["key"]!.ToString()));
         Assert.All(report["causes"]!.AsArray(), cause => Assert.Equal(1, (int)cause!["count"]!));
         var department = Assert.Single(report["departments"]!.AsArray())!;
-        Assert.Equal((5, 4, "Sự cố robot"), ((int)department["n"]!, (int)department["late"]!, department["causeLabel"]!.ToString()));
+        Assert.Equal((4, 3, "Sự cố robot"), ((int)department["n"]!, (int)department["late"]!, department["causeLabel"]!.ToString()));
         Assert.EndsWith("(F2)", department["label"]!.ToString());
         var incidents = report["incidents"]!;
         Assert.Equal((1, 1, 120.0), ((int)incidents["op"]!, (int)incidents["auto"]!, (double)incidents["avgOp"]!));
@@ -144,8 +154,8 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
         Assert.DoesNotContain("\n", text.Replace("\r\n", string.Empty));
         Assert.Equal(3, lines.Length);
         Assert.StartsWith("\"Ngày\",\"Thứ\",\"Nhiệm vụ\"", lines[0]);
-        Assert.All(lines, line => Assert.Equal(22, line.Split(',').Length));
-        Assert.Contains(",10,12.5,20,1.5,4,400,500,", lines[2]);
+        Assert.All(lines, line => Assert.Equal(20, line.Split(',').Length));
+        Assert.Contains(",10,12.5,20,1.5,4,", lines[2]);
         Assert.StartsWith($"\"{today:dd'/'MM'/'yyyy}\",", lines[2]);
 
         using var book = new XLWorkbook(new MemoryStream(await supervisor.DownloadAsync($"/reports/operations/export?{query}&format=xlsx")));
@@ -153,7 +163,7 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(("Ngày", 3), (book.Worksheet("Theo ngày").Cell(1, 1).GetString(), book.Worksheet("Theo ngày").LastRowUsed()!.RowNumber()));
         var cell = book.Worksheet("Sự cố theo Operator").Cell(2, 1);
         Assert.Equal(("=Trần Mai", false), (cell.GetString(), cell.HasFormula));
-        Assert.Equal(4.0, book.Worksheet("Giao trễ theo khoa").Cell(2, 3).GetDouble());
+        Assert.Equal(3.0, book.Worksheet("Giao trễ theo khoa").Cell(2, 3).GetDouble());
         (await supervisor.GetAsync($"/reports/operations/export?{query}&format=pdf")).IsProblem(400, "REPORT_FORMAT_INVALID", "Chỉ xuất được báo cáo dạng .csv hoặc .xlsx");
     }
 
@@ -220,22 +230,22 @@ public sealed class SupervisorReportTests(ApiFixture api) : IAsyncLifetime
     [Fact]
     public async Task A_released_plan_opens_by_its_code_with_the_missions_it_sent()
     {
-        var created = await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "HIGH" });
+        var created = await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "URGENT", note = "BS trực yêu cầu" });
         var code = created.Body!["tasks"]![0]!["id"]!.ToString();
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        var batch = (await oper.PostAsync("/plans/current/release")).Body!["batch"]!["id"]!.ToString();
+        await api.DispatchAsync();
+        var batch = (await oper.GetAsync("/plans")).Body!["items"]![0]!["id"]!.ToString();
 
         var reply = await supervisor.GetAsync($"/plans/{batch}");
         Assert.Equal(200, reply.Status);
         Assert.Equal((batch, VietnamTime.Local(DateTime.UtcNow).ToString("dd'/'MM")), (reply.Body!["batch"]!["id"]!.ToString(), reply.Body["batch"]!["date"]!.ToString()));
         var task = Assert.Single(reply.Body["tasks"]!.AsArray())!;
-        Assert.Equal((code, "HIGH", "MED-01", "Đã giao robot", "accent"), (task["id"]!.ToString(), task["priority"]!.ToString(), task["robotId"]!.ToString(),
+        Assert.Equal((code, "URGENT", "MED-01", "Đã giao robot", "accent"), (task["id"]!.ToString(), task["priority"]!.ToString(), task["robotId"]!.ToString(),
             task["chips"]![0]!["text"]!.ToString(), task["chips"]![0]!["tone"]!.ToString()));
         Assert.False(string.IsNullOrEmpty(task["destName"]!.ToString()));
         Assert.DoesNotMatch("[0-9a-f]{8}-[0-9a-f]{4}-", reply.Body.ToJsonString());
         Assert.Equal(200, (await oper.GetAsync($"/plans/{batch}")).Status);
         (await otherFloor.GetAsync($"/plans/{batch}")).IsProblem(403, "FLOOR_FORBIDDEN");
-        (await supervisor.GetAsync("/plans/L-999999")).IsProblem(404, "NOT_FOUND", "Không có lô điều phối này");
+        (await supervisor.GetAsync("/plans/L-999999")).IsProblem(404, "NOT_FOUND", "Không có lượt điều phối này");
         Assert.Equal(batch, (await supervisor.GetAsync("/plans")).Body!["items"]![0]!["id"]!.ToString());
     }
 

@@ -13,7 +13,7 @@ Frontend chỉ nhận dữ liệu từ backend qua SignalR; không kết nối t
 ## 2. Quy tắc chung
 
 - Mọi topic dùng mã robot (`robotCode`) như `MED-01`, không dùng khóa GUID.
-- Backend phát lệnh QoS 1. Controller phải xử lý lệnh lặp an toàn.
+- Backend gửi lệnh QoS 1. Controller phải xử lý lệnh lặp an toàn.
 - Callback MQTT trong controller chỉ kiểm tra và xếp hàng thông điệp. Mọi gọi
   API của Webots, gồm điều khiển motor, chạy trong simulation loop.
 - Thời gian là ISO-8601 UTC. JSON dùng tên trường camelCase.
@@ -91,7 +91,7 @@ bản ghi này tới `rmms/v1/{robotCode}/order`. `commandId` là Id dòng outbo
 Điểm giao luôn gửi là `DELIVER` (trong database là `DROP`). `DROP` là tên cũ: robot nhận lệnh có `DROP` vẫn hiểu là điểm giao,
 backend nhận `STOP_DONE` có `action: DROP` vẫn xử lý được vì lấy loại điểm dừng từ database theo `stopSeq`.
 
-`orderId` là `TripCode` (`CH-100`…, script 025), không phải GUID của Trip. `issuedAt` (giờ phát lệnh) và `expectedKg` (kg của ngăn,
+`orderId` là `TripCode` (`CH-100`…, script 025), không phải GUID của Trip. `issuedAt` (giờ gửi lệnh) và `expectedKg` (kg của ngăn,
 theo mock) là trường thêm ở phiên 5c; robot không bắt buộc đọc. Chuyến định kỳ (gom rác, lau) gửi cùng dạng, mọi điểm là `ROUTE_POINT`,
 `compartments` rỗng. `nodeId` là `MapNodeCode`
 của điểm đến. `taskIds` và `taskId` dùng `MissionCode`, theo payload backend
@@ -100,14 +100,14 @@ bản đồ Webots phù hợp với bản đồ đã phát hành.
 
 `path` và `returnPath` (v1.0, phiên 7a; dựng ở `Business/Features/Plans/Services/RobotPaths`): đường ngắn nhất trên bản đồ đã phát
 hành (`MapRoutes`), bỏ các cạnh `IsBlocked`, từ trạm nhà qua các điểm dừng (`stopSeq`) và từ điểm cuối về trạm nhà; toạ độ theo mét,
-làm tròn 2 chữ số. Có ở phát lệnh kế hoạch, chuyến định kỳ, giao lại B1 và lệnh `RETURN` (`addStop` kèm `path`/`returnPath` từ điểm
-dừng cuối). Phát kế hoạch hoặc chuyến định kỳ có điểm không tới được (cạnh đang khoá) bị từ chối `MAP_NO_ROUTE`; B1 và `RETURN` khi đó
-gửi không có `path`, robot tự tìm đường. Tầng đang bảo trì không lập kế hoạch và không phát chuyến mới (`FLOOR_MAINTENANCE`, lịch định kỳ lỗi
+làm tròn 2 chữ số. Có ở chuyến giao hàng, chuyến định kỳ, giao lại B1 và lệnh `RETURN` (`addStop` kèm `path`/`returnPath` từ điểm
+dừng cuối). Chuyến có điểm không tới được (cạnh đang khoá) thì không gửi: đơn ở lại hàng chờ, bấm Cho đi thì `MAP_NO_ROUTE`; B1 và `RETURN` khi đó
+gửi không có `path`, robot tự tìm đường. Tầng đang bảo trì không có chuyến mới (`FLOOR_MAINTENANCE`, lịch định kỳ lỗi
 `FLOOR_MAINTENANCE`). Bản đồ phát hành mới không được dời điểm đang có quá 0,05 m hay đổi kích thước tầng (`MAP_WORLD_MISMATCH`), nên
 toạ độ trong `path` luôn khớp world Webots. Tầng đã có bản đồ thì chỉ phát hành bản mới khi đang bảo trì và không còn chuyến chạy
 (`MAP_NEEDS_MAINTENANCE`), nên không có chuyến nào đang chạy theo bản đồ vừa bị thay.
 
-Số giây ở điểm dừng (v0.8, dựng ở `Business/Features/Robots/Services/RobotOrderStops`, dùng chung cho phát lệnh và giao lại B1):
+Số giây ở điểm dừng (v0.8, dựng ở `Business/Features/Robots/Services/RobotOrderStops`, dùng chung cho chuyến mới và giao lại B1):
 `PICKUP` có `timeoutSec` = setting `Pickup.LoadingSeconds`, không có `graceSec` (hết giờ thì robot chờ Operator, A5); `DELIVER` có
 `timeoutSec` = `WaitTimeoutSec` lớn nhất của loại nhiệm vụ ở điểm (không gửi khi bằng 0), `graceSec` = 120 (A1_GRACE), `departSec` =
 `DepartDelaySec` lớn nhất hoặc 15 (A2). **Robot đếm các mốc này và là chuẩn**; backend chỉ phản ứng theo event (bảng ở `contracts/mqtt.md` 1d).
@@ -243,7 +243,7 @@ Kết quả chạy thử: `capstone-project/docs/06-hien-trang-tich-hop.md` mụ
 | Tạo sự cố từ event, B5, BROKER_DOWN, điểm RETURN, theo robot tự sạc | Có (phiên 6b) |
 | `timeoutSec`, `graceSec`, `departSec` trong `order` | Có (phiên 6b) |
 | `path`, `returnPath` trong `order` và `RETURN` | Có (phiên 7a); `SKIP` vẫn để robot tự tìm đường |
-| Chạy chuyến thật từ phát lệnh tới hoàn thành | Có (phiên 5c) |
+| Chạy chuyến thật từ lúc nhận lệnh tới hoàn thành | Có (phiên 5c) |
 | Dùng `COMMAND_DONE` để đánh dấu outbox đã giao, gửi lại khi quá hạn | Có (phiên 6c, script 026) |
 
 Một chuyến được xem là hoàn

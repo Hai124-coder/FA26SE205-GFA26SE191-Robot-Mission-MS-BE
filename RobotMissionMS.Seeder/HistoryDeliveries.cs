@@ -44,7 +44,7 @@ public sealed partial class HistoryDataSeeder
         var rows = new List<Row>();
         // Two stories need lines of equal weight, so nothing that is always urgent.
         var equal = story is { Kind: HistoryStory.TooManySupplies or HistoryStory.TightDeadline };
-        foreach (var (prefix, count) in new[] { ("TH-", medicines), ("XN-", specimens), ("VT-", supplies) })
+        foreach (var (prefix, count) in new[] { ("TH-", medicines + (story is { Kind: HistoryStory.TightDeadline } ? 1 : 0)), ("XN-", specimens), ("VT-", supplies) })
             for (var i = 0; i < count; i++)
             {
                 // Different items, and different departments as long as there are any left.
@@ -54,19 +54,22 @@ public sealed partial class HistoryDataSeeder
                 var served = rows.Where(row => row.Item.Code.StartsWith(prefix, StringComparison.Ordinal)).Select(row => row.Department.Code[3..]).ToHashSet();
                 var free = demand.Departments.Where(code => !served.Contains(code)).ToArray();
                 var department = (free.Length > 0 ? free : demand.Departments)[random.Next(free.Length > 0 ? free.Length : demand.Departments.Length)];
-                var other = random.NextDouble() < 0.12 && demand.Priority != MissionPriority.Urgent;
-                var priority = equal ? MissionPriority.Normal : !other ? demand.Priority : demand.Priority == MissionPriority.Normal ? MissionPriority.High : MissionPriority.Normal;
+                // Now and then somebody in charge asks for something usual at once.
+                var asked = !equal && demand.Priority != MissionPriority.Urgent && random.NextDouble() < 0.04;
+                var priority = asked ? MissionPriority.Urgent : demand.Priority;
+                var notes = asked ? HistoryCatalog.UrgentReasons : demand.Notes;
                 var item = items[demand.Item];
                 var quantity = demand.Min + demand.Step * random.Next((demand.Max - demand.Min) / demand.Step + 1);
                 // A story needs one compartment per line, otherwise the first trip is full too early.
-                rows.Add(new Row(places[$"{wave.Floor}-{department}"], item, story is null ? quantity : Math.Min(quantity, item.MaxQtyPerSlot), priority, null, demand.Notes[random.Next(demand.Notes.Length)]));
+                rows.Add(new Row(places[$"{wave.Floor}-{department}"], item, story is null ? quantity : Math.Min(quantity, item.MaxQtyPerSlot), priority, null, notes[random.Next(notes.Length)]));
             }
         return rows;
     }
 
     /// <summary>
-    /// Almost half of the lines have a deadline, with room to spare. A story of a late delivery gets the deadline that is missed: all lines
-    /// of its robot, or one marked line. People write 14:10 and not 14:08, so such a wave starts a few minutes later.
+    /// Almost half of the lines have an appointment later on. A story of a late delivery gets the appointment that is missed: all lines
+    /// of its robot, or one marked line. People write 14:10 and not 14:08, so such a wave starts a few minutes later. Up to five minutes after the
+    /// appointment is still in time.
     /// </summary>
     private (List<Row> Rows, DateTime At) WithDeadlines(Random random, string floor, List<Row> rows, DateTime at, HistoryCatalog.Story? story)
     {
@@ -75,26 +78,20 @@ public sealed partial class HistoryDataSeeder
         DateTime? target = story?.Kind switch
         {
             // Enough time for the first trip, not for the line that waits for the second one.
-            HistoryStory.TooManySupplies => LastDrop(floor, mine, at).AddSeconds(90),
-            HistoryStory.TightDeadline => LastDrop(floor, mine, at).AddSeconds(-165),
-            HistoryStory.BrokenLate => LastDrop(floor, mine, at).AddSeconds(150),
-            HistoryStory.LateRelease => at.AddSeconds(750),
+            HistoryStory.TooManySupplies => LastDrop(floor, mine, at).AddSeconds(-150),
+            HistoryStory.TightDeadline => at.AddSeconds(60),
+            HistoryStory.BrokenLate => LastDrop(floor, mine, at).AddSeconds(-330),
+            HistoryStory.PausedLong => at.AddSeconds(480),
             _ => null
         };
         if (target is { } missed)
         {
             var deadline = Minute(missed, 5);
-            var one = story!.Kind is HistoryStory.BrokenLate or HistoryStory.LateRelease;
+            var one = story!.Kind is HistoryStory.BrokenLate or HistoryStory.PausedLong;
             return (rows.Select(row => !(one ? row == mine[0] : mine.Contains(row)) ? row
-                : row with { Deadline = deadline, Priority = story.Kind == HistoryStory.LateRelease ? MissionPriority.High : row.Priority, Marked = one }).ToList(), at + (deadline - missed));
+                : row with { Deadline = deadline, Priority = MissionPriority.Normal, Marked = one }).ToList(), at + (deadline - missed));
         }
-        return (rows.Select(row => random.NextDouble() >= 0.48 ? row : row with
-        {
-            Deadline = row.Priority switch
-            {
-                MissionPriority.Urgent => Minute(at.AddMinutes(random.Next(30, 45)), 5), MissionPriority.High => Minute(at.AddMinutes(random.Next(50, 95)), 15), _ => Minute(at.AddMinutes(random.Next(80, 175)), 30)
-            }
-        }).ToList(), at);
+        return (rows.Select(row => row.Priority == MissionPriority.Urgent || random.NextDouble() >= 0.48 ? row : row with { Deadline = Minute(at.AddMinutes(random.Next(35, 100)), 15) }).ToList(), at);
     }
 
     /// <summary>When the planner expects the last of these lines in its first trips.</summary>
@@ -138,7 +135,7 @@ public sealed partial class HistoryDataSeeder
             SizeBytes = content.Length, ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", RowCount = sheet.Count, ReceivedAt = received };
         db.Add(file);
         var batch = new Batch { Id = Guid.NewGuid(), BatchCode = Code("NH"), ZoneId = zone.Id, FileName = name, HospitalFileId = file.Id, TotalRows = sheet.Count, AcceptedRows = rows.Count,
-            RejectedRows = sheet.Count - rows.Count, GeneratedMissions = rows.Sum(row => row.Parts.Count), Source = BatchSource.Import, Status = BatchStatus.Committed, TemplateVersion = "RMMS-YC v3",
+            RejectedRows = sheet.Count - rows.Count, GeneratedMissions = rows.Sum(row => row.Parts.Count), Source = BatchSource.Import, Status = BatchStatus.Committed, TemplateVersion = "RMMS-YC v4",
             CreatedByUserId = by.Id, CommittedByUserId = by.Id, CreatedAt = at.AddSeconds(-random.Next(20, 50)), UpdatedAt = at, CommittedAt = at };
         db.Add(batch);
         imported.Add((file, batch));
@@ -177,7 +174,7 @@ public sealed partial class HistoryDataSeeder
             0 => (Code("YC"), wave.Floor + "-WARD-Z", "TH-PARA", 10, null, "Gõ sai mã khoa", RequestRowError.DepartmentNotFound, $"Không có khoa “{wave.Floor}-WARD-Z” trên bản đồ (C1)"),
             1 => (Code("YC"), here, "MAY-THO", 1, null, "Máy thở (thiết bị lớn)", RequestRowError.ItemNotFound, "“MAY-THO” không có trong danh mục hàng robot chở: không tạo nhiệm vụ, kho cho người vận chuyển (C3)"),
             2 => (Code("YC"), here, "VT-GAC", 0, null, "", RequestRowError.QuantityInvalid, "Số lượng phải là số nguyên lớn hơn 0 (C1)"),
-            3 => (Code("YC"), here, "TH-PARA", 10, past, "Phiếu gửi muộn", RequestRowError.DeadlinePassed, $"Hạn giao {past} đã qua (C1)"),
+            3 => (Code("YC"), here, "TH-PARA", 10, past, "Phiếu gửi muộn", RequestRowError.DeadlinePassed, $"Giờ hẹn {past} đã qua (C1)"),
             _ => (Code("YC"), there, "TH-PARA", 20, null, "", RequestRowError.OtherFloor, $"{places[there].Name} thuộc Tầng {there[1]}: Operator tầng {there[1]} nhập dòng này")
         };
     }
@@ -220,110 +217,134 @@ public sealed partial class HistoryDataSeeder
         return missions;
     }
 
-    // ---------- Plans ----------
+    // ---------- Dispatch ----------
 
-    /// <summary>Plans and trips until every mission of the wave is closed.</summary>
+    /// <summary>Robots take the missions of the wave by themselves until every one of them is closed: who is free leaves, appointments wait for their time.</summary>
     private async Task DispatchAsync(Random random, string floor, List<Mission> waiting, HistoryCatalog.Story? story, CancellationToken ct)
     {
-        const string asked = "Lập lại theo yêu cầu Operator";
         var kind = story?.Kind ?? HistoryStory.None;
-        var at = waiting.Max(mission => mission.CreatedAt).AddSeconds(kind == HistoryStory.LateRelease ? random.Next(760, 800) : random.Next(12, 50));
-        var reason = asked;
+        var at = waiting.Max(mission => mission.CreatedAt).AddSeconds(floors[floor].Planning.Settings.GatherSeconds);
+        if (kind == HistoryStory.PausedLong)
+        {
+            var (zone, by) = (floors[floor].Zone, OnDuty(floor, at).Main);
+            Log(at, "DISPATCH_PAUSED", $"Zone:{zone.Id:D}", zone.Id, by, "warn", "Operator tạm dừng tự động: robot về trạm thì chờ Operator cho đi");
+            at = at.AddSeconds(random.Next(690, 740));
+            Log(at, "DISPATCH_RESUMED", $"Zone:{zone.Id:D}", zone.Id, by, "ok", "Operator bật lại tự động: robot sẵn sàng thì tự đi");
+        }
         var failed = new List<Mission>();
         Alert? silent = null;
-        for (var round = 1; waiting.Count > 0; round++)
+        var (told, first) = (false, true);
+        while (waiting.Count > 0)
         {
             var by = OnDuty(floor, at).Main;
-            var down = round == 1 && kind is HistoryStory.AiDown or HistoryStory.AiDownAlone && silent is null;
-            var (plan, evaluation) = Draft(random, floor, waiting, at, reason == asked ? by : null, by, reason, down, edit: round == 1 && story is null);
+            var down = first && kind is HistoryStory.AiDown or HistoryStory.AiDownAlone && silent is null;
+            var (evaluation, source, compared, chosen) = Choose(random, floor, waiting, at, down, by, edit: first && story is null);
             if (down) silent = AiDown(random, at.AddSeconds(1), kind == HistoryStory.AiDown ? by : null);
             else if (silent is { Status: not AlertStatus.Resolved }) AiBack(silent, at.AddSeconds(1));
+            first = false;
 
-            var released = at.AddSeconds(random.Next(28, 75) + 40 * plan.ManualEditCount);
-            var trips = await ReleaseAsync(plan, evaluation, waiting, released, by, ct);
-            var scene = round > 1 || story is null ? null : trips.FirstOrDefault(trip => trip.Missions.Any(marked.Contains))
-                ?? trips.FirstOrDefault(trip => trip.Robot.RobotCode.StartsWith(story.Robot, StringComparison.Ordinal));
+            var trips = new List<Trip>();
+            foreach (var planned in evaluation.Trips) trips.Add(await LeaveAsync(floor, planned, evaluation, source, compared, chosen, waiting, at, ct));
+            // The story happens once: to the trip with the marked mission, or to the first one of its type of robot.
+            var scene = told || story is null ? null : trips.FirstOrDefault(trip => trip.Missions.Any(marked.Contains))
+                ?? (waiting.Any(marked.Contains) ? null : trips.FirstOrDefault(trip => trip.Robot.RobotCode.StartsWith(story.Robot, StringComparison.Ordinal)));
+            told |= scene is not null;
             foreach (var trip in trips) failed.AddRange(await RunAsync(random, trip, trip == scene ? kind : HistoryStory.None, ct));
 
             waiting = waiting.Where(mission => evaluation.Waiting.Contains(mission.Id)).ToList();
-            if (waiting.Count > 0)
-            {
-                // The first robot of a needed type that is free again brings the next plan.
-                var next = machines.Values.Where(value => value.Free > released && waiting.Any(mission => mission.ZoneId == value.Robot.ZoneId && mission.MissionType.RobotTypeId == value.Robot.RobotTypeId))
-                    .MinBy(value => value.Free) ?? throw new InvalidOperationException($"{plan.PlanCode}: no robot for the missions that wait.");
-                (at, reason) = (next.Free.AddSeconds(1), $"Tự soạn vì {next.Robot.RobotCode} vừa rảnh");
-            }
+            if (waiting.Count > 0) at = Next(floor, waiting, at);
             else if (failed.Count > 0)
             {
-                at = new[] { released, failed.Max(mission => mission.ReturnedAt!.Value) }.Max().AddSeconds(random.Next(100, 260));
+                at = new[] { at, failed.Max(mission => mission.ReturnedAt!.Value) }.Max().AddSeconds(random.Next(100, 260));
                 if (kind == HistoryStory.WardAwayCancelled) foreach (var mission in failed) Cancel(mission, at, by, "Khoa báo đã lấy thuốc ở tủ trực, không cần giao nữa");
                 else
                 {
                     foreach (var mission in failed) Redeliver(mission, at, by);
-                    (waiting, reason) = (failed.ToList(), asked);
+                    waiting = failed.ToList();
                 }
                 failed.Clear();
-                at = at.AddSeconds(random.Next(12, 40));
+                at = at.AddSeconds(2);
             }
         }
     }
 
-    private (DispatchPlan Plan, PlanEvaluation Evaluation) Draft(Random random, string floor, List<Mission> waiting, DateTime at, User? author, User by, string reason, bool fallback, bool edit)
+    /// <summary>When something may leave again: the next robot is free, or with a free robot the next appointment comes close.</summary>
+    private DateTime Next(string floor, List<Mission> waiting, DateTime at)
+    {
+        var early = floors[floor].Planning.Settings.EarlyMinutes;
+        var times = new List<DateTime>();
+        foreach (var group in waiting.GroupBy(mission => mission.MissionType.RobotTypeId))
+        {
+            var robots = machines.Values.Where(value => value.Robot.ZoneId == waiting[0].ZoneId && value.Robot.RobotTypeId == group.Key).ToList();
+            if (robots.Count == 0) throw new InvalidOperationException($"{group.First().MissionCode}: no robot for the missions that wait.");
+            if (robots.All(robot => robot.Free > at)) { times.Add(robots.Min(robot => robot.Free).AddSeconds(1)); continue; }
+            // No way takes longer than five minutes, so nothing leaves before that.
+            var open = group.Min(mission => mission.DeadlineAt is { } due ? due.AddMinutes(-early - 5) : at);
+            times.Add(open > at ? open : at.AddSeconds(20));
+        }
+        return times.Min();
+    }
+
+    private (PlanEvaluation Evaluation, DispatchPlanSource Source, PlanComparedWithFirstCome Compared, Guid? Chosen) Choose(Random random, string floor, List<Mission> waiting, DateTime at, bool fallback, User by, bool edit)
     {
         var (zone, planning) = floors[floor];
         var settings = planning.Settings with { Now = at };
         var robots = machines.Values.Where(value => value.Robot.ZoneId == zone.Id)
             .Select(value => value.Planned with { AvailableAt = value.Free > at ? value.Free : at, Battery = (int)Math.Round(value.Battery) }).ToList();
         var ready = robots.Where(robot => robot.AvailableAt == at).ToList();
-
-        // What the Operator changes by hand before the release: the priority of a mission, or its robot.
-        var edits = new List<(string Action, Mission Mission)>();
-        if (edit && random.NextDouble() < 0.28 && waiting.Where(mission => mission.Priority != MissionPriority.Urgent).ToList() is { Count: > 0 } calm)
+        // Now and then the Operator gives a mission to a robot.
+        Guid? chosen = null, robotOf = null;
+        if (edit && random.NextDouble() < 0.25 && waiting.Where(mission => mission.Priority != MissionPriority.Urgent && mission.DeadlineAt is null).ToList() is { Count: > 1 } calm)
         {
             var mission = calm[random.Next(calm.Count)];
-            mission.Priority = mission.Priority == MissionPriority.Normal ? MissionPriority.High : MissionPriority.Urgent;
-            edits.Add(("PLAN_TASK_PRIORITY_CHANGED", mission));
+            if (ready.LastOrDefault(robot => robot.TypeId == mission.MissionType.RobotTypeId) is { } robot)
+            {
+                (chosen, robotOf) = (mission.Id, robot.Id);
+                Log(at.AddSeconds(-6), "TASK_ROBOT_CHOSEN", $"Mission:{mission.Id:D}", zone.Id, by, "info", $"Operator giao {mission.MissionCode} cho {robot.Code}");
+            }
         }
         var pending = waiting.Select(mission => new PlannerMission(mission.Id, mission.MissionCode, mission.MissionType.RobotTypeId, mission.FromLocation!.MapNodeCode, mission.ToLocation!.MapNodeCode, mission.Priority,
-            mission.DeadlineAt, mission.CreatedAt, QueuePriority.Score(mission, queue, at))).ToList();
+            mission.DeadlineAt, mission.CreatedAt, QueuePriority.Score(mission, queue, at))
+        {
+            Earliest = mission.Priority != MissionPriority.Urgent && mission.DeadlineAt is { } due && due.AddMinutes(-settings.EarlyMinutes) is var earliest && earliest > at ? earliest : null,
+            RobotId = mission.Id == chosen ? robotOf : null, Again = mission.Status == MissionStatus.Rescheduled
+        }).ToList();
         var planner = new DispatchPlanner(settings, robots, pending, planning.Routes.Distance, planning.Routes.Reachable);
-        var assign = fallback ? planner.Fallback(ready) : Assign(planner, settings, ready, pending);
-        if (edit && edits.Count == 0 && random.NextDouble() < 0.2)
-            foreach (var robot in ready.Where(robot => assign[robot.Id].Count > 1))
-            {
-                var mission = assign[robot.Id][^1];
-                if (ready.FirstOrDefault(other => other.Id != robot.Id && DispatchPlanner.Fits(other, assign[other.Id], mission)) is not { } target) continue;
-                assign[robot.Id].Remove(mission); assign[target.Id].Add(mission);
-                edits.Add(("PLAN_TASK_REASSIGNED", waiting.Single(value => value.Id == mission.Id)));
-                break;
-            }
-        var evaluation = planner.Evaluate(assign, fallback);
-        var baseline = planner.Baseline(ready, evaluation);
+        var evaluation = fallback ? planner.Evaluate(planner.Fallback(ready), true) : planner.Evaluate(Assign(planner, settings, ready, pending), false);
+        return (evaluation, fallback ? DispatchPlanSource.Fallback : DispatchPlanSource.Ai, planner.Compare(evaluation, ready), chosen);
+    }
 
-        var plan = new DispatchPlan { Id = Guid.NewGuid(), PlanCode = Code("L"), ZoneId = zone.Id, Status = DispatchPlanStatus.Draft, Source = fallback ? DispatchPlanSource.Fallback : DispatchPlanSource.Ai,
-            Reason = reason, CreatedByUserId = author?.Id, CreatedAt = at, ManualEditCount = edits.Count, Version = 1 + edits.Count, CandidateRobotIds = ready.Select(robot => robot.Id).ToArray(),
-            LateMinutes = Round(evaluation.Late), Score = Round(evaluation.Sum), EstimatedDistanceM = Round(evaluation.DistanceM), EstimatedDurationSec = Seconds(evaluation.Finish),
-            BaselineLateMinutes = Round(baseline.Late), BaselineScore = Round(baseline.Sum), BaselineDistanceM = Round(baseline.DistanceM), BaselineDurationSec = Seconds(baseline.Finish), BaselineLateCount = baseline.Reasons.Count };
+    /// <summary>One robot leaves: what it took is one entry of the dispatch history.</summary>
+    private async Task<Trip> LeaveAsync(string floor, PlannedTrip planned, PlanEvaluation evaluation, DispatchPlanSource source, PlanComparedWithFirstCome compared, Guid? chosen, List<Mission> waiting,
+        DateTime at, CancellationToken ct)
+    {
+        var (zone, planning) = floors[floor];
+        var missions = planned.Missions.Select(value => waiting.Single(mission => mission.Id == value.Id)).ToList();
+        var plan = new DispatchPlan
+        {
+            Id = Guid.NewGuid(), PlanCode = await PlanCodeAsync(ct), ZoneId = zone.Id, Status = DispatchPlanStatus.Released, Source = source, Reason = "Robot sẵn sàng thì tự đi", CreatedAt = at, ReleasedAt = at, Version = 1,
+            ManualEditCount = missions.Count(mission => mission.Id == chosen), CandidateRobotIds = [planned.RobotId], EstimatedDistanceM = Round(planned.DistanceM),
+            EstimatedDurationSec = (int)Math.Max(0, Math.Round((planned.Back - at).TotalSeconds)), LateMinutes = Round(compared.Late), BaselineLateMinutes = Round(compared.FirstComeLate),
+            BaselineLateCount = compared.FirstComeLateCount, AverageDeliverySec = compared.AverageSec, BaselineAverageDeliverySec = compared.FirstComeAverageSec
+        };
         db.Add(plan);
-        foreach (var planned in evaluation.Trips) AddPlanTrip(plan, planned, evaluation, planning, at);
-        foreach (var id in evaluation.Waiting)
-            db.Add(new DispatchPlanTask { Id = Guid.NewGuid(), PlanId = plan.Id, MissionId = id, Status = DispatchPlanTaskStatus.Waiting, Priority = waiting.Single(mission => mission.Id == id).Priority,
-                WaitReason = "NO_AVAILABLE_ROBOT", EstimatedDeliveryAt = evaluation.Deliveries[id].Done, LateReason = evaluation.Reasons.GetValueOrDefault(id)?.Why });
-
-        if (author is null)
-            Log(at, "PLAN_AUTO_DRAFTED", $"DispatchPlan:{plan.Id:D}", zone.Id, kind: "draft", text: $"Có kế hoạch mới cho {waiting.Count} nhiệm vụ đang chờ vì {reason.Split(' ')[3]} vừa rảnh. Mở “Kế hoạch điều phối” để phát lệnh.");
-        else Log(at, "PLAN_DRAFT_CREATED", $"DispatchPlan:{plan.Id:D}", zone.Id, author);
-        for (var i = 0; i < edits.Count; i++) Log(at.AddSeconds(18 + 20 * i), edits[i].Action, $"Mission:{edits[i].Mission.Id:D}", zone.Id, by);
-        return (plan, evaluation);
+        AddPlanTrip(plan, planned, evaluation, planning, at);
+        var trip = AddTrip((await TripCodesAsync(1, ct))[0], TripKind.Delivery, machines[planned.RobotId], at, missions, StopsOf(missions), plan, null);
+        for (var i = 0; i < missions.Count; i++)
+        {
+            missions[i].SlotNo = i + 1;
+            Move(missions[i], MissionStatus.Assigned, at, null, $"{trip.Robot.RobotCode} tự nhận chuyến {trip.TripCode}");
+        }
+        LogDispatch(trip, missions.Count, null);
+        return trip;
 
         static decimal Round(double value) => Math.Round((decimal)value, 2);
-        int Seconds(DateTime finish) => (int)Math.Max(0, Math.Round((finish - at).TotalSeconds));
     }
 
     private void AddPlanTrip(DispatchPlan plan, PlannedTrip planned, PlanEvaluation evaluation, PlanningContext planning, DateTime at)
     {
         var trip = new DispatchPlanTrip { Id = Guid.NewGuid(), PlanId = plan.Id, RobotId = planned.RobotId, MapVersionId = planning.Map!.Id, PickupLocationId = planning.LocationsByNode[planned.Pickup],
-            Seq = evaluation.Trips.IndexOf(planned) + 1, EstimatedStartAt = at, EstimatedEndAt = planned.Back, EstimatedDistanceM = Math.Round((decimal)planned.DistanceM, 2) };
+            Seq = 1, EstimatedStartAt = at, EstimatedEndAt = planned.Back, EstimatedDistanceM = Math.Round((decimal)planned.DistanceM, 2) };
         db.Add(trip);
         db.Add(new DispatchPlanStop { Id = Guid.NewGuid(), PlanTripId = trip.Id, Seq = 1, LocationId = trip.PickupLocationId!.Value, Action = TripStopAction.Pickup, EstimatedArrivedAt = planned.PickupAt });
         DispatchPlanStop? stop = null;
@@ -345,14 +366,14 @@ public sealed partial class HistoryDataSeeder
     private static Dictionary<Guid, List<PlannerMission>> Assign(DispatchPlanner planner, PlannerSettings settings, IReadOnlyList<PlannerRobot> ready, IReadOnlyList<PlannerMission> pending)
     {
         var assign = ready.ToDictionary(robot => robot.Id, _ => new List<PlannerMission>());
-        foreach (var mission in pending.OrderByDescending(mission => mission.Priority).ThenBy(settings.Due).ThenBy(mission => mission.Code, StringComparer.Ordinal)) Place(mission, null);
+        foreach (var mission in pending.OrderByDescending(mission => mission.Priority).ThenByDescending(mission => mission.RobotId is not null).ThenBy(settings.Due).ThenBy(mission => mission.Code, StringComparer.Ordinal)) Place(mission, null);
         for (var better = true; better;)
         {
             better = false;
             foreach (var mission in pending)
             {
                 var from = assign.Values.FirstOrDefault(list => list.Contains(mission));
-                var before = Cost();
+                var before = Cost(planner.Evaluate(assign, false));
                 var index = from?.IndexOf(mission) ?? 0;
                 from?.Remove(mission);
                 if (Place(mission, before)) { better = true; continue; }
@@ -371,41 +392,20 @@ public sealed partial class HistoryDataSeeder
                 var list = assign[robot.Id];
                 if (!DispatchPlanner.Fits(robot, list, mission) || !planner.CanReach(robot, mission) || robot.Battery < planner.BatteryNeeded(robot, [.. list, mission])) continue;
                 list.Add(mission);
-                var now = Cost();
+                var plan = planner.Evaluate(assign, false);
+                var now = Cost(plan);
                 list.Remove(mission);
+                if (!planner.InTime(robot, plan.Trips.Single(trip => trip.RobotId == robot.Id).Missions)) continue;
                 if (cost is null || now.CompareTo(cost.Value) < 0) (best, cost) = (list, now);
             }
             best?.Add(mission);
             return best is not null;
         }
 
-        (int, double, double) Cost()
+        (int, double, double) Cost(PlanEvaluation plan)
         {
-            var plan = planner.Evaluate(assign, false);
             return (plan.Waiting.Count(id => pending.Any(mission => mission.Id == id && mission.Priority == MissionPriority.Urgent)), Math.Round(plan.Late, 6), Math.Round(plan.Sum, 6));
         }
-    }
-
-    private async Task<List<Trip>> ReleaseAsync(DispatchPlan plan, PlanEvaluation evaluation, List<Mission> waiting, DateTime at, User by, CancellationToken ct)
-    {
-        var trips = new List<Trip>();
-        var codes = await TripCodesAsync(evaluation.Trips.Count, ct);
-        foreach (var planned in evaluation.Trips)
-        {
-            var missions = planned.Missions.Select(value => waiting.Single(mission => mission.Id == value.Id)).ToList();
-            var trip = AddTrip(codes[trips.Count], TripKind.Delivery, machines[planned.RobotId], at, missions, StopsOf(missions), plan, by);
-            for (var i = 0; i < missions.Count; i++)
-            {
-                missions[i].SlotNo = i + 1;
-                Move(missions[i], MissionStatus.Assigned, at, by, $"Phát lệnh {plan.PlanCode}");
-            }
-            LogDispatch(trip, missions.Count, by);
-            trips.Add(trip);
-        }
-        (plan.Status, plan.ReleasedAt, plan.ReleasedByUserId, plan.Version) = (DispatchPlanStatus.Released, at, by.Id, plan.Version + 1);
-        Log(at, "PLAN_RELEASED", $"DispatchPlan:{plan.Id:D}", plan.ZoneId, by, "info", $"Operator phát lệnh {plan.PlanCode}: {trips.Count} chuyến chạy cùng lúc");
-        if (evaluation.Waiting.Count > 0) Log(at, "PLAN_TASKS_WAITING", $"DispatchPlan:{plan.Id:D}", plan.ZoneId, by, "warn", $"{evaluation.Waiting.Count} nhiệm vụ còn chờ robot rảnh");
-        return trips;
     }
 
     /// <summary>The pickup, then one stop per department.</summary>
@@ -489,7 +489,7 @@ public sealed partial class HistoryDataSeeder
             ReleasedAt = trip.DispatchedAt, ArrivedAt = stop?.ArrivedAt, ConfirmedAt = confirmed, ConfirmMode = mode, TimeoutSeconds = mission.MissionType.WaitTimeoutSec,
             WaitSeconds = stop?.ArrivedAt is { } arrived && confirmed is { } end ? (int)(end - arrived).TotalSeconds : null, WeightKg = mission.WeightKgSnapshot, FailNote = mission.FailNote, ReturnedAt = mission.ReturnedAt, CreatedAt = at });
 
-    /// <summary>TaskCommandService.RedeliverAsync: back to the queue with a higher priority, the failed try is kept.</summary>
+    /// <summary>TaskCommandService.RedeliverAsync: back to the queue, the failed try is kept.</summary>
     private void Redeliver(Mission mission, DateTime at, User by)
     {
         var trip = mission.Trip!;
@@ -497,10 +497,9 @@ public sealed partial class HistoryDataSeeder
         AddAttempt(mission, trip, stop, stop.DepartedAt, "TIMEOUT", at);
         trip.Missions.Remove(mission);
         (mission.TripId, mission.Trip, mission.SlotNo, mission.FailReason, mission.FailNote, mission.PickedUpAt, mission.StartedAt, mission.ReturnedAt) = (null, null, null, null, null, null, null, null);
-        if (mission.Priority == MissionPriority.Normal) mission.Priority = MissionPriority.High;
         Move(mission, MissionStatus.Rescheduled, at, by, "Giao lại");
         Log(at, "TASK_REDELIVERED", $"Mission:{mission.Id:D}", mission.ZoneId, by, "info",
-            $"Operator đưa {mission.MissionCode} về hàng chờ để giao lại (RESCHEDULED, ưu tiên {(mission.Priority == MissionPriority.Urgent ? "Khẩn" : "Cao")})");
+            $"Operator đưa {mission.MissionCode} về hàng chờ để giao lại (RESCHEDULED), đi trước các đơn Thường khác");
     }
 
     private void Cancel(Mission mission, DateTime at, User by, string reason)

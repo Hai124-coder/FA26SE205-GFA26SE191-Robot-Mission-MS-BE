@@ -293,9 +293,6 @@ public sealed partial class RobotAdminService(RobotMissionDbContext db) : IRobot
                 .Where(trip => trip.Count > slots).OrderBy(trip => trip.RobotCode).FirstOrDefaultAsync(cancellationToken);
             if (over is not null)
                 return RobotWriteResult<RobotTypeSaved>.Failure(RobotError.TypeSlotsInUse, over.RobotCode, Number(over.Count), Number(slots));
-            if (await db.DispatchPlanTrips.AnyAsync(trip => trip.Plan.Status == DispatchPlanStatus.Draft && trip.Robot.RobotTypeId == type.Id
-                    && trip.Tasks.Count > slots, cancellationToken))
-                return RobotWriteResult<RobotTypeSaved>.Failure(RobotError.TypePlanOverSlots);
         }
         if (request.Payload is not { } payload || payload < 1m || payload > 200m)
             return RobotWriteResult<RobotTypeSaved>.Failure(RobotError.TypePayloadInvalid);
@@ -476,9 +473,7 @@ public sealed partial class RobotAdminService(RobotMissionDbContext db) : IRobot
         var blockers = new List<string>();
         var trips = await db.Trips.Where(trip => trip.RobotId == robot.Id && Busy.Contains(trip.Status)).Select(trip => trip.Status).ToListAsync(cancellationToken);
         if (trips.Any(Running.Contains) || robot.State is RobotState.OnTrip or RobotState.Error) blockers.Add("đang chạy chuyến");
-        if (trips.Contains(TripStatus.Planned)
-            || await db.DispatchPlanTrips.AnyAsync(trip => trip.RobotId == robot.Id && trip.Plan.Status == DispatchPlanStatus.Draft, cancellationToken))
-            blockers.Add("đang nằm trong kế hoạch chờ phát lệnh");
+        if (trips.Contains(TripStatus.Planned)) blockers.Add("có chuyến sắp chạy");
         if (await HasOpenIncidentAsync(robot.Id, cancellationToken)) blockers.Add("còn sự cố chưa xử lý");
         return blockers;
     }

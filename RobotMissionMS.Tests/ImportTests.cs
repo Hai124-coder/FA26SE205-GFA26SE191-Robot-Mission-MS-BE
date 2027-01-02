@@ -8,7 +8,7 @@ namespace RobotMissionMS.Tests;
 [Collection("api")]
 public sealed class ImportTests(ApiFixture api)
 {
-    private static readonly string[] Vietnamese = ["Mã yêu cầu", "Khoa nhận", "Mã hàng", "Số lượng", "Ưu tiên", "Hạn giao", "Ghi chú"];
+    private static readonly string[] Vietnamese = ["Mã yêu cầu", "Khoa nhận", "Mã hàng", "Số lượng", "Ưu tiên", "Giờ hẹn", "Ghi chú"];
     private static readonly string[] English = ["request_code", "department", "item_code", "quantity", "priority", "deadline", "note"];
     private static readonly string[] Legacy = ["MaYeuCau", "Khoa", "MaHang", "SoLuong", "UuTien", "HanGiao", "GhiChu"];
     private static readonly XLCellValue[] Good = ["", "F2-ICU", "TH-NACL", 20, "Thường", "", ""];
@@ -41,10 +41,10 @@ public sealed class ImportTests(ApiFixture api)
     [Fact]
     public async Task Example_row_of_the_template_never_becomes_a_mission()
     {
-        var draft = await UploadAsync(Template(), "RMMS_YeuCauGiaoHang_v3.xlsx");
+        var draft = await UploadAsync(Template(), "RMMS_YeuCauGiaoHang_v4.xlsx");
         Assert.Equal(200, draft.Status);
         Assert.Matches("^DR-[0-9]+$", draft.Text("id"));
-        Assert.Equal(("DRAFT", "", "RMMS_YeuCauGiaoHang_v3.xlsx"), (draft.Text("status")!, draft.Text("warning")!, draft.Text("fileName")!));
+        Assert.Equal(("DRAFT", "", "RMMS_YeuCauGiaoHang_v4.xlsx"), (draft.Text("status")!, draft.Text("warning")!, draft.Text("fileName")!));
         var row = draft.Body!["rows"]!.AsArray().Single()!;
         Assert.Equal((2, "F2-ICU", "TH-NACL", "20", "Dòng ví dụ, xoá trước khi gửi"), ((int)row["row"]!, row["department"]!.ToString(), row["itemCode"]!.ToString(),
             row["quantity"]!.ToString(), row["note"]!.ToString()));
@@ -85,7 +85,7 @@ public sealed class ImportTests(ApiFixture api)
     public async Task First_backend_template_is_still_accepted()
     {
         using var book = new XLWorkbook(new MemoryStream(Book(Legacy, [Good], "templateVersion", headerRow: 4)));
-        book.Worksheet("_RMMS").Cell(1, 2).Value = "RMMS-YC v3";
+        book.Worksheet("_RMMS").Cell(1, 2).Value = "RMMS-YC v4";
         using var output = new MemoryStream();
         book.SaveAs(output);
         var draft = await UploadAsync(output.ToArray());
@@ -100,7 +100,9 @@ public sealed class ImportTests(ApiFixture api)
         Assert.Equal(1, (int)(await UploadAsync(Book(Vietnamese, [Good], sheetName: "Yêu cầu"))).Body!["summary"]!["valid"]!);
         Assert.Equal(1, (int)(await UploadAsync(Book(Vietnamese, [Good], sheetName: "Sheet1"))).Body!["summary"]!["valid"]!);
         Assert.Equal("File không có dấu phiên bản mẫu RMMS (sheet _RMMS). Kiểm tra kỹ từng dòng.", (await UploadAsync(Book(Vietnamese, [Good], null))).Text("warning"));
-        Assert.Equal("File dùng mẫu cũ (RMMS-YC v2), mẫu hiện tại là RMMS-YC v3. Danh mục có thể đã đổi.", (await UploadAsync(Book(Vietnamese, [Good], "RMMS-YC v2"))).Text("warning"));
+        // The template before called the appointment "Hạn giao".
+        var older = await UploadAsync(Book([.. Vietnamese.Select(title => title == "Giờ hẹn" ? "Hạn giao" : title)], [["YC-A", "F2-ICU", "TH-NACL", 1, "Thường", "23:58", ""]], "RMMS-YC v3"));
+        Assert.Equal(("File dùng mẫu cũ (RMMS-YC v3), mẫu hiện tại là RMMS-YC v4. Danh mục có thể đã đổi.", "23:58"), (older.Text("warning"), older.Body!["rows"]![0]!["deadline"]!.ToString()));
     }
 
     [Fact]
@@ -111,7 +113,7 @@ public sealed class ImportTests(ApiFixture api)
         (await UploadAsync([1, 2, 3])).IsProblem(400, "IMPORT_UNREADABLE", "Không đọc được file Excel này. File có thể bị hỏng hoặc có mật khẩu.");
         (await UploadAsync([])).IsProblem(400, "IMPORT_UNREADABLE");
         (await UploadAsync(Book(["A", "B"], []))).IsProblem(400, "IMPORT_NO_HEADER",
-            "Không thấy dòng tiêu đề của mẫu trong sheet “YeuCau”. Cần các cột: Mã yêu cầu, Khoa nhận, Mã hàng, Số lượng, Ưu tiên, Hạn giao, Ghi chú.");
+            "Không thấy dòng tiêu đề của mẫu trong sheet “YeuCau”. Cần các cột: Mã yêu cầu, Khoa nhận, Mã hàng, Số lượng, Ưu tiên, Giờ hẹn, Ghi chú.");
         (await UploadAsync(Book(["Mã hàng", "Khoa nhận"], []))).IsProblem(400, "IMPORT_MISSING_COLUMNS", "File thiếu cột: Số lượng, Ưu tiên. Hãy dùng đúng file mẫu.");
         (await UploadAsync(Book(Vietnamese, Enumerable.Repeat(Good, 601)))).IsProblem(400, "IMPORT_TOO_MANY_ROWS", "File có hơn 600 dòng. Hãy tách thành nhiều file.");
         (await UploadAsync(new byte[10 * 1024 * 1024 + 1])).IsProblem(413, "IMPORT_TOO_LARGE");
@@ -134,8 +136,8 @@ public sealed class ImportTests(ApiFixture api)
             [new string('Y', 300), new string('K', 300), new string('H', 300), new string('9', 300), new string('p', 300), new string('d', 300), new string('n', 3000)]));
         Assert.Equal(200, draft.Status);
         string[] expected = ["Số lượng phải là số nguyên lớn hơn 0 (C1)", "Số lượng phải là số nguyên lớn hơn 0 (C1)", "Số lượng tối đa 600 mỗi dòng, tách thành nhiều dòng",
-            "Ưu tiên phải là Thường, Cao hoặc Khẩn", "Khoa Sản thuộc Tầng 3: Operator tầng 3 nhập dòng này", "Không có khoa “F2-WARD-Z” trên bản đồ (C1)",
-            "“MAY-THO” không có trong danh mục hàng robot chở: không tạo nhiệm vụ, kho cho người vận chuyển (C3)", "Hạn giao phải có dạng HH:MM", "Mã yêu cầu tối đa 40 ký tự"];
+            "Ưu tiên phải là Thường hoặc Khẩn", "Khoa Sản thuộc Tầng 3: Operator tầng 3 nhập dòng này", "Không có khoa “F2-WARD-Z” trên bản đồ (C1)",
+            "“MAY-THO” không có trong danh mục hàng robot chở: không tạo nhiệm vụ, kho cho người vận chuyển (C3)", "Giờ hẹn phải có dạng HH:MM", "Mã yêu cầu tối đa 40 ký tự"];
         for (var row = 0; row < expected.Length; row++) Assert.Equal(expected[row], Error(draft, row));
         Assert.Equal(("0", "hai", "gấp"), (draft.Body!["rows"]![0]!["quantity"]!.ToString(), draft.Body["rows"]![1]!["quantity"]!.ToString(), draft.Body["rows"]![3]!["priority"]!.ToString()));
         Assert.Equal("""{"total":10,"valid":0,"invalid":10,"tasks":0,"requests":0,"imported":0,"newTasks":0}""", draft.Body["summary"]!.ToJsonString());
@@ -150,15 +152,15 @@ public sealed class ImportTests(ApiFixture api)
     {
         var oper = await OperatorAsync();
         var content = Book(
-            ["", "Hồi sức tích cực (F2-ICU)", "TH-NACL · NaCl", 50, "cao", 23.5 / 24, ""],
-            ["", "F2-ICU", "th-para", "30", "KHẨN", "23:45", ""],
-            ["", "F2-ICU", "TH-PARA", 30, "khan", new TimeSpan(23, 50, 0), ""],
+            ["", "Hồi sức tích cực (F2-ICU)", "TH-NACL · NaCl", 50, "thuong", 23.5 / 24, ""],
+            ["", "F2-ICU", "th-para", "30", "KHẨN", "23:45", "BS trực"],
+            ["", "F2-ICU", "TH-PARA", 30, "khan", new TimeSpan(23, 50, 0), "BS trực"],
             ["", "F2-ICU", "TH-PARA", 1.5, "Thường", "", ""]);
         api.Clock.SetLocal(10, 0);
         try
         {
             var rows = (await oper.UploadAsync("/imports", content)).Body!["rows"]!.AsArray();
-            Assert.Equal(("F2-ICU", "TH-NACL", "HIGH", "23:30", 7), (rows[0]!["department"]!.ToString(), rows[0]!["itemCode"]!.ToString(), rows[0]!["priority"]!.ToString(),
+            Assert.Equal(("F2-ICU", "TH-NACL", "NORMAL", "23:30", 7), (rows[0]!["department"]!.ToString(), rows[0]!["itemCode"]!.ToString(), rows[0]!["priority"]!.ToString(),
                 rows[0]!["deadline"]!.ToString(), rows[0]!["parts"]!.AsArray().Count));
             Assert.Equal(("TH-PARA", "URGENT", "23:45"), (rows[1]!["itemCode"]!.ToString(), rows[1]!["priority"]!.ToString(), rows[1]!["deadline"]!.ToString()));
             Assert.Equal(("URGENT", "23:50"), (rows[2]!["priority"]!.ToString(), rows[2]!["deadline"]!.ToString()));
@@ -173,8 +175,8 @@ public sealed class ImportTests(ApiFixture api)
         await api.ClearOperationsAsync();
         var oper = await OperatorAsync();
         var draft = await oper.UploadAsync("/imports", Book(
-            ["YC-A", "F2-ICU", "TH-NACL", 20, "Cao", "", "một"], ["YC-A", "F2-PEDS", "TH-PARA", 45, "Thường", "", ""],
-            ["", "F2-ICU", "TH-NORA", 5, "Khẩn", "", ""], ["", "F2-ICU", "TH-NORA", 6, "Khẩn", "", ""], ["YC-B", "F3-OBS", "TH-PARA", 1, "Thường", "", ""]), "dot-1.xlsx");
+            ["YC-A", "F2-ICU", "TH-NACL", 20, "Thường", "", "một"], ["YC-A", "F2-PEDS", "TH-PARA", 45, "Thường", "", ""],
+            ["", "F2-ICU", "TH-NORA", 5, "Khẩn", "", "BS trực"], ["", "F2-ICU", "TH-NORA", 6, "Khẩn", "", "BS trực"], ["YC-B", "F3-OBS", "TH-PARA", 1, "Thường", "", ""]), "dot-1.xlsx");
         Assert.Equal("""{"total":5,"valid":4,"invalid":1,"tasks":7,"requests":3,"imported":0,"newTasks":7}""", draft.Body!["summary"]!.ToJsonString());
         Assert.Empty((await oper.GetAsync("/imports")).Body!["items"]!.AsArray());
 
@@ -210,17 +212,16 @@ public sealed class ImportTests(ApiFixture api)
     }
 
     [Fact]
-    public async Task Imported_orders_come_into_the_draft_that_waits()
+    public async Task Imported_orders_leave_by_themselves_and_an_urgent_one_says_who_asked_for_it()
     {
         await api.ClearOperationsAsync();
         var oper = await OperatorAsync();
-        Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Status);
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        var draft = await oper.UploadAsync("/imports", Book(["YC-GAP", "F2-PEDS", "TH-NORA", 5, "Khẩn", "", ""]));
+        var draft = await oper.UploadAsync("/imports", Book(["YC-GAP", "F2-PEDS", "TH-NORA", 5, "Khẩn", "", ""], ["YC-GAP", "F2-PEDS", "TH-NORA", 5, "Khẩn", "", "BS Lan: bé khó thở"],
+            ["YC-CAO", "F2-PEDS", "TH-NORA", 5, "Cao", "", ""]));
+        Assert.Equal(["Đơn Khẩn phải ghi ai yêu cầu và lý do ở ô Ghi chú", "", "Ưu tiên phải là Thường hoặc Khẩn"], draft.Body!["rows"]!.AsArray().Select(row => row!["error"]?.ToString() ?? ""));
         Assert.Equal(200, (await oper.PostAsync($"/imports/{draft.Text("id")}/commit")).Status);
-        var plan = await oper.GetAsync("/plans/current");
-        Assert.Equal("Tự soạn vì có đơn mới từ file Excel", plan.Text("why"));
-        Assert.Contains((await oper.GetAsync("/requests/YC-GAP")).Body!["tasks"]![0]!["id"]!.ToString(), plan.Body!["trips"]!.ToJsonString());
+        await api.DispatchAsync();
+        Assert.Equal("ASSIGNED", (await oper.GetAsync("/requests/YC-GAP")).Body!["tasks"]!.AsArray().Single()!["status"]!.ToString());
     }
 
     [Fact]
@@ -335,7 +336,7 @@ public sealed class ImportTests(ApiFixture api)
             var draft = await oper.UploadAsync("/imports", Book(["", "F2-ICU", "TH-NORA", 5, "Thường", "10:10", ""]));
             Assert.Null(Error(draft));
             api.Clock.SetLocal(10, 11);
-            Assert.Equal("Hạn giao 10:10 đã qua (C1)", Error(await oper.GetAsync($"/imports/{draft.Text("id")}")));
+            Assert.Equal("Giờ hẹn 10:10 đã qua (C1)", Error(await oper.GetAsync($"/imports/{draft.Text("id")}")));
             (await oper.PostAsync($"/imports/{draft.Text("id")}/commit")).IsProblem(400, "IMPORT_NO_VALID_ROWS");
         }
         finally { api.Clock.Offset = TimeSpan.Zero; }

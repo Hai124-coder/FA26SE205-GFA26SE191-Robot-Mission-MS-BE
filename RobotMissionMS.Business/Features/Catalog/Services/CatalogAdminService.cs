@@ -37,7 +37,7 @@ public sealed partial class CatalogAdminService(RobotMissionDbContext db, IConfi
     private static readonly CultureInfo Vietnamese = CultureInfo.GetCultureInfo("vi-VN");
     private static readonly MissionStatus[] Open = [MissionStatus.Pending, MissionStatus.Rescheduled, MissionStatus.Assigned, MissionStatus.InProgress];
     private static readonly LocationKind[] PickKinds = [LocationKind.Pharmacy, LocationKind.Storage, LocationKind.Specimen];
-    private static readonly (string Code, string Name)[] Priorities = [("NORMAL", "Thường"), ("HIGH", "Cao"), ("URGENT", "Khẩn")];
+    private static readonly (string Code, string Name)[] Priorities = [("NORMAL", "Thường"), ("URGENT", "Khẩn")];
 
     [GeneratedRegex("^[A-Z0-9][A-Z0-9_-]{1,19}$")]
     private static partial Regex ItemCodePattern();
@@ -227,7 +227,9 @@ public sealed partial class CatalogAdminService(RobotMissionDbContext db, IConfi
         var limits = new (string Key, decimal? Value, int Min, int Max, string Name)[]
         {
             ("stopProd", request.StopProd, 5, 600, "Thời gian dừng khi vận hành"), ("lowBat", request.LowBat, 5, 60, "Ngưỡng pin thấp"),
-            ("schedWait", request.SchedWait, 1, 120, "Thời gian chờ của lịch"), ("timeout", request.Timeout, 2, 120, "Thời gian mất kết nối")
+            ("schedWait", request.SchedWait, 1, 120, "Thời gian chờ của lịch"), ("timeout", request.Timeout, 2, 120, "Thời gian mất kết nối"),
+            ("early", request.Early, 0, 60, "Số phút tới sớm nhất trước giờ hẹn"), ("late", request.Late, 0, 60, "Số phút tới trễ nhất sau giờ hẹn"),
+            ("gather", request.Gather, 0, 120, "Thời gian robot rảnh chờ gom đơn")
         };
         foreach (var (_, value, min, max, name) in limits)
             if (value is not { } number || number % 1 != 0 || number < min || number > max)
@@ -235,11 +237,11 @@ public sealed partial class CatalogAdminService(RobotMissionDbContext db, IConfi
         var levels = Priorities.Select(priority => request.Levels?.GetValueOrDefault(priority.Code)).ToArray();
         if (levels.Any(value => value is not { } number || number % 1 != 0 || number < 0 || number > 200))
             return CatalogWriteResult<ConfigSaved>.Failure(CatalogError.ConfigLevelsRange);
-        if (!(levels[0] < levels[1] && levels[1] < levels[2])) return CatalogWriteResult<ConfigSaved>.Failure(CatalogError.ConfigLevelsOrder);
+        if (!(levels[0] < levels[1])) return CatalogWriteResult<ConfigSaved>.Failure(CatalogError.ConfigLevelsOrder);
         var weights = Priorities.Select(priority => request.W?.GetValueOrDefault(priority.Code)).ToArray();
         if (weights.Any(value => value is not { } number || number % 1 != 0 || number < 1 || number > 50))
             return CatalogWriteResult<ConfigSaved>.Failure(CatalogError.ConfigWeightsRange);
-        if (!(weights[0] <= weights[1] && weights[1] <= weights[2])) return CatalogWriteResult<ConfigSaved>.Failure(CatalogError.ConfigWeightsOrder);
+        if (!(weights[0] <= weights[1])) return CatalogWriteResult<ConfigSaved>.Failure(CatalogError.ConfigWeightsOrder);
         if (request.Beta is not { } beta || beta < 0 || beta > 1) return CatalogWriteResult<ConfigSaved>.Failure(CatalogError.ConfigBetaRange);
 
         var old = await configuration.GetAsync(cancellationToken);
@@ -255,16 +257,23 @@ public sealed partial class CatalogAdminService(RobotMissionDbContext db, IConfi
         Set("pin thấp", old.WarningBatteryPercent, request.LowBat!.Value, "Battery.WarningPercent", "Battery.MinDispatchPercent");
         Set("chờ lịch", old.ScheduleMaxWaitMinutes, request.SchedWait!.Value, "Schedule.MaxWaitMinutes");
         Set("mất kết nối", old.HeartbeatTimeoutSeconds, request.Timeout!.Value, "Robot.HeartbeatTimeoutSeconds");
-        decimal[] oldLevels = [old.NormalPriorityPoints, old.HighPriorityPoints, old.UrgentPriorityPoints];
-        decimal[] oldWeights = [old.SchedulerNormalWeight, old.SchedulerHighWeight, old.SchedulerUrgentWeight];
-        string[] levelKeys = ["Queue.NormalPriority", "Queue.HighPriority", "Queue.UrgentPriority"];
-        string[] weightKeys = ["Scheduler.NormalWeight", "Scheduler.HighWeight", "Scheduler.UrgentWeight"];
+        decimal[] oldLevels = [old.NormalPriorityPoints, old.UrgentPriorityPoints];
+        decimal[] oldWeights = [old.SchedulerNormalWeight, old.SchedulerUrgentWeight];
+        string[] levelKeys = ["Queue.NormalPriority", "Queue.UrgentPriority"];
+        string[] weightKeys = ["Scheduler.NormalWeight", "Scheduler.UrgentWeight"];
         for (var index = 0; index < Priorities.Length; index++)
         {
             Set($"mức {Priorities[index].Name}", oldLevels[index], levels[index]!.Value, levelKeys[index]);
             Set($"trọng số AI {Priorities[index].Name}", oldWeights[index], weights[index]!.Value, weightKeys[index]);
         }
         Set("β", old.SchedulerDistanceBeta, beta, "Scheduler.DistanceBeta");
+        Set("tới sớm nhất trước giờ hẹn (phút)", old.SchedulerEarlyMinutes, request.Early!.Value, "Scheduler.EarlyMinutes");
+        if (old.SchedulerGraceSeconds != request.Late!.Value * 60)
+        {
+            changes.Add($"tới trễ nhất sau giờ hẹn (phút) {Number(old.SchedulerGraceSeconds / 60m)} → {Number(request.Late.Value)}");
+            values["Scheduler.GraceSeconds"] = Number(request.Late.Value * 60);
+        }
+        Set("chờ gom đơn (giây)", old.SchedulerGatherSeconds, request.Gather!.Value, "Scheduler.GatherSeconds");
         if (values.Count == 0) return CatalogWriteResult<ConfigSaved>.Success(new ConfigSaved(old, false));
 
         await db.RetryOnConflictAsync(() => SaveConfigAsync(actorUserId, now, values, changes, cancellationToken), cancellationToken);

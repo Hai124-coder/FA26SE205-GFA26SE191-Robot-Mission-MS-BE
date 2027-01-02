@@ -25,7 +25,7 @@ public static class FrontendUserContractMapper
 
     private static readonly IReadOnlyList<FrontendPermission> Permissions =
     [
-        new("OPERATOR", ["Chỉ thấy và điều phối tầng được gán", "Tạo nhiệm vụ (đơn lẻ, import Excel), điều phối và phát lệnh",
+        new("OPERATOR", ["Chỉ thấy và điều phối tầng được gán", "Tạo nhiệm vụ (đơn lẻ, import Excel), theo dõi điều phối và can thiệp khi cần",
             "Theo dõi bản đồ và chuyến, xử lý cảnh báo & sự cố, lịch định kỳ"]),
         new("SUPERVISOR", ["Xem tổng quan, báo cáo vận hành, lịch sử điều phối và nhiệm vụ, hiệu suất robot",
             "Xem bản đồ, chuyến, hàng chờ, cảnh báo, lịch, nhật ký (chỉ xem)"]),

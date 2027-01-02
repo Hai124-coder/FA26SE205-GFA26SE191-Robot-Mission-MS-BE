@@ -26,7 +26,7 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
 
     private async Task<string> AddAsync(string item = "TH-NORA", string quantity = "5", string priority = "NORMAL", string department = "F2-ICU", ApiClient? client = null)
     {
-        var created = await (client ?? oper).PostAsync("/requests", new { department, itemCode = item, quantity, priority });
+        var created = await (client ?? oper).PostAsync("/requests", new { department, itemCode = item, quantity, priority, note = priority == "URGENT" ? "BS trực yêu cầu" : null });
         Assert.Equal(201, created.Status);
         return created.Body!["tasks"]![0]!["id"]!.ToString();
     }
@@ -48,7 +48,7 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
     });
 
     [Theory]
-    [InlineData("NORMAL", null, 0, 10, 0, 0), InlineData("HIGH", 121, 2, 30, 0, 0), InlineData("URGENT", 119, 3, 60, 5, 1)]
+    [InlineData("NORMAL", null, 0, 10, 0, 0), InlineData("NORMAL", 121, 2, 10, 0, 0), InlineData("URGENT", 119, 3, 60, 5, 1)]
     [InlineData("NORMAL", 59, 59, 10, 15, 19), InlineData("NORMAL", 29, 60, 10, 25, 20), InlineData("NORMAL", -5, 600, 10, 25, 20)]
     public async Task Score_of_BR07(string priority, int? dueMinutes, int waitedMinutes, int level, int deadline, int wait)
     {
@@ -76,7 +76,7 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
         var elsewhere = await AddAsync(department: "F3-OBS", client: await api.LoginAsync("Operator2"));
         await SetAsync(old, mission => mission.CreatedAt = DateTime.UtcNow.AddMinutes(-40));
         await FailAsync(failed);
-        await SetAsync(running, mission => { mission.Status = MissionStatus.InProgress; mission.DeadlineAt = DateTime.UtcNow.AddMinutes(-2); });
+        await SetAsync(running, mission => { mission.Status = MissionStatus.InProgress; mission.DeadlineAt = DateTime.UtcNow.AddMinutes(-6); });
         await SetAsync(done, mission => mission.Status = MissionStatus.Completed);
 
         var queue = (await oper.GetAsync("/tasks/queue")).Body!;
@@ -133,23 +133,25 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
         foreach (var value in new object[] { 0, 9, 1.5, "", "x" }) (await oper.PutAsync(path, Edit(value))).IsProblem(400, "VALIDATION", quantity);
         (await oper.PutAsync(path, new { priority = "NORMAL", quantity = (int?)null })).IsProblem(400, "VALIDATION", quantity);
         (await oper.PutAsync(path, Edit(priority: "GAP"))).IsProblem(400, "VALIDATION", "Ưu tiên không hợp lệ");
-        (await oper.PutAsync(path, Edit(deadline: "9h"))).IsProblem(400, "VALIDATION", "Hạn giao phải có dạng HH:MM");
+        (await oper.PutAsync(path, Edit(deadline: "9h"))).IsProblem(400, "VALIDATION", "Giờ hẹn phải có dạng HH:MM");
         api.Clock.SetLocal(10, 0);
-        (await oper.PutAsync(path, Edit(deadline: "09:00"))).IsProblem(400, "VALIDATION", "Hạn giao đã qua");
+        (await oper.PutAsync(path, Edit(deadline: "09:00"))).IsProblem(400, "VALIDATION", "Giờ hẹn đã qua");
         Assert.False((bool)(await oper.PutAsync(path, Edit())).Body!["changed"]!);
 
-        var changed = await oper.PutAsync(path, Edit(8, "HIGH", "10:30", " gấp "));
+        // URGENT goes before everything else: somebody has to answer for it.
+        (await oper.PutAsync(path, Edit(8, "URGENT", "10:30", " "))).IsProblem(400, "VALIDATION", "Đơn Khẩn phải ghi ai yêu cầu và lý do ở ô Ghi chú");
+        var changed = await oper.PutAsync(path, Edit(8, "URGENT", "10:30", " gấp "));
         Assert.True((bool)changed.Body!["changed"]!);
         var task = changed.Body["task"]!;
-        Assert.Equal((8, 4.4m, "HIGH", "10:30", "gấp", "NaCl 0,9% 500 ml × 8 chai · gấp"), ((int)task["quantity"]!, (decimal)task["weightKg"]!, task["priority"]!.ToString(),
+        Assert.Equal((8, 4.4m, "URGENT", "10:30", "gấp", "NaCl 0,9% 500 ml × 8 chai · gấp"), ((int)task["quantity"]!, (decimal)task["weightKg"]!, task["priority"]!.ToString(),
             task["deadline"]!.ToString(), task["userNote"]!.ToString(), task["note"]!.ToString()));
         api.Clock.SetLocal(11, 0);
-        Assert.True((bool)(await oper.PutAsync(path, Edit(7, "HIGH", "10:30"))).Body!["changed"]!);
-        Assert.Null((await oper.PutAsync(path, Edit(7, "HIGH"))).Body!["task"]!["deadline"]);
+        Assert.True((bool)(await oper.PutAsync(path, Edit(7, "NORMAL", "10:30"))).Body!["changed"]!);
+        Assert.Null((await oper.PutAsync(path, Edit(7, "NORMAL"))).Body!["task"]!["deadline"]);
 
         api.Clock.Offset = TimeSpan.Zero;
         await SetAsync(code, mission => mission.Status = MissionStatus.Assigned);
-        (await oper.PutAsync(path, Edit(1))).IsProblem(409, "TASK_NOT_PENDING", "Nhiệm vụ đã phát lệnh, không sửa được (C4)");
+        (await oper.PutAsync(path, Edit(1))).IsProblem(409, "TASK_NOT_PENDING", "Nhiệm vụ đã lên robot, không sửa được (C4)");
         (await (await api.LoginAsync("Operator2")).PutAsync(path, Edit(1))).IsProblem(403, "FLOOR_FORBIDDEN");
         (await (await api.LoginAsync("Supervisor1")).PutAsync(path, Edit(1))).IsProblem(403, "FORBIDDEN");
     }
@@ -186,16 +188,15 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_delivery_to_be_made_again_comes_into_the_draft_that_waits()
+    public async Task A_delivery_to_be_made_again_is_taken_by_the_next_robot()
     {
         var failed = await AddAsync();
         await FailAsync(failed);
-        await AddAsync();
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
+        await api.DispatchAsync();
+        Assert.Equal("DELIVERY_FAILED", (await TaskAsync(failed))["status"]!.ToString());
         Assert.Equal(200, (await oper.PostAsync($"/tasks/{failed}/redeliver")).Status);
-        var plan = await oper.GetAsync("/plans/current");
-        Assert.Equal("Tự soạn vì có đơn cần giao lại", plan.Text("why"));
-        Assert.Contains(failed, plan.Body!["trips"]!.ToJsonString());
+        await api.DispatchAsync();
+        Assert.Equal("ASSIGNED", (await TaskAsync(failed))["status"]!.ToString());
     }
 
     [Fact]
@@ -206,8 +207,8 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
         await FailAsync(code);
         (await (await api.LoginAsync("Operator2")).PostAsync($"/tasks/{code}/redeliver")).IsProblem(403, "FLOOR_FORBIDDEN");
         var task = (await oper.PostAsync($"/tasks/{code}/redeliver")).Body!["task"]!;
-        Assert.Equal(("RESCHEDULED", "HIGH", "", 15), (task["status"]!.ToString(), task["priority"]!.ToString(), task["failReason"]!.ToString(), (int)task["score"]!["requeue"]!));
-        Assert.Equal($"Operator đưa {code} về hàng chờ để giao lại (RESCHEDULED, ưu tiên Cao)", (await oper.GetAsync("/events")).Body!["items"]![0]!["text"]!.ToString());
+        Assert.Equal(("RESCHEDULED", "NORMAL", "", 15), (task["status"]!.ToString(), task["priority"]!.ToString(), task["failReason"]!.ToString(), (int)task["score"]!["requeue"]!));
+        Assert.Equal($"Operator đưa {code} về hàng chờ để giao lại (RESCHEDULED), đi trước các đơn Thường khác", (await oper.GetAsync("/events")).Body!["items"]![0]!["text"]!.ToString());
         var urgent = await AddAsync(priority: "URGENT");
         await FailAsync(urgent);
         Assert.Equal("URGENT", (await oper.PostAsync($"/tasks/{urgent}/redeliver")).Body!["task"]!["priority"]!.ToString());
@@ -215,8 +216,7 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
 
     private async Task<Trip> ReleaseAsync()
     {
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await api.DispatchAsync();
         return await api.DbAsync(db => db.Trips.Include(trip => trip.TripStops).Include(trip => trip.Missions).OrderByDescending(trip => trip.CreatedAt).FirstAsync());
     }
 
@@ -292,31 +292,29 @@ public sealed class TaskTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_draft_plan_is_made_again_after_an_edit_or_a_cancellation()
+    public async Task What_happens_to_a_waiting_order_shows_in_what_leaves_next()
     {
-        var first = await AddAsync();
-        var second = await AddAsync();
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        Assert.Equal(200, (await oper.PutAsync($"/tasks/{first}", Edit(6))).Status);
-        Assert.Equal("Lập lại vì có nhiệm vụ vừa sửa", (await oper.GetAsync("/plans/current")).Text("why"));
-        var later = await AddAsync();
-        Assert.Equal("Tự soạn vì có đơn mới vào hàng chờ", (await oper.GetAsync("/plans/current")).Text("why"));
-        Assert.Equal(200, (await oper.PostAsync($"/tasks/{later}/cancel", new { })).Status);
-        Assert.Equal(200, (await oper.PostAsync($"/tasks/{first}/cancel", new { })).Status);
-        var plan = await oper.GetAsync("/plans/current");
-        Assert.Equal(("Lập lại vì có nhiệm vụ bị huỷ", 1), (plan.Text("why")!, (int)plan.Body!["tasksCount"]!));
-        Assert.Equal(200, (await oper.PostAsync($"/tasks/{second}/cancel", new { })).Status);
-        Assert.Equal(204, (await oper.GetAsync("/plans/current")).Status);
+        await oper.PostAsync("/dispatch/pause");
+        var (first, second) = (await AddAsync(), await AddAsync());
+        await api.DbAsync(db => db.Robots.Where(robot => robot.RobotCode == "MED-02").ExecuteUpdateAsync(set => set.SetProperty(robot => robot.IsConnected, false)));
+        Task<string> NextAsync() => api.DispatchAsync().ContinueWith(run => run.Result.Trips.SingleOrDefault()?.Missions.Single().Code ?? "");
+        Assert.Equal(first, await NextAsync());
+        Assert.Equal(200, (await oper.PutAsync($"/tasks/{second}", new { quantity = 5, priority = "URGENT", deadline = "", note = "BS trực yêu cầu" })).Status);
+        Assert.Equal(second, await NextAsync());
+        Assert.Equal(200, (await oper.PostAsync($"/tasks/{second}/cancel", new { reason = "Khoa không cần nữa" })).Status);
+        Assert.Equal(first, await NextAsync());
+        Assert.Equal(200, (await oper.PostAsync($"/tasks/{first}/cancel", new { reason = "" })).Status);
+        Assert.Equal("", await NextAsync());
     }
 
     [Fact]
-    public async Task Late_tolerates_one_minute_and_stops_at_the_arrival()
+    public async Task Late_tolerates_five_minutes_and_stops_at_the_arrival()
     {
         var code = await AddAsync();
         async Task<bool> Late() => (bool)(await TaskAsync(code))["late"]!;
-        await SetAsync(code, mission => mission.DeadlineAt = DateTime.UtcNow.AddSeconds(-50));
+        await SetAsync(code, mission => mission.DeadlineAt = DateTime.UtcNow.AddSeconds(-290));
         Assert.False(await Late());
-        await SetAsync(code, mission => mission.DeadlineAt = DateTime.UtcNow.AddSeconds(-61));
+        await SetAsync(code, mission => mission.DeadlineAt = DateTime.UtcNow.AddSeconds(-301));
         Assert.True(await Late());
         await FailAsync(code);
         Assert.False(await Late());

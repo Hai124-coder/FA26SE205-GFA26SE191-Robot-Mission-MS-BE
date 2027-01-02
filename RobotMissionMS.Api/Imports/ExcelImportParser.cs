@@ -19,16 +19,17 @@ public sealed record ExcelImportFile(string TemplateVersion, IReadOnlyList<Reque
 /// <summary>Reads the template of the frontend (parseWorkbook in mocks/server/handlers/requests.js) and the first backend template.</summary>
 public sealed partial class ExcelImportParser : IExcelImportParser
 {
-    public const string CurrentTemplateVersion = "RMMS-YC v3";
+    public const string CurrentTemplateVersion = "RMMS-YC v4";
     public const int MaximumRows = 600;
 
-    private sealed record Column(string Title, string English, string Legacy, bool Required);
+    /// <summary>Older: the title of this column in the templates before.</summary>
+    private sealed record Column(string Title, string English, string Legacy, bool Required, string? Older = null);
 
     private static readonly Column[] Columns =
     [
         new("Mã yêu cầu", "request_code", "MaYeuCau", false), new("Khoa nhận", "department", "Khoa", true),
         new("Mã hàng", "item_code", "MaHang", true), new("Số lượng", "quantity", "SoLuong", true),
-        new("Ưu tiên", "priority", "UuTien", true), new("Hạn giao", "deadline", "HanGiao", false),
+        new("Ưu tiên", "priority", "UuTien", true), new("Giờ hẹn", "deadline", "HanGiao", false, "Hạn giao"),
         new("Ghi chú", "note", "GhiChu", false)
     ];
     private const int ItemColumn = 2;
@@ -76,7 +77,7 @@ public sealed partial class ExcelImportParser : IExcelImportParser
     }
 
     private static bool IsTitle(string text, Column column) =>
-        new[] { column.Title, column.English, column.Legacy }.Any(title => string.Equals(title, text.Normalize(), StringComparison.OrdinalIgnoreCase));
+        new[] { column.Title, column.English, column.Legacy, column.Older }.Any(title => string.Equals(title, text.Normalize(), StringComparison.OrdinalIgnoreCase));
 
     private static string Text(IXLCell cell)
     {

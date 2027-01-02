@@ -209,8 +209,7 @@ public sealed class ScheduleAndCommandTests(ApiFixture api) : IAsyncLifetime
     public async Task An_order_is_repeated_as_long_as_its_trip_waits_for_the_robot_and_no_longer()
     {
         Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Status);
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await api.DispatchAsync();
         var order = await api.DbAsync(db => db.RobotCommandOutbox.Where(row => row.CommandType == "DISPATCH_TRIP").Select(row => row.Id).SingleAsync());
         var processor = Outbox(new Publisher(), new RobotLiveStore());
         async Task<RobotCommandOutboxStatus> ResendAsync()

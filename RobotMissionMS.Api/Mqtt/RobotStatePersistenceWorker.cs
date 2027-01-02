@@ -42,12 +42,14 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<RobotMissionDbContext>();
         var freed = false;
+        string? floor = null;
         ChargingSessionStatus? before = null, after = null;
         await using (var transaction = await db.Database.BeginTransactionWithRetryAsync(ct))
         {
             if (await db.LockRobotAsync(item.RobotId, ct) is { } robot)
             {
                 before = await ActiveSessionAsync(db, robot.Id, ct);
+                floor = await db.Zones.AsNoTracking().Where(zone => zone.Id == robot.ZoneId).Select(zone => zone.Code).SingleAsync(ct);
                 freed = await ApplyAsync(scope.ServiceProvider, db, robot, item, ct);
                 await db.SaveChangesAsync(ct);
                 after = await ActiveSessionAsync(db, robot.Id, ct);
@@ -57,7 +59,8 @@ public sealed class RobotStatePersistenceWorker(IServiceScopeFactory scopes, Rob
         }
         store.MarkPersisted(item);
         if (before != after) await scope.ServiceProvider.GetRequiredService<RobotChangeNotifier>().ChangedAsync(item.RobotCode, null, "charging.changed");
-        if (freed) await scope.ServiceProvider.GetRequiredService<IPlanCommandService>().AutoDraftAsync(item.RobotId, ct);
+        // Free, charging or back on the network: the floor may choose again.
+        if ((freed || before != after || item.WriteTelemetry) && floor is not null) scope.ServiceProvider.GetRequiredService<IDispatchSignal>().Wake(floor);
     }
 
     private static Task<ChargingSessionStatus?> ActiveSessionAsync(RobotMissionDbContext db, Guid robotId, CancellationToken ct) =>

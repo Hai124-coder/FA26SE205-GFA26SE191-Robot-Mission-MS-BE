@@ -51,6 +51,12 @@ public sealed class HistoryDataTests(ApiFixture api) : IAsyncLifetime
         Assert.All(DailyWork, table => Assert.True(rows[table] >= 20, $"{table}: {rows[table]} rows"));
         Assert.False(await api.DbAsync(db => new HistoryDataSeeder(db).RunAsync()));
         Assert.Equal(rows, await api.DbAsync(CountsAsync));
+        // The next robot that leaves gets a code the past has not used.
+        Assert.False(await api.DbAsync(async db =>
+        {
+            var next = "L-" + (await db.Database.SqlQueryRaw<long>("SELECT nextval('public.\"PlanCode_seq\"'::regclass) AS \"Value\"").ToListAsync()).Single();
+            return await db.DispatchPlans.AnyAsync(plan => plan.PlanCode == next);
+        }));
         // Nothing of the past is still waiting, and no robot of the demo has moved.
         Assert.Equal(today, await api.DbAsync(OpenAsync));
 
@@ -60,7 +66,7 @@ public sealed class HistoryDataTests(ApiFixture api) : IAsyncLifetime
         var report = (await supervisor.GetAsync("/reports/operations?" + period)).Body!;
         Assert.Equal(14, report["days"]!.AsArray().Count(day => (int)day!["tasks"]! > 0 && (int)day["bat"]! > 0 && (int)day["incN"]! > 0));
         var plans = report["totals"]!["plans"]!;
-        Assert.True((int)plans["duration"]! < (int)plans["baseDuration"]!, plans.ToJsonString());
+        Assert.True((double)plans["avg"]! < (double)plans["baseAvg"]!, plans.ToJsonString());
         Assert.True((double)plans["late"]! <= (double)plans["baseLate"]!, plans.ToJsonString());
 
         foreach (var path in new[]
@@ -85,7 +91,7 @@ public sealed class HistoryDataTests(ApiFixture api) : IAsyncLifetime
         await new HistoryDataSeeder(db, now).RunAsync();
         var last = DateOnly.FromDateTime(VietnamTime.Local(now).Date).AddDays(-1);
         var report = (await new SupervisorReportService(db).GetOperationsAsync(new OperationsReportQuery(last.AddDays(-13), last, null), now)).Response!;
-        Assert.Equal(["INCIDENT", "TRANSIT", "WAIT_PLAN", "WAIT_ROBOT"], report.Causes.Where(cause => cause.Value > 0).Select(cause => cause.Key).Order());
+        Assert.Equal(["INCIDENT", "TRANSIT", "WAIT_ROBOT"], report.Causes.Where(cause => cause.Value > 0).Select(cause => cause.Key).Order());
         Assert.InRange(report.Totals.OnTime!.Value, 0.9, 0.97);
         Assert.Equal((1, 0), (report.Totals.Completion, report.Totals.IncidentsOpen));
         await transaction.RollbackAsync();

@@ -18,7 +18,7 @@ namespace RobotMissionMS.Business.Features.Incidents.Services;
 
 /// <summary>raiseIncident, raiseAlert, resolve, incMis, asFault, selfTick and simConn of engine.js on the database.</summary>
 public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvider? timeProvider = null, ITripExecutionService? tripExecution = null,
-    IPlanCommandService? plans = null, IChargingSessionService? charging = null, IMissionRealtimePublisher? missionRealtime = null,
+    IDispatchSignal? dispatch = null, IChargingSessionService? charging = null, IMissionRealtimePublisher? missionRealtime = null,
     ITripRealtimePublisher? tripRealtime = null, IActivityRealtimePublisher? activityRealtime = null, IIncidentRealtimePublisher? incidentRealtime = null,
     IToastPublisher? toasts = null) : IIncidentCommandService
 {
@@ -234,7 +234,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
             await ChangeAsync(code, (item, work) =>
             {
                 if (item.Alert.Status == AlertStatus.Resolved) return Task.FromResult(false);
-                Close(item, work, "AI dispatcher hoạt động lại, kế hoạch dùng AI", IncidentAction.Notify, "AI dispatcher phản hồi lại, tự đóng sự cố");
+                Close(item, work, "AI dispatcher hoạt động lại, robot đi theo cách xếp của AI", IncidentAction.Notify, "AI dispatcher phản hồi lại, tự đóng sự cố");
                 return Task.FromResult(true);
             }, cancellationToken);
     }
@@ -585,12 +585,11 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
                 Note(alert, Event(system), $"{who} giao lại cho {target.RobotCode}", work, action: action, system: system);
                 break;
             case IncidentAction.Requeue:
-                foreach (var mission in item.Remaining) Requeue(mission, work, alert, raisePriority: true);
-                resolution = $"{item.Remaining.Count} điểm về hàng đợi với ưu tiên cao (RESCHEDULED), chờ robot cùng loại rảnh";
+                foreach (var mission in item.Remaining) Requeue(mission, work, alert);
+                resolution = $"{item.Remaining.Count} điểm về hàng chờ (RESCHEDULED), robot cùng loại rảnh là tự nhận, trước các đơn Thường khác";
                 CutTrip(item, work);
                 if (robot is not null) Maintain(robot, work);
                 Note(alert, Event(system), $"{who} đưa về hàng đợi", work, action: action, system: system);
-                work.Requeued = true;
                 break;
             case IncidentAction.Fail:
                 foreach (var mission in item.Remaining.Where(value => value.Status is MissionStatus.Assigned or MissionStatus.InProgress))
@@ -828,7 +827,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
     private void GoPartial(Case item, Work work, TripStop pickup)
     {
         var trip = item.Trip!;
-        foreach (var mission in item.Remaining) Requeue(mission, work, item.Alert, raisePriority: false);
+        foreach (var mission in item.Remaining) Requeue(mission, work, item.Alert);
         var kept = trip.Missions.Where(mission => mission.TripId == trip.Id).Select(mission => mission.ToLocationId).ToHashSet();
         var skipped = trip.TripStops.Where(value => value.Seq > pickup.Seq && value.Action == TripStopAction.Drop && !kept.Contains(value.LocationId)).ToList();
         foreach (var stop in skipped) stop.Status = TripStopStatus.Skipped;
@@ -843,12 +842,11 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         });
     }
 
-    private void Requeue(Mission mission, Work work, Alert alert, bool raisePriority)
+    private void Requeue(Mission mission, Work work, Alert alert)
     {
         var from = mission.Status;
         (mission.Status, mission.TripId, mission.Trip, mission.SlotNo) = (MissionStatus.Rescheduled, null, null, null);
         (mission.PickedUpAt, mission.StartedAt, mission.OnboardSince, mission.FailReason, mission.FailNote) = (null, null, null, null, null);
-        if (raisePriority && mission.Priority == MissionPriority.Normal) mission.Priority = MissionPriority.High;
         mission.Version++;
         History(mission, from, work, $"{alert.AlertCode}: về hàng chờ");
         work.Missions.Add(mission.Id);
@@ -1059,25 +1057,7 @@ public sealed class IncidentCommandService(RobotMissionDbContext db, TimeProvide
         // Nobody asked: what the system did by itself is announced as a toast instead of in a response (docs/06 6.3 #4).
         if (work.ActorId is null && toasts is not null)
             foreach (var message in work.Messages) await toasts.ToastAsync(floor, message.Message, message.Kind, "SC-16", ct);
-        if (work.Requeued && plans is not null && alert.ZoneId is { } zoneId) await DraftAfterRequeueAsync(alert, zoneId, ct);
-        if (plans is not null && floor is not null)
-            foreach (var id in work.LeftQueue) await plans.RefreshDraftAsync(null, floor, "Lập lại vì có đơn rời hàng chờ", id, ct);
-    }
-
-    /// <summary>REQUEUE of resolve(): the system drafts a plan for the missions sent back, or takes them into the draft that waits.</summary>
-    private async Task DraftAfterRequeueAsync(Alert alert, Guid zoneId, CancellationToken ct)
-    {
-        const string reason = "Tự soạn vì có đơn được trả về";
-        var floor = await db.Zones.AsNoTracking().Where(zone => zone.Id == zoneId).Select(zone => zone.Code).SingleAsync(ct);
-        var drafts = db.DispatchPlans.Where(plan => plan.ZoneId == zoneId && plan.Status == DispatchPlanStatus.Draft);
-        var made = await drafts.AnyAsync(ct) ? await plans!.IncludeNewMissionsAsync(floor, reason, ct) : (await plans!.CreateDraftAsync(null, floor, ct, reason)).IsSuccess;
-        if (!made || !await drafts.AnyAsync(plan => plan.Trips.Count > 0, ct)) return;
-        db.AlertTimelineEntries.Add(new AlertTimelineEntry
-        {
-            Id = Guid.NewGuid(), AlertId = alert.Id, EventType = IncidentTimelineEventType.Suggested, OccurredAt = clock.GetUtcNow().UtcDateTime,
-            Note = "Hệ thống tự soạn kế hoạch cho các đơn vừa trả về, chờ Operator phát lệnh"
-        });
-        await db.SaveChangesAsync(ct);
+        if (floor is not null) dispatch?.Wake(floor);
     }
 
     private async Task PublishAsync(Case item, Work work, string? floor, bool created, CancellationToken ct)

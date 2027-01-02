@@ -52,7 +52,7 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
         ("A3", "Bấm nút khi ngăn còn hàng", "ok", "Robot Webots chỉ đi khi cảm biến báo trống, không tạo cảnh báo"),
         ("A4", "Lấy nhầm ngăn của điểm khác", "prop", "Giả lập: “Khoa lấy nhầm ngăn của điểm sau”"),
         ("A5", "Điểm lấy chưa xếp đủ hàng", "prop", "Giả lập: “Điểm lấy chưa xếp đủ hàng”"),
-        ("B1", "Robot hỏng khi chưa lấy hàng", "ok", "Giả lập “Robot báo lỗi” ngay sau khi phát lệnh (robot Webots dừng bằng lệnh STOP)"),
+        ("B1", "Robot hỏng khi chưa lấy hàng", "ok", "Giả lập “Robot báo lỗi” ngay sau khi robot rời trạm (robot Webots dừng bằng lệnh STOP)"),
         ("B2", "Robot hỏng khi đã lấy hàng", "ok", "Giả lập “Robot báo lỗi” sau khi robot rời điểm lấy (robot Webots dừng bằng lệnh STOP)"),
         ("B3", "Robot bị chặn đường", "ok", "Giả lập vật cản, đường đông, đi sai hướng; chọn tự xử lý thành công hay thất bại"),
         ("B4", "Không còn đường đi", "prop", "Giả lập: “Không còn đường đi”"),
@@ -60,7 +60,7 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
         ("B6", "Pin yếu giữa chuyến", "none", "Giả lập: “Pin còn 15%” (cảnh báo) hoặc “Pin còn 8%” (coi là sự cố); robot Webots nhận FAULT BATTERY"),
         ("B7", "Hai robot gặp nhau trên một đoạn", "none", "Giả lập “B7”: robot đến sau dừng chờ rồi đi tiếp"),
         ("C1–C3", "Dòng import sai, vượt định mức ngăn, món không chở bằng robot", "ok", "Màn Tạo nhiệm vụ, file mẫu có sẵn dòng lỗi"),
-        ("C4", "Operator tạo nhầm", "ok", "Hàng chờ: Sửa / Huỷ khi chưa phát lệnh"),
+        ("C4", "Operator tạo nhầm", "ok", "Hàng chờ: Sửa / Huỷ khi đơn chưa lên robot"),
         ("C5", "Không có robot rảnh", "part", "Đơn nằm ở Hàng chờ, điểm ưu tiên tăng theo thời gian chờ"),
         ("E1", "Tới giờ lịch mà không có robot", "none", "Giả lập “E1” (lịch định kỳ đang tắt ở backend)"),
         ("E2", "Trạm sạc đầy", "none", "Robot chờ cổng sạc (màn Trạm sạc)"),
@@ -87,7 +87,7 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
         var hint = $"Cần: {Needs[need]}. " + (need == "none" ? string.Empty
             : ready.Count > 0 ? $"Có {ready.Count} robot đang ở đúng trạng thái."
             : need == "idle" ? "Hiện không có robot rảnh."
-            : "Chưa có robot ở đúng thời điểm. Webots không tua nhanh được: lập kế hoạch, phát lệnh rồi tạo tình huống khi robot tới đúng lúc.");
+            : "Chưa có robot ở đúng thời điểm. Webots không tua nhanh được: tạo đơn, chờ robot tới đúng lúc rồi tạo tình huống.");
         return new
         {
             scenario = scenario.Code,
@@ -119,7 +119,7 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
                 ?? candidates.FirstOrDefault(candidate => !wantsSpare || candidate.HasSpare) ?? candidates.FirstOrDefault();
             if (robot is null)
                 return (null, [new IncidentMessage(need == "idle" ? "Không có robot rảnh ở trạm để giả lập"
-                    : "Chưa có robot ở trạng thái cần thiết. Lập kế hoạch, phát lệnh rồi thử lại khi robot tới đúng lúc (Webots không tua nhanh được).", "crit")]);
+                    : "Chưa có robot ở trạng thái cần thiết. Tạo đơn, chờ robot tới đúng lúc rồi thử lại (Webots không tua nhanh được).", "crit")]);
         }
 
         var messages = new List<IncidentMessage>();
@@ -242,7 +242,7 @@ public sealed class DevelopmentScenarios(RobotMissionDbContext db, IIncidentComm
             case "E3":
                 state.Update(new DevelopmentStatePatch { AiDown = true });
                 raise = new RaiseIncidentRequest { Type = "AI_DOWN" };
-                messages.Add(new IncidentMessage("AI Scheduler không phản hồi: lần lập kế hoạch sau dùng thuật toán dự phòng", string.Empty));
+                messages.Add(new IncidentMessage("AI Scheduler không phản hồi: các chuyến sau xếp bằng thuật toán dự phòng", string.Empty));
                 break;
             case "E4":
                 raise = new RaiseIncidentRequest { Type = "BROKER_DOWN", Alert = true, Proposal = IncidentAction.BrokerUp, Why = "mọi robot cùng mất kết nối một lúc, không nhận được heartbeat nào" };

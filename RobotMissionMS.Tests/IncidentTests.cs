@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using RobotMissionMS.Api.Mqtt;
 using RobotMissionMS.Business.Features.Incidents.DTOs;
+using RobotMissionMS.Business.Features.Plans.DTOs;
 using RobotMissionMS.Business.Features.Incidents.Services;
 using RobotMissionMS.Business.Features.Robots.DTOs;
 using RobotMissionMS.Business.Features.Trips.Services;
@@ -29,8 +30,7 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
     {
         var created = await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" });
         Assert.Equal(201, created.Status);
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await api.DispatchAsync();
         return await api.DbAsync(db => db.Trips.Include(trip => trip.Robot).Include(trip => trip.Missions).OrderByDescending(trip => trip.CreatedAt).FirstAsync());
     }
 
@@ -244,7 +244,7 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task B1_without_a_free_robot_goes_back_to_the_queue_with_a_new_draft()
+    public async Task B1_without_a_free_robot_goes_back_to_the_queue_and_the_next_robot_takes_it()
     {
         var trip = await DispatchAsync();
         var code = await RaiseAsync(new RaiseIncidentRequest { Type = "FAULT", RobotId = trip.RobotId, StopRobot = true, IgnoreSpare = true });
@@ -255,24 +255,13 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
 
         Assert.Equal(200, (await ActAsync(code, new { action = "ACCEPT" })).Status);
         var mission = await MissionAsync(trip.Missions.Single().Id);
-        Assert.Equal((MissionStatus.Rescheduled, MissionPriority.High, (Guid?)null), (mission.Status, mission.Priority, mission.TripId));
+        Assert.Equal((MissionStatus.Rescheduled, MissionPriority.Normal, (Guid?)null), (mission.Status, mission.Priority, mission.TripId));
         Assert.Equal(RobotState.Maintenance, (await RobotAsync(trip.Robot.RobotCode)).State);
-        Assert.Contains("Hệ thống tự soạn kế hoạch cho các đơn vừa trả về, chờ Operator phát lệnh", Texts(await DetailAsync(code)));
-        Assert.Equal("Tự soạn vì có đơn được trả về", (await oper.GetAsync("/plans/current")).Text("why"));
-    }
-
-    [Fact]
-    public async Task Missions_sent_back_come_into_the_draft_that_waits()
-    {
-        var trip = await DispatchAsync();
-        Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-WARD-A", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Status);
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        var code = await RaiseAsync(new RaiseIncidentRequest { Type = "FAULT", RobotId = trip.RobotId, StopRobot = true, IgnoreSpare = true });
-        Assert.Equal(200, (await ActAsync(code, new { action = "ACCEPT" })).Status);
-        var plan = await oper.GetAsync("/plans/current");
-        Assert.Equal("Tự soạn vì có đơn được trả về", plan.Text("why"));
-        Assert.Contains((await MissionAsync(trip.Missions.Single().Id)).MissionCode, plan.Body!["trips"]!.ToJsonString());
-        Assert.Contains("Hệ thống tự soạn kế hoạch cho các đơn vừa trả về, chờ Operator phát lệnh", Texts(await DetailAsync(code)));
+        Assert.Equal("1 điểm về hàng chờ (RESCHEDULED), robot cùng loại rảnh là tự nhận, trước các đơn Thường khác", (await DetailAsync(code))["resolution"]!["text"]!.ToString());
+        await api.DispatchAsync();
+        var again = await MissionAsync(mission.Id);
+        Assert.Equal(MissionStatus.Assigned, again.Status);
+        Assert.NotEqual(trip.Id, again.TripId);
     }
 
     [Fact]
@@ -451,10 +440,10 @@ public sealed class IncidentTests(ApiFixture api) : IAsyncLifetime
         var codes = new List<string>();
         foreach (var department in new[] { "F2-ICU", "F2-WARD-A" })
             codes.Add((await oper.PostAsync("/requests", new { department, itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Body!["tasks"]![0]!["id"]!.ToString());
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        // Without the AI every trip gets one mission: both are put on the robot by hand.
-        foreach (var mission in codes) await oper.PatchAsync($"/plans/current/tasks/{mission}", new { robotId = "MED-01" });
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        // The fallback gives every trip one mission, so the AI of this test puts both on the robot.
+        (api.Ai.Enabled, api.Ai.Answer) = (true, request => new AiPlanReply([FakeAiScheduler.Trip("MED-01", "F2-PHARM", request.Tasks)], null));
+        await api.DispatchAsync();
+        api.Ai.Reset();
         var trip = await api.DbAsync(db => db.Trips.Include(value => value.Robot).Include(value => value.Missions).ThenInclude(mission => mission.ToLocation).SingleAsync());
         Assert.Equal(("MED-01", 2), (trip.Robot.RobotCode, trip.Missions.Count));
         if (loaded)

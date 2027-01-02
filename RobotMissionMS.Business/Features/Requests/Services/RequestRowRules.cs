@@ -13,7 +13,7 @@ public sealed record RequestRowInput(int RowNo, string RequestCode, string Depar
 public enum RequestRowError
 {
     ItemNotFound, MissionTypeNotBatch, MissionTypeInactive, DepartmentNotFound, NotDepartment, OtherFloor, NoPickup,
-    QuantityInvalid, QuantityTooLarge, PriorityInvalid, DeadlineInvalid, DeadlinePassed, RequestCodeTooLong, NoteTooLong, TemplateExample, SpecimenNotToLab
+    QuantityInvalid, QuantityTooLarge, PriorityInvalid, DeadlineInvalid, DeadlinePassed, RequestCodeTooLong, NoteTooLong, TemplateExample, SpecimenNotToLab, UrgentReasonMissing
 }
 
 /// <summary>A checked row. What was recognised before the first error stays filled, so it can be shown next to the error.</summary>
@@ -26,7 +26,7 @@ public sealed record RequestRow(RequestRowInput Input)
     public CatalogLocation? Pickup { get; init; }
     public MissionPriority Priority { get; init; }
     public DateTime? DeadlineAt { get; init; }
-    /// <summary>What the clock time of the deadline was understood as: "08:00" sent at 23:00 is tomorrow.</summary>
+    /// <summary>What the clock time of the appointment was understood as: "08:00" sent at 23:00 is tomorrow.</summary>
     public string? DeadlineText { get; init; }
     /// <summary>One part is one mission and one compartment.</summary>
     public IReadOnlyList<int> Parts { get; init; } = [];
@@ -47,8 +47,8 @@ public static partial class RequestRowRules
 
     private static readonly IReadOnlyDictionary<string, string> Priorities = new Dictionary<string, string>
     {
-        ["THƯỜNG"] = "NORMAL", ["THUONG"] = "NORMAL", ["CAO"] = "HIGH", ["KHẨN"] = "URGENT", ["KHAN"] = "URGENT",
-        ["NORMAL"] = "NORMAL", ["HIGH"] = "HIGH", ["URGENT"] = "URGENT"
+        ["THƯỜNG"] = "NORMAL", ["THUONG"] = "NORMAL", ["KHẨN"] = "URGENT", ["KHAN"] = "URGENT",
+        ["NORMAL"] = "NORMAL", ["URGENT"] = "URGENT"
     };
 
     public static RequestRowInput FromForm(string? department, string? itemCode, string? quantity, string? priority, string? deadline, string? note) =>
@@ -93,6 +93,8 @@ public static partial class RequestRowRules
         }
         if (input.RequestCode.Length > MaxRequestCodeLength) return row with { Error = RequestRowError.RequestCodeTooLong };
         if (input.Note.Length > MaxNoteLength) return row with { Error = RequestRowError.NoteTooLong };
+        // URGENT goes before everything else, so somebody has to answer for it: who asked for it and why.
+        if (priority == MissionPriority.Urgent && input.Note.Length == 0) return row with { Error = RequestRowError.UrgentReasonMissing };
         return row with { Priority = priority, DeadlineAt = deadlineAt, DeadlineText = deadlineAt is { } at ? VietnamTime.Due(at, nowUtc) : null, Parts = Split((int)quantity, item.MaxQtyPerSlot) };
     }
 
@@ -116,7 +118,7 @@ public static partial class RequestRowRules
     {
         (var known, priority) = text switch
         {
-            "NORMAL" => (true, MissionPriority.Normal), "HIGH" => (true, MissionPriority.High), "URGENT" => (true, MissionPriority.Urgent),
+            "NORMAL" => (true, MissionPriority.Normal), "URGENT" => (true, MissionPriority.Urgent),
             _ => (false, MissionPriority.Normal)
         };
         return known;

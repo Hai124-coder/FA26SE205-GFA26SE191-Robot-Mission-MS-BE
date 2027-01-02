@@ -43,6 +43,10 @@ public sealed class SaveConfigRequest
     public Dictionary<string, decimal?>? Levels { get; init; }
     public Dictionary<string, decimal?>? W { get; init; }
     public decimal? Beta { get; init; }
+    /// <summary>Minutes before and after an appointment, and the seconds a free robot waits for more orders.</summary>
+    public decimal? Early { get; init; }
+    public decimal? Late { get; init; }
+    public decimal? Gather { get; init; }
 }
 
 public sealed record ItemSaved(ItemResponse Item, bool Changed);

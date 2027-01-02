@@ -37,7 +37,7 @@ public sealed class TaskHistoryTests(ApiFixture api) : IAsyncLifetime
 
         var name = await api.DbAsync(db => db.Users.Where(user => user.Username == "Operator1").Select(user => user.FullName).SingleAsync());
         Assert.Equal([
-            ("Tạo nhiệm vụ (PENDING)", name), ("Phát lệnh cho MED-01 (ASSIGNED)", "ngăn 1"), ("Đã xếp vào ngăn, robot rời điểm lấy (IN_PROGRESS)", ""),
+            ("Tạo nhiệm vụ (PENDING)", name), ("MED-01 nhận đơn (ASSIGNED)", "ngăn 1"), ("Đã xếp vào ngăn, robot rời điểm lấy (IN_PROGRESS)", ""),
             ("Robot tới khoa, mở ngăn", ""), ("Cảm biến báo ngăn trống (COMPLETED)", "ngăn 1")
         ], await TimelineAsync(code));
 
@@ -72,7 +72,7 @@ public sealed class TaskHistoryTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(200, (await oper.PostAsync($"/tasks/{code}/redeliver")).Status);
 
         var steps = (await TimelineAsync(code)).Select(step => step.Text).ToList();
-        Assert.Equal(["Tạo nhiệm vụ (PENDING)", "Phát lệnh cho MED-01 (ASSIGNED)", "Đã xếp vào ngăn, robot rời điểm lấy (IN_PROGRESS)", "Robot tới khoa, mở ngăn",
+        Assert.Equal(["Tạo nhiệm vụ (PENDING)", "MED-01 nhận đơn (ASSIGNED)", "Đã xếp vào ngăn, robot rời điểm lấy (IN_PROGRESS)", "Robot tới khoa, mở ngăn",
             "Giao không thành công (DELIVERY_FAILED)", "Hàng đã về điểm lấy", "Operator chọn giao lại (RESCHEDULED)"], steps);
         Assert.Equal(("Huỷ (CANCELLED)", "Khoa báo không cần nữa"), (await TimelineAsync(cancelled))[^1]);
 
@@ -166,8 +166,7 @@ public sealed class TaskHistoryTests(ApiFixture api) : IAsyncLifetime
 
     private async Task<Trip> ReleaseAsync()
     {
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await api.DispatchAsync();
         return await api.DbAsync(db => db.Trips.Include(trip => trip.Missions).OrderByDescending(trip => trip.CreatedAt).FirstAsync());
     }
 

@@ -80,7 +80,7 @@ không đổi route của run hoặc mission đã sinh. Các trạng thái:
 | Status | Ý nghĩa |
 | --- | --- |
 | `WAITING_FOR_ROBOT` | Đến giờ nhưng chưa có robot đủ điều kiện |
-| `MISSION_CREATED` | Đã tạo mission schedule; dispatcher sẽ lập trip/phát lệnh theo luồng hiện có |
+| `MISSION_CREATED` | Đã tạo mission schedule; worker của lịch tạo chuyến và gửi `order` cho robot |
 | `LATE` | Đợi robot quá `Schedule.MaxWaitMinutes`, E1 đã được tạo |
 | `FAILED` | Không thể tạo run/mission do dữ liệu không còn hợp lệ |
 | `CANCELLED` | Run thủ công bị huỷ trước khi tạo mission, hoặc run `WAITING_FOR_ROBOT`/`LATE` của ngày trước (`FailureReason = EXPIRED`) |

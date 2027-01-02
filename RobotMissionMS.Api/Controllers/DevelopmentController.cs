@@ -72,11 +72,11 @@ public sealed class DevelopmentController(
     // SAMPLE_ROWS of engine.js.
     private static readonly string[][] SampleRows =
     [
-        ["YC-0101", "F2-WARD-A", "TH-AMOX", "45", "Cao", "10:30", "Đơn thuốc mới giường 12"], ["YC-0101", "F2-WARD-A", "VT-GAC", "100", "Cao", "10:30", ""],
-        ["YC-0102", "F2-PEDS", "TH-PARA", "20", "Thường", "", "Hạ sốt ca chiều"], ["YC-0103", "F2-ICU", "TH-NORA", "30", "Khẩn", "", "Thuốc vận mạch"],
-        ["YC-0104", "F2-ICU", "TH-NACL", "20", "Thường", "11:00", "Dịch truyền"], ["", "F2-SURG", "VT-TBANG", "25", "Cao", "", "Thay băng sau mổ"],
+        ["YC-0101", "F2-WARD-A", "TH-AMOX", "45", "Thường", "10:30", "Đơn thuốc mới giường 12"], ["YC-0101", "F2-WARD-A", "VT-GAC", "100", "Thường", "10:30", ""],
+        ["YC-0102", "F2-PEDS", "TH-PARA", "20", "Thường", "", "Hạ sốt ca chiều"], ["YC-0103", "F2-ICU", "TH-NORA", "30", "Khẩn", "", "BS trực ICU yêu cầu: tụt huyết áp"],
+        ["YC-0104", "F2-ICU", "TH-NACL", "20", "Thường", "11:00", "Dịch truyền"], ["", "F2-SURG", "VT-TBANG", "25", "Thường", "", "Thay băng sau mổ"],
         ["YC-0106", "F2-WARD-Z", "TH-PARA", "10", "Thường", "", "Gõ sai mã khoa"], ["YC-0107", "F2-CARD", "MAY-THO", "1", "Khẩn", "", "Máy thở (thiết bị lớn)"],
-        ["YC-0108", "F2-PEDS", "VT-GANG-S", "0", "Thường", "", ""], ["YC-0109", "F2-RESP", "TH-SALB", "6", "Thường", "08:00", "Hạn đã qua"]
+        ["YC-0108", "F2-PEDS", "VT-GANG-S", "0", "Thường", "", ""], ["YC-0109", "F2-RESP", "TH-SALB", "6", "Thường", "08:00", "Giờ hẹn đã qua"]
     ];
 
     private IActionResult? DevelopmentOnly() => environment.IsDevelopment() ? null : FrontendProblems.NotFound.ToResult();

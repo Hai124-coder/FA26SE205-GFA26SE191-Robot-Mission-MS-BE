@@ -12,7 +12,7 @@ using RobotMissionMS.DataAccess.Persistence;
 namespace RobotMissionMS.Business.Features.Tasks.Services;
 
 /// <summary>Rules and their order follow the frontend mock (tasks.js).</summary>
-public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandService plans, TimeProvider clock,
+public sealed class TaskCommandService(RobotMissionDbContext db, IDispatchSignal dispatch, TimeProvider clock,
     IMissionRealtimePublisher? realtime = null, IActivityRealtimePublisher? activityRealtime = null) : ITaskCommandService
 {
     private const int MaxReasonLength = 1000;
@@ -44,6 +44,7 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         if (!TryDeadline(request.Deadline, mission.DeadlineAt, now, out var deadline, out var deadlineError)) return TaskCommandResult.Failure(deadlineError);
         var note = ClientText.Clean(request.Note);
         if (note.Length > RequestRowRules.MaxNoteLength) return TaskCommandResult.Failure(TaskCommandError.NoteTooLong);
+        if (priority == MissionPriority.Urgent && note.Length == 0) return TaskCommandResult.Failure(TaskCommandError.UrgentReasonMissing);
         changed |= priority != mission.Priority || deadline != mission.DeadlineAt || note != (mission.Note ?? string.Empty);
         if (!changed) return new TaskCommandResult(false);
 
@@ -54,8 +55,7 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         db.ActivityLogs.Add(Log("TASK_UPDATED", mission, userId, now));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        // After the commit: the new draft may ask the AI over HTTP, which must not hold the lock on the mission.
-        await plans.RefreshDraftAsync(userId, floor, "Lập lại vì có nhiệm vụ vừa sửa", null, cancellationToken);
+        dispatch.Wake(floor);
         await PublishAsync(mission, "TASK_UPDATED", userId, now, null, cancellationToken);
         return new TaskCommandResult(true);
     }
@@ -80,7 +80,7 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         db.ActivityLogs.Add(log);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await plans.RefreshDraftAsync(userId, floor, "Lập lại vì có nhiệm vụ bị huỷ", mission.Id, cancellationToken);
+        dispatch.Wake(floor);
         await PublishAsync(mission, "TASK_CANCELLED", userId, now, reason, cancellationToken);
         return new TaskCommandResult(true);
     }
@@ -102,14 +102,13 @@ public sealed class TaskCommandService(RobotMissionDbContext db, IPlanCommandSer
         (mission.TripId, mission.Trip, mission.SlotNo) = (null, null, null);
         (mission.PickedUpAt, mission.StartedAt, mission.CompletedAt) = (null, null, null);
         (mission.FailReason, mission.FailNote) = (null, null);
-        if (mission.Priority == MissionPriority.Normal) mission.Priority = MissionPriority.High;
         var log = Log("TASK_REDELIVERED", mission, userId, now);
         log.EventKind = "info";
-        log.DisplayText = $"Operator đưa {mission.MissionCode} về hàng chờ để giao lại (RESCHEDULED, ưu tiên {(mission.Priority == MissionPriority.Urgent ? "Khẩn" : "Cao")})";
+        log.DisplayText = $"Operator đưa {mission.MissionCode} về hàng chờ để giao lại (RESCHEDULED), đi trước các đơn Thường khác";
         db.ActivityLogs.Add(log);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await plans.IncludeNewMissionsAsync(floor, "Tự soạn vì có đơn cần giao lại", cancellationToken);
+        dispatch.Wake(floor);
         await PublishAsync(mission, "TASK_REDELIVERED", userId, now, "Giao lại", cancellationToken);
         return new TaskCommandResult(true);
     }

@@ -92,7 +92,7 @@ public static class FrontendTaskContractMapper
         var (text, detail) = item.Event switch
         {
             "CREATED" => ("Tạo nhiệm vụ (PENDING)", item.FileName is { } file ? $"từ {file}" : item.ScheduleCode is { } code ? $"sinh từ lịch {code}" : item.Detail),
-            "ASSIGNED" => ($"Phát lệnh cho {item.Robot ?? "robot"} (ASSIGNED)", item.Slot is { } slot ? $"ngăn {slot}" : null),
+            "ASSIGNED" => ($"{item.Robot ?? "Robot"} nhận đơn (ASSIGNED)", item.Slot is { } slot ? $"ngăn {slot}" : null),
             "PICKED_UP" => ("Đã xếp vào ngăn, robot rời điểm lấy (IN_PROGRESS)", null),
             "ARRIVED" => ("Robot tới khoa, mở ngăn", null),
             "DELIVERY_FAILED" => ("Giao không thành công (DELIVERY_FAILED)", item.Detail),

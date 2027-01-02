@@ -17,30 +17,31 @@ Code: `Business/Features/Reports/Services/OperationsMetrics.cs` (luật tính ch
 ## 2. Luật tính (`OperationsMetrics`, theo `engine.js`)
 
 - Xong = `COMPLETED` + `COMPLETED_BY_HUMAN`; thất bại = `DELIVERY_FAILED`.
-- Lúc giao = `ArrivedAt` của lần giao mới nhất, không có thì `CompletedAt`. Trễ khi lúc giao ≥ hạn + 60 giây; đơn chưa xong
-  trễ khi bây giờ ≥ hạn + 60 giây.
-- Nguyên nhân trễ, theo thứ tự: `INCIDENT` (có sự cố gắn đơn hoặc chuyến), `WAIT_ROBOT` (từng là `DispatchPlanTask WAITING`),
-  `WAIT_PLAN` (chờ phát lệnh lâu hơn thời gian giao), `TRANSIT`.
+- Lúc giao = `ArrivedAt` của lần giao mới nhất, không có thì `CompletedAt`. Trễ khi lúc giao ≥ giờ hẹn +
+  `Scheduler.GraceSeconds` (300); đơn chưa xong trễ khi bây giờ ≥ mốc đó.
+- Nguyên nhân trễ, theo thứ tự: `INCIDENT` (có sự cố gắn đơn hoặc chuyến), `WAIT_ROBOT` (nằm ở hàng chờ lâu hơn
+  thời gian giao), `TRANSIT`.
 - "Trong ngày" của Tổng quan và Hiệu suất: đơn tạo hôm nay, đóng hôm nay, hoặc còn mở.
 - Độ sẵn sàng: cửa sổ max(06:00, lúc tạo robot) tới bây giờ; trừ thời gian lỗi (telemetry `ERROR`), bảo trì (nhật ký
   `ROBOT_MAINTENANCE_ENTERED`/`ROBOT_BACK_IN_SERVICE` + telemetry), mất kết nối (sự cố `DISCONNECTED`, hoặc từ `LastHeartbeatAt`);
   thời gian tạm ngưng (`ROBOT_SUSPENDED`/`ROBOT_RESUMED`) bỏ khỏi cửa sổ. Robot "Chờ kết nối" không có độ sẵn sàng.
-- Điểm = 40% hoàn thành + 25% đúng hạn + 35% sẵn sàng; phần thiếu bỏ ra, chia lại trọng số; không có đơn thì không có điểm.
-- Quãng đường: `DispatchPlanTrip.EstimatedDistanceM` của chuyến đã xong; chuyến không có kế hoạch lấy độ dài đường
+- Điểm = 40% hoàn thành + 25% đúng hẹn + 35% sẵn sàng; phần thiếu bỏ ra, chia lại trọng số; không có đơn thì không có điểm.
+- Quãng đường: `DispatchPlanTrip.EstimatedDistanceM` của chuyến đã xong; chuyến định kỳ lấy độ dài đường
   home → điểm dừng → home trên `MapRoutes`. Là số dự kiến, không phải số đo.
 
 ## 3. Endpoint
 
-- `GET /dashboard/overview`: KPI hôm nay, sự cố mở, đơn quá hạn, nhiệm vụ xong theo giờ (6 giờ tới max(12, giờ hiện tại))
+- `GET /dashboard/overview`: KPI hôm nay, sự cố mở, đơn quá giờ hẹn, nhiệm vụ xong theo giờ (6 giờ, sớm hơn nếu ban đêm có việc xong, tới max(12, giờ hiện tại))
   tách theo loại, việc đang làm của robot (chuyến `DISPATCHED`/`IN_PROGRESS`, điểm dừng đầu chưa xong).
-- `GET /reports/operations?from&to&floor`: theo ngày; lô `RELEASED` theo `ReleasedAt` (`EstimatedDistanceM`, `BaselineDistanceM`,
-  `Source`, `ManualEditCount`); sự cố theo `CreatedAt`, xử lý bởi `ResolvedByUser` (không có thì "hệ thống tự đóng").
+- `GET /reports/operations?from&to&floor`: theo ngày; mỗi lượt robot rời trạm theo `ReleasedAt` (`AverageDeliverySec`,
+  `BaselineAverageDeliverySec`, `LateMinutes`, `BaselineLateMinutes`, `Source`, `ManualEditCount`; cộng bằng trung bình theo lượt); sự cố theo `CreatedAt`, xử lý bởi `ResolvedByUser` (không có thì "hệ thống tự đóng").
   Không còn `groupBy`. `sampleDays` luôn 0.
-- `GET /reports/operations/export?…&format=csv|xlsx`: CSV một bảng theo ngày, 18 cột tiếng Việt, UTF-8 BOM, dấu phẩy, CRLF,
+  `avgMin`: phút từ lúc tạo tới lúc giao, chỉ tính đơn không hẹn giờ vì đơn hẹn giờ nằm chờ là đúng ý.
+- `GET /reports/operations/export?…&format=csv|xlsx`: CSV một bảng theo ngày, 20 cột tiếng Việt, UTF-8 BOM, dấu phẩy, CRLF,
   ô văn bản trong nháy kép, ô bắt đầu bằng `= + - @` thêm `'`. XLSX (ClosedXML) 4 sheet: Tổng hợp, Theo ngày, Giao trễ theo khoa,
   Sự cố theo Operator. Tên file `RMMS_bao-cao-van-hanh_yyyyMMdd-HHmm.csv|xlsx`.
 - `GET /reports/robot-performance?floor`: từ 06:00 hôm nay, robot đang trong đội; `retired` đếm mọi robot đã ngừng dùng.
-- `GET /plans/{code}` (ở `PlansController`, Operator tầng mình và Supervisor): lô theo mã `L-…` cùng các nhiệm vụ đã phát.
+- `GET /plans/{code}` (ở `PlansController`, Operator tầng mình và Supervisor): lượt điều phối theo mã `L-…` cùng các nhiệm vụ robot đã nhận.
 
 ## 4. Nhật ký hoạt động
 

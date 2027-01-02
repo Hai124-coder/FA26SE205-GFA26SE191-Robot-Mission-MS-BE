@@ -204,11 +204,11 @@ internal static class ReferenceCatalog
         ("Battery.WarningPercent", "20"), ("Battery.CriticalPercent", "10"),
         ("Pickup.LoadingSeconds", "60"), ("Robot.HeartbeatTimeoutSeconds", "4"),
         ("Incident.OperatorWaitSeconds", "120"), ("Schedule.MaxWaitMinutes", "15"),
-        ("Queue.NormalPriority", "10"), ("Queue.HighPriority", "30"), ("Queue.UrgentPriority", "60"),
+        ("Queue.NormalPriority", "10"), ("Queue.UrgentPriority", "60"),
         ("Queue.WaitStepMinutes", "3"), ("Queue.MaxWaitBonus", "20"), ("Queue.RedeliveryBonus", "15"),
-        ("Scheduler.NormalWeight", "1"), ("Scheduler.HighWeight", "3"), ("Scheduler.UrgentWeight", "6"),
-        ("Scheduler.DistanceBeta", "0.005"), ("Scheduler.GraceSeconds", "60"), ("Import.MaxQuantityPerRow", "600"),
+        ("Scheduler.NormalWeight", "1"), ("Scheduler.UrgentWeight", "6"),
+        ("Scheduler.DistanceBeta", "0.005"), ("Scheduler.GraceSeconds", "300"), ("Import.MaxQuantityPerRow", "600"),
         ("Battery.TripPercentPerMeter", "0.15"), ("Battery.TripReservePercent", "15"),
-        ("Scheduler.NormalDueMinutes", "180"), ("Scheduler.HighDueMinutes", "60"), ("Scheduler.UrgentDueMinutes", "15")
+        ("Scheduler.NormalDueMinutes", "60"), ("Scheduler.UrgentDueMinutes", "15"), ("Scheduler.EarlyMinutes", "10"), ("Scheduler.GatherSeconds", "15")
     ];
 }

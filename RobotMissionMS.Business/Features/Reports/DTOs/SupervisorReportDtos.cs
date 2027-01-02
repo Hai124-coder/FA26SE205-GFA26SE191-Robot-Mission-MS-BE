@@ -13,11 +13,19 @@ public sealed record MissionTypeName(string Code, string Name);
 
 public sealed record OperationsReportQuery(DateOnly? From, DateOnly? To, string? Floor);
 
-/// <summary>The plans of a day or a range: from the start until the last robot is back, and the weighted late minutes, both as planned; Baseline is the
-/// same missions sent one after the other in the order they came in. Plans stored without a duration are left out of the seconds.</summary>
-public sealed record PlanComparison(int Seconds, int BaselineSeconds, double Late, double BaselineLate, double Distance, double BaselineDistance)
+/// <summary>The choices of a day or a range against first come, first served for the same queue at the same moment, both as planned when the robot left: average
+/// seconds until the delivery and weighted late minutes of that queue, both per trip: a mission that waits for several trips is in the queue each time, so sums
+/// would count it again and again. Count: trips with these numbers; older ones have none.</summary>
+public sealed record PlanComparison(int Count, double AverageSeconds, double FirstComeSeconds, double Late, double FirstComeLate)
 {
-    public double? TimeSaving => BaselineSeconds > 0 ? 1 - (double)Seconds / BaselineSeconds : null;
+    public double? TimeSaving => FirstComeSeconds > 0 ? 1 - AverageSeconds / FirstComeSeconds : null;
+
+    public static PlanComparison Of(IReadOnlyCollection<PlanComparison> parts)
+    {
+        var count = parts.Sum(part => part.Count);
+        return new(count, Mean(part => part.AverageSeconds), Mean(part => part.FirstComeSeconds), Mean(part => part.Late), Mean(part => part.FirstComeLate));
+        double Mean(Func<PlanComparison, double> value) => count == 0 ? 0 : parts.Sum(part => value(part) * part.Count) / count;
+    }
 }
 
 /// <summary>rangeDays and repAgg of engine.js over real days only.</summary>

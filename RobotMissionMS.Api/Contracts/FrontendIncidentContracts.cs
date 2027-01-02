@@ -198,7 +198,7 @@ public static class FrontendIncidentMapper
         "DISCONNECTED" when !incident.AsFault => "Robot kết nối lại thì sự cố tự đóng. Chờ lâu mà robot chưa kết nối lại thì Operator chọn xử lý như robot hỏng."
             + (incident.CargoCheck is null ? string.Empty : " Robot mất mạng có thể vẫn đang chạy, nên cần tới xem hàng đang ở đâu trước."),
         "BROKER_DOWN" => "Robot đang chạy vẫn đi tiếp chuyến đã nhận và giữ lại các tin chưa gửi. Báo IT bật lại broker; robot tự nối lại, gửi bù, rồi Operator bấm xác nhận.",
-        "AI_DOWN" => "Vẫn điều phối được: các kế hoạch tiếp theo dùng thuật toán dự phòng (đơn khẩn trước, mỗi chuyến một đơn) cho tới khi AI chạy lại.",
+        "AI_DOWN" => "Robot vẫn tự đi: hệ thống xếp bằng thuật toán dự phòng (đơn Khẩn trước, mỗi chuyến một đơn) cho tới khi AI chạy lại.",
         "SCHEDULE_LATE" => "Lịch không bị bỏ: robot rảnh đầu tiên đúng loại sẽ chạy lượt này. Operator chỉ cần ghi nhận.",
         _ when incident.CargoUnsure => "Hệ thống bị thiếu tin từ robot nên chưa biết hàng đang ở đâu. Xem ngăn của robot, gọi khoa rồi chọn.",
         "LOW_BATTERY" when !incident.AsFault => "Robot vẫn chạy nốt chuyến rồi về sạc. Nếu thấy không kịp, Operator chọn xử lý như robot hỏng.",
@@ -207,7 +207,7 @@ public static class FrontendIncidentMapper
         _ => incident.Cargo switch
         {
             IncidentCargoState.Onboard => "Robot khác không lấy lại được hàng trong robot hỏng và kho không xuất lần 2, nên cử người tới lấy hàng ra giao tay. Lấy hết hàng rồi robot mới đi bảo trì.",
-            IncidentCargoState.Pickup => "Có robot cùng loại rảnh thì hệ thống tự giao cả chuyến, chạy lại từ điểm lấy. Không có thì Operator chọn cử người giao tay hoặc trả về hàng chờ với ưu tiên cao.",
+            IncidentCargoState.Pickup => "Có robot cùng loại rảnh thì hệ thống tự giao cả chuyến, chạy lại từ điểm lấy. Không có thì Operator chọn cử người giao tay hoặc trả về hàng chờ, robot nào rảnh trước thì nhận.",
             IncidentCargoState.Route => "Giao phần điểm còn lại cho robot cùng loại, hoặc cử người làm nốt. Bỏ lượt này thì lịch kế tiếp vẫn chạy.",
             _ => "Không có hàng cần xử lý, chỉ cần đưa robot đi bảo trì hoặc sạc."
         }

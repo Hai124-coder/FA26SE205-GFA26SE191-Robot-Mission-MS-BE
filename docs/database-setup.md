@@ -41,6 +41,7 @@ thêm `--single-transaction`.
 | 028_robot_type_home_label_mode_commands | Cột `RobotTypes.HomeLabel` (nhãn nơi về nghỉ và sạc, SC-05), lệnh outbox `SUSPEND`, `ACTIVATE` | CHƯA | CHƯA |
 | 029_trip_battery_and_due_times | 5 dòng `SystemSettings` (chỉ dữ liệu): pin mỗi mét, pin dự trữ, hạn ngầm của đơn không ghi hạn | CHƯA | CHƯA |
 | 030_lost_robot_after_four_seconds | `Robot.HeartbeatTimeoutSeconds` 5 → 4 (chỉ dữ liệu, giữ nguyên nếu Admin đã đặt số khác), để cảnh báo mất robot hiện trong 5 giây (NFR-02) | CHƯA | CHƯA |
+| 031_continuous_dispatch | Điều phối liên tục: tạm dừng theo tầng, giữ đơn và robot Operator chọn, thời gian giao trung bình của từng lượt; chỉ còn hai mức ưu tiên (`HIGH` thành `NORMAL`); huỷ các kế hoạch nháp; khung giờ hẹn 10 phút trước, 5 phút sau | CHƯA | CHƯA |
 | Seeder `--apply` | Dữ liệu nền, tài khoản mẫu | **Đã chạy** 30/11/2026 | Không chạy |
 | Seeder `--demo` | Dữ liệu vận hành mẫu | **Đã chạy** 30/11/2026 | Không chạy |
 | Seeder `--history` | 14 ngày vận hành trước đó | Chưa chạy | Không chạy |
@@ -85,9 +86,9 @@ username và mật khẩu từ project Supabase của bạn. Cấu hình SSL Req
 mã hóa đường truyền; khi triển khai nên cấu hình VerifyFull với chứng chỉ tin cậy
 theo hướng dẫn Supabase, thay vì bỏ qua xác minh chứng chỉ.
 
-## Cấu hình MQTT cho phát lệnh
+## Cấu hình MQTT để gửi lệnh cho robot
 
-Worker phát lệnh MQTT mặc định tắt (`Mqtt:Enabled=false`) nên có thể chạy API khi
+Worker gửi lệnh MQTT mặc định tắt (`Mqtt:Enabled=false`) nên có thể chạy API khi
 chưa có broker. Khi tích hợp broker, đặt các giá trị nhạy cảm trong User Secrets
 hoặc biến môi trường, không đặt trong `appsettings.json`:
 

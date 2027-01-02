@@ -16,14 +16,14 @@ internal enum HistoryStory
     StoreSlow, StoreSlowAlone,
     /// <summary>A1: nobody takes the goods in time. Taken a little later; or brought back and delivered again; or brought back and cancelled.</summary>
     WardSlow, WardAwayAgain, WardAwayCancelled,
-    /// <summary>B2: the robot breaks down with cargo, a person delivers it. BrokenLate: one of the deadlines is missed by that.</summary>
+    /// <summary>B2: the robot breaks down with cargo, a person delivers it. BrokenLate: one appointment is missed by that.</summary>
     Broken, BrokenLate,
     /// <summary>B1: the robot breaks down before the pickup, the spare robot takes the trip.</summary>
     BrokenEarly,
-    /// <summary>E3: the AI does not answer, the plan comes from the rules. The Operator notes it, or the next plan with the AI closes it.</summary>
+    /// <summary>E3: the AI does not answer, the rules choose. The Operator notes it, or the next answer of the AI closes it.</summary>
     AiDown, AiDownAlone,
-    /// <summary>Late without an incident: one supply too many for the only robot, a plan released too late, a deadline no robot can keep.</summary>
-    TooManySupplies, LateRelease, TightDeadline
+    /// <summary>Late without an incident: one supply too many for the only robot, a floor the Operator left paused too long, an appointment no robot can keep.</summary>
+    TooManySupplies, PausedLong, TightDeadline
 }
 
 /// <summary>Fixed lists of the past two weeks: people, more items, what the departments ask for, the old timetable and forgotten passwords.</summary>
@@ -64,52 +64,55 @@ internal static class HistoryCatalog
         new("VT-SHTAY", "SUPPLY_DELIVERY", "Dung dịch sát khuẩn tay 500 ml", "chai", "chai 500 ml có vòi bơm", 0.55m, 16, "Thể tích ngăn")
     ];
 
+    /// <summary>Who asked for an order that is usually not urgent, and why.</summary>
+    internal static readonly string[] UrgentReasons = ["BS trực yêu cầu: bệnh nhân trở nặng", "Trưởng khoa yêu cầu: hết thuốc ở tủ trực", "Điều dưỡng trưởng yêu cầu: có ca mới nhập khoa"];
+
     /// <summary>What the departments of a floor ask for, with the usual amount and priority.</summary>
     internal sealed record Demand(string Floor, string Item, MissionPriority Priority, int Min, int Max, int Step, string[] Departments, string[] Notes);
 
     internal static readonly Demand[] Demands =
     [
-        new("F2", "TH-NORA", Urgent, 10, 30, 5, ["ICU"], ["Thuốc vận mạch", "Bổ sung xe cấp cứu"]),
-        new("F2", "TH-CEFT", High, 10, 40, 10, ["SURG", "WARD-A", "PEDS"], ["Kháng sinh trước mổ", "Kháng sinh theo y lệnh"]),
+        new("F2", "TH-NORA", Urgent, 10, 30, 5, ["ICU"], ["BS trực ICU yêu cầu: tụt huyết áp", "Điều dưỡng trưởng ICU yêu cầu: bổ sung xe cấp cứu"]),
+        new("F2", "TH-CEFT", Normal, 10, 40, 10, ["SURG", "WARD-A", "PEDS"], ["Kháng sinh trước mổ", "Kháng sinh theo y lệnh"]),
         new("F2", "TH-PARA", Normal, 10, 40, 10, ["WARD-A", "WARD-B", "PEDS", "CARD", "SURG"], ["Giảm đau", "Hạ sốt", "Theo y lệnh"]),
         new("F2", "TH-AMOX", Normal, 10, 25, 5, ["PEDS", "RESP", "WARD-B"], ["Theo y lệnh", "Viêm hô hấp"]),
-        new("F2", "TH-INSU", High, 5, 20, 5, ["WARD-A", "WARD-B", "CARD"], ["Insulin trước ăn", "Bổ sung tủ trực"]),
+        new("F2", "TH-INSU", Normal, 5, 20, 5, ["WARD-A", "WARD-B", "CARD"], ["Insulin trước ăn", "Bổ sung tủ trực"]),
         new("F2", "TH-SALB", Normal, 5, 20, 5, ["RESP", "PEDS"], ["Thuốc khí dung"]),
         new("F2", "TH-NACL", Normal, 4, 12, 2, ["ICU", "SURG", "WARD-A", "WARD-B"], ["Dịch truyền"]),
         new("F2", "TH-OMEP", Normal, 10, 40, 10, ["ICU", "SURG", "WARD-B"], ["Dự phòng loét dạ dày"]),
-        new("F2", "TH-FURO", High, 10, 30, 10, ["CARD", "ICU"], ["Suy tim, phù"]),
+        new("F2", "TH-FURO", Normal, 10, 30, 10, ["CARD", "ICU"], ["Suy tim, phù"]),
         new("F2", "TH-GLUC", Normal, 4, 8, 2, ["WARD-A", "ICU", "PEDS"], ["Dịch truyền"]),
-        new("F2", "TH-ENOX", High, 5, 20, 5, ["CARD", "SURG"], ["Dự phòng huyết khối"]),
+        new("F2", "TH-ENOX", Normal, 5, 20, 5, ["CARD", "SURG"], ["Dự phòng huyết khối"]),
         new("F2", "VT-GANG-S", Normal, 5, 15, 5, ["PEDS", "WARD-A", "LAB"], [""]),
         new("F2", "VT-GANG-M", Normal, 5, 15, 5, ["ICU", "SURG", "WARD-B", "LAB"], [""]),
         new("F2", "VT-GAC", Normal, 20, 80, 20, ["SURG", "WARD-A", "RESP", "WARD-B"], ["Bổ sung tủ vật tư"]),
         new("F2", "VT-BOM5", Normal, 2, 8, 2, ["ICU", "PEDS", "LAB", "WARD-B"], [""]),
-        new("F2", "VT-TBANG", High, 5, 20, 5, ["SURG", "WARD-A"], ["Thay băng sau mổ"]),
+        new("F2", "VT-TBANG", Normal, 5, 20, 5, ["SURG", "WARD-A"], ["Thay băng sau mổ"]),
         new("F2", "VT-KTRANG", Normal, 6, 24, 6, ["RESP", "CARD", "PEDS"], [""]),
         new("F2", "VT-DTRUYEN", Normal, 20, 60, 10, ["ICU", "WARD-A", "PEDS", "CARD"], ["Bổ sung tủ vật tư"]),
-        new("F2", "VT-KLUON", High, 4, 12, 2, ["ICU", "PEDS", "WARD-B"], ["Sắp hết kim luồn"]),
+        new("F2", "VT-KLUON", Normal, 4, 12, 2, ["ICU", "PEDS", "WARD-B"], ["Sắp hết kim luồn"]),
         new("F2", "VT-SHTAY", Normal, 4, 12, 4, ["WARD-A", "WARD-B", "ICU", "CARD"], [""]),
-        new("F2", "XN-MAU", High, 10, 40, 5, ["LAB"], ["Mẫu sinh hoá buổi sáng", "Công thức máu"]),
-        new("F2", "XN-KHIMAU", Urgent, 1, 4, 1, ["LAB"], ["Khí máu ICU"]),
+        new("F2", "XN-MAU", Normal, 10, 40, 5, ["LAB"], ["Mẫu sinh hoá buổi sáng", "Công thức máu"]),
+        new("F2", "XN-KHIMAU", Urgent, 1, 4, 1, ["LAB"], ["BS trực ICU yêu cầu: khí máu động mạch"]),
         new("F2", "XN-NTIEU", Normal, 4, 16, 4, ["LAB"], ["Tổng phân tích nước tiểu"]),
         new("F2", "XN-DOM", Normal, 2, 8, 2, ["LAB"], ["Nuôi cấy đờm"]),
-        new("F3", "TH-CEFT", High, 10, 40, 10, ["SURG-A", "SURG-B", "ORTHO"], ["Kháng sinh dự phòng", "Kháng sinh theo y lệnh"]),
+        new("F3", "TH-CEFT", Normal, 10, 40, 10, ["SURG-A", "SURG-B", "ORTHO"], ["Kháng sinh dự phòng", "Kháng sinh theo y lệnh"]),
         new("F3", "TH-PARA", Normal, 10, 30, 10, ["RECOV", "ORTHO", "OBS", "ENT", "SURG-A"], ["Giảm đau sau mổ", "Theo y lệnh"]),
         new("F3", "TH-NACL", Normal, 4, 12, 2, ["OBS", "RECOV", "OR", "SURG-B"], ["Dịch truyền"]),
         new("F3", "TH-SALB", Normal, 5, 15, 5, ["ENT"], ["Thuốc khí dung"]),
         new("F3", "TH-OMEP", Normal, 10, 30, 10, ["SURG-A", "ENDO", "RECOV"], ["Trước nội soi", "Dự phòng loét dạ dày"]),
-        new("F3", "TH-ENOX", High, 5, 20, 5, ["ORTHO", "SURG-B"], ["Dự phòng huyết khối"]),
+        new("F3", "TH-ENOX", Normal, 5, 20, 5, ["ORTHO", "SURG-B"], ["Dự phòng huyết khối"]),
         new("F3", "TH-GLUC", Normal, 4, 8, 2, ["OBS", "RECOV"], ["Dịch truyền"]),
         new("F3", "TH-AMOX", Normal, 10, 25, 5, ["ENT", "OBS"], ["Theo y lệnh"]),
-        new("F3", "TH-NORA", Urgent, 10, 20, 5, ["OR", "RECOV"], ["Thuốc vận mạch"]),
+        new("F3", "TH-NORA", Urgent, 10, 20, 5, ["OR", "RECOV"], ["BS gây mê yêu cầu: tụt huyết áp"]),
         new("F3", "VT-GANG-S", Normal, 5, 15, 5, ["OBS", "ENT"], [""]),
         new("F3", "VT-GANG-M", Normal, 5, 15, 5, ["OR", "SURG-A", "ENDO", "SURG-B"], [""]),
         new("F3", "VT-GAC", Normal, 20, 80, 20, ["SURG-A", "SURG-B", "ORTHO", "OR"], ["Bổ sung tủ vật tư"]),
         new("F3", "VT-BOM5", Normal, 2, 8, 2, ["RECOV", "OBS"], [""]),
-        new("F3", "VT-TBANG", High, 5, 20, 5, ["SURG-A", "ORTHO", "OR"], ["Bộ dụng cụ phẫu thuật", "Thay băng sau mổ"]),
+        new("F3", "VT-TBANG", Normal, 5, 20, 5, ["SURG-A", "ORTHO", "OR"], ["Bộ dụng cụ phẫu thuật", "Thay băng sau mổ"]),
         new("F3", "VT-KTRANG", Normal, 6, 24, 6, ["ENT", "XRAY", "ENDO"], [""]),
         new("F3", "VT-DTRUYEN", Normal, 20, 60, 10, ["RECOV", "OBS", "OR"], ["Bổ sung tủ vật tư"]),
-        new("F3", "VT-KLUON", High, 4, 12, 2, ["RECOV", "OR"], ["Sắp hết kim luồn"]),
+        new("F3", "VT-KLUON", Normal, 4, 12, 2, ["RECOV", "OR"], ["Sắp hết kim luồn"]),
         new("F3", "VT-SHTAY", Normal, 4, 12, 4, ["XRAY", "ENDO", "ORTHO", "SURG-B"], [""])
     ];
 
@@ -169,11 +172,11 @@ internal static class HistoryCatalog
         new(0, 'B', HistoryStory.OfflineLong), new(0, 'D', HistoryStory.TightDeadline), new(1, 'A', HistoryStory.WardSlow), new(1, 'D', HistoryStory.AiDown),
         new(2, 'A', HistoryStory.Obstacle), new(2, 'B', HistoryStory.OfflineShort, "SUP"), new(2, 'E', HistoryStory.TooManySupplies, "SUP"),
         new(3, 'E', HistoryStory.BrokenLate), new(4, 'A', HistoryStory.WardAwayAgain), new(5, 'B', HistoryStory.StoreSlow, "SUP"),
-        new(5, 'C', HistoryStory.OfflineShort), new(5, 'E', HistoryStory.LateRelease), new(6, 'B', HistoryStory.TooManySupplies, "SUP"),
+        new(5, 'C', HistoryStory.OfflineShort), new(5, 'E', HistoryStory.PausedLong), new(6, 'B', HistoryStory.TooManySupplies, "SUP"),
         new(6, 'C', HistoryStory.AiDown), new(6, 'G', HistoryStory.BrokenEarly), new(7, 'A', HistoryStory.OfflineLong), new(7, 'D', HistoryStory.TightDeadline),
         new(7, 'E', HistoryStory.WardAwayCancelled), new(8, 'A', HistoryStory.Obstacle, "SUP"), new(8, 'B', HistoryStory.BrokenLate, "SUP"),
         new(9, 'B', HistoryStory.OfflineLong), new(9, 'E', HistoryStory.TooManySupplies, "SUP"), new(10, 'D', HistoryStory.AiDownAlone),
-        new(11, 'A', HistoryStory.StoreSlowAlone), new(11, 'B', HistoryStory.Broken), new(12, 'A', HistoryStory.LateRelease), new(12, 'B', HistoryStory.OfflineShort),
+        new(11, 'A', HistoryStory.StoreSlowAlone), new(11, 'B', HistoryStory.Broken), new(12, 'A', HistoryStory.PausedLong), new(12, 'B', HistoryStory.OfflineShort),
         new(12, 'D', HistoryStory.TightDeadline), new(12, 'E', HistoryStory.WardSlow), new(13, 'A', HistoryStory.Obstacle)
     ];
 

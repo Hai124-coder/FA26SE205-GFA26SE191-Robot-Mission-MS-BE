@@ -142,7 +142,9 @@ public sealed class RequestTests(ApiFixture api)
         await RejectedAsync(Form(department: "F2-WARD-Z"), "Không có khoa “F2-WARD-Z” trên bản đồ (C1)");
         await RejectedAsync(Form(department: ""), "Không có khoa “(trống)” trên bản đồ (C1)");
         await RejectedAsync(Form(department: "F2-PHARM"), "“Phòng thuốc” không phải nơi nhận hàng (C1)");
-        await RejectedAsync(Form(priority: "GAP"), "Ưu tiên phải là Thường, Cao hoặc Khẩn");
+        await RejectedAsync(Form(priority: "GAP"), "Ưu tiên phải là Thường hoặc Khẩn");
+        await RejectedAsync(Form(priority: "HIGH"), "Ưu tiên phải là Thường hoặc Khẩn");
+        await RejectedAsync(Form(priority: "URGENT"), "Đơn Khẩn phải ghi ai yêu cầu và lý do ở ô Ghi chú");
         await RejectedAsync(Form(note: new string('a', 501)), "Ghi chú tối đa 500 ký tự");
     }
 
@@ -176,14 +178,14 @@ public sealed class RequestTests(ApiFixture api)
         try
         {
             Task<ApiReply> Preview(string deadline) => oper.PostAsync("/requests/preview", Form(deadline: deadline));
-            Assert.Equal("Hạn giao 09:59 đã qua (C1)", (await Preview("09:59")).Text("error"));
-            Assert.Equal("Hạn giao 10:00 đã qua (C1)", (await Preview("10:00")).Text("error"));
-            Assert.Equal("Hạn giao phải có dạng HH:MM", (await Preview("25:00")).Text("error"));
-            Assert.Equal("Hạn giao phải có dạng HH:MM", (await Preview("10h30")).Text("error"));
+            Assert.Equal("Giờ hẹn 09:59 đã qua (C1)", (await Preview("09:59")).Text("error"));
+            Assert.Equal("Giờ hẹn 10:00 đã qua (C1)", (await Preview("10:00")).Text("error"));
+            Assert.Equal("Giờ hẹn phải có dạng HH:MM", (await Preview("25:00")).Text("error"));
+            Assert.Equal("Giờ hẹn phải có dạng HH:MM", (await Preview("10h30")).Text("error"));
             Assert.True((bool)(await Preview("10:30")).Body!["valid"]!);
             var created = await oper.PostAsync("/requests", Form(deadline: "10:30"));
             Assert.Equal("10:30", created.Body!["tasks"]![0]!["deadline"]!.ToString());
-            (await oper.PostAsync("/requests", Form(deadline: "09:00"))).IsProblem(400, "VALIDATION", "Hạn giao 09:00 đã qua (C1)");
+            (await oper.PostAsync("/requests", Form(deadline: "09:00"))).IsProblem(400, "VALIDATION", "Giờ hẹn 09:00 đã qua (C1)");
         }
         finally { api.Clock.Offset = TimeSpan.Zero; }
     }
@@ -240,9 +242,9 @@ public sealed class RequestTests(ApiFixture api)
             Assert.Equal(201, (await oper.PostAsync("/requests", form)).Status);
             var queued = Assert.Single((await oper.GetAsync("/tasks/queue")).Body!["items"]!.AsArray())!;
             Assert.Equal(("08:00", "08:00 sáng mai"), (queued["deadline"]!.ToString(), queued["deadlineText"]!.ToString()));
-            var plan = (await oper.PostAsync("/plans")).Body!;
-            var planned = plan["trips"]!.AsArray().SelectMany(trip => trip!["tasks"]!.AsArray()).Concat(plan["waiting"]!.AsArray()).Single()!;
-            Assert.Equal("08:00 sáng mai", planned["deadlineText"]!.ToString());
+            await api.DispatchAsync();
+            var waiting = Assert.Single((await oper.GetAsync("/dispatch")).Body!["waiting"]!.AsArray())!;
+            Assert.Equal(("08:00 sáng mai", "APPOINTMENT"), (waiting["deadlineText"]!.ToString(), waiting["reason"]!.ToString()));
         }
         finally { api.Clock.Offset = TimeSpan.Zero; }
     }

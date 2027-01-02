@@ -21,12 +21,12 @@ namespace RobotMissionMS.Seeder;
 public sealed partial class HistoryDataSeeder(RobotMissionDbContext db, DateTime? clock = null)
 {
     internal const int Days = 14;
-    private const string FirstPlan = "L-003";
+    private const string FirstPlan = "L-006";
     private static readonly TimeSpan Vietnam = TimeSpan.FromHours(7);
     private readonly DateTime today = VietnamTime.StartOfDay(clock ?? DateTime.UtcNow);
 
     // Free numbers under the sequences of the database (NV and YC start at 1000, the others at 100).
-    private readonly Dictionary<string, int> codes = new() { ["NV"] = 111, ["YC"] = 48, ["L"] = 3, ["NH"] = 3, ["SC"] = 3, ["FILE"] = 4 };
+    private readonly Dictionary<string, int> codes = new() { ["NV"] = 111, ["YC"] = 48, ["L"] = 6, ["NH"] = 3, ["SC"] = 3, ["FILE"] = 4 };
     private readonly Dictionary<string, Floor> floors = [];
     private readonly Dictionary<Guid, Machine> machines = [];
     private readonly Dictionary<DateTime, int> moments = [];
@@ -91,7 +91,7 @@ public sealed partial class HistoryDataSeeder(RobotMissionDbContext db, DateTime
             imported.Clear();
             await db.SaveChangesAsync(ct);
         }
-        Console.WriteLine($"History added: {Days} days, missions={codes["NV"] - 111}, plans={codes["L"] - 3}, incidents={codes["SC"] - 3}, files={codes["FILE"] - 4}, "
+        Console.WriteLine($"History added: {Days} days, missions={codes["NV"] - 111}, plans={codes["L"] - 6}, incidents={codes["SC"] - 3}, files={codes["FILE"] - 4}, "
             + $"users={HistoryCatalog.Staff.Length}, items={HistoryCatalog.Items.Length}.");
         return true;
     }
@@ -365,7 +365,7 @@ public sealed partial class HistoryDataSeeder(RobotMissionDbContext db, DateTime
         }
         if (action is not null) Log(at, action, mission is null ? $"Trip:{trip.Id:D}" : $"Mission:{mission.Id:D}", trip.ZoneId);
         var message = new TripExecutionEvent(trip.Id, trip.RobotId, type, new DateTimeOffset(at, TimeSpan.Zero), stop?.Seq, mission?.Id, reported);
-        foreach (var line in TripEvents.Describe(message, trip, at, false, onboard).ToList()) Add(line);
+        foreach (var line in TripEvents.Describe(message, trip, at, false, onboard, Punctuality.DefaultSeconds).ToList()) Add(line);
     }
 
     private void Move(Mission mission, MissionStatus to, DateTime at, User? by, string reason)
@@ -401,6 +401,14 @@ public sealed partial class HistoryDataSeeder(RobotMissionDbContext db, DateTime
     {
         var number = codes[kind]++;
         return $"{kind}-{number.ToString(kind is "NV" or "YC" ? "0000" : kind == "FILE" ? "0" : "000")}";
+    }
+
+    /// <summary>The numbers under 100 are free; from there on the sequence of the database goes on, or the next robot that leaves would get a code of the past.</summary>
+    private async Task<string> PlanCodeAsync(CancellationToken ct)
+    {
+        if (codes["L"] < 100) return Code("L");
+        codes["L"]++;
+        return "L-" + (await db.Database.SqlQuery<long>($"SELECT nextval('public.\"PlanCode_seq\"'::regclass) AS \"Value\"").ToListAsync(ct)).Single();
     }
 
     /// <summary>Trip codes come from the sequence of the database, as in TripCodes.</summary>

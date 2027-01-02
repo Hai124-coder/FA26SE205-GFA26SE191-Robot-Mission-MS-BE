@@ -20,14 +20,16 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
         var total = await missions.CountAsync(cancellationToken);
         var entities = await missions.OrderByDescending(m => m.CreatedAt).ThenBy(m => m.MissionCode).Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(cancellationToken);
         var settings = await QueuePriority.LoadAsync(db, cancellationToken);
+        var lateAfter = await db.LateAfterSecondsAsync(cancellationToken);
         var now = clock.GetUtcNow().UtcDateTime;
-        return TaskListResult.Success(new PagedResponse<TaskResponse> { Items = entities.Select(m => ToTask(m, settings, now)).ToList(), Page = query.Page, PageSize = query.PageSize, Total = total });
+        return TaskListResult.Success(new PagedResponse<TaskResponse> { Items = entities.Select(m => ToTask(m, settings, lateAfter, now)).ToList(), Page = query.Page, PageSize = query.PageSize, Total = total });
     }
 
     public async Task<TaskQueueResult> GetQueueAsync(TaskQueueQuery query, string? operatorFloor, CancellationToken cancellationToken = default)
     {
         if (!Validator.TryValidateObject(query, new ValidationContext(query), null, true)) return TaskQueueResult.Failure(TaskReadError.InvalidQuery);
         var settings = await QueuePriority.LoadAsync(db, cancellationToken);
+        var lateAfter = await db.LateAfterSecondsAsync(cancellationToken);
         var statuses = new[] { MissionStatus.Pending, MissionStatus.Rescheduled, MissionStatus.Assigned, MissionStatus.InProgress, MissionStatus.DeliveryFailed };
         var missions = Display().Where(m => statuses.Contains(m.Status));
         if ((operatorFloor ?? Normalize(query.Floor)) is { } floor) missions = missions.Where(m => m.Zone.Code == floor);
@@ -42,7 +44,7 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
             .ThenByDescending(m => IsWaiting(m) ? QueuePriority.Score(m, settings, now) : 0)
             .ThenBy(m => IsWaiting(m) ? m.CreatedAt : m.Trip?.DispatchedAt ?? DateTime.MinValue)
             .ThenBy(m => m.MissionCode.Length).ThenBy(m => m.MissionCode, StringComparer.Ordinal);
-        return TaskQueueResult.Success(new TaskQueueResponse(ordered.Select(m => ToTask(m, settings, now)).ToList(), types));
+        return TaskQueueResult.Success(new TaskQueueResponse(ordered.Select(m => ToTask(m, settings, lateAfter, now)).ToList(), types));
     }
 
     public async Task<TaskDetailResult> GetTaskAsync(string code, string? operatorFloor, CancellationToken cancellationToken = default)
@@ -50,7 +52,7 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
         var mission = await Display().SingleOrDefaultAsync(m => m.MissionCode == code, cancellationToken);
         if (mission is null) return TaskDetailResult.Failure(TaskReadError.NotFound);
         if (operatorFloor is not null && mission.Zone.Code != operatorFloor) return TaskDetailResult.Failure(TaskReadError.FloorForbidden);
-        return TaskDetailResult.Success(ToTask(mission, await QueuePriority.LoadAsync(db, cancellationToken), clock.GetUtcNow().UtcDateTime));
+        return TaskDetailResult.Success(ToTask(mission, await QueuePriority.LoadAsync(db, cancellationToken), await db.LateAfterSecondsAsync(cancellationToken), clock.GetUtcNow().UtcDateTime));
     }
 
     public async Task<TaskRequestResult> GetByRequestAsync(string requestCode, string? operatorFloor, CancellationToken cancellationToken = default)
@@ -60,9 +62,10 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
         var visible = missions.Where(m => operatorFloor is null || m.Zone.Code == operatorFloor).ToList();
         if (visible.Count == 0) return TaskRequestResult.Failure(TaskReadError.FloorForbidden);
         var settings = await QueuePriority.LoadAsync(db, cancellationToken);
+        var lateAfter = await db.LateAfterSecondsAsync(cancellationToken);
         var now = clock.GetUtcNow().UtcDateTime;
         return TaskRequestResult.Success(visible.OrderBy(m => m.MissionCode.Length).ThenBy(m => m.MissionCode, StringComparer.Ordinal)
-            .Select(m => ToTask(m, settings, now)).ToList());
+            .Select(m => ToTask(m, settings, lateAfter, now)).ToList());
     }
 
     /// <summary>pgMHist: missions of the days that ended, failed once or were sent back to the queue, newest first.</summary>
@@ -83,7 +86,8 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
                 || (m.ItemCodeSnapshot != null && m.ItemCodeSnapshot.Contains(text)) || (m.ItemNameSnapshot != null && EF.Functions.ILike(m.ItemNameSnapshot, $"%{text}%")));
         var rows = await missions.ToListAsync(cancellationToken);
         var settings = await QueuePriority.LoadAsync(db, cancellationToken);
-        return TaskHistoryResult.Success(rows.Select(m => ToHistory(m, settings, now))
+        var lateAfter = await db.LateAfterSecondsAsync(cancellationToken);
+        return TaskHistoryResult.Success(rows.Select(m => ToHistory(m, settings, lateAfter, now))
             .OrderByDescending(item => item.DoneAt ?? item.CreatedAt).ThenBy(item => item.Task.MissionCode.Length).ThenBy(item => item.Task.MissionCode, StringComparer.Ordinal).ToList());
     }
 
@@ -147,13 +151,13 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
         return name.EndsWith(" giao tay", StringComparison.Ordinal) ? name[..^" giao tay".Length] : name;
     }
 
-    private static TaskHistoryItem ToHistory(Mission m, QueuePrioritySettings settings, DateTime now)
+    private static TaskHistoryItem ToHistory(Mission m, QueuePrioritySettings settings, int lateAfter, DateTime now)
     {
         var history = m.MissionStatusHistories.OrderBy(h => h.ChangedAt).ToList();
         var failedAt = history.LastOrDefault(h => h.ToStatus == MissionStatus.DeliveryFailed)?.ChangedAt;
         return new TaskHistoryItem
         {
-            Task = ToTask(m, settings, now), CreatedAt = m.CreatedAt, DoneAt = m.CompletedAt ?? failedAt,
+            Task = ToTask(m, settings, lateAfter, now), CreatedAt = m.CreatedAt, DoneAt = m.CompletedAt ?? failedAt,
             PickupName = m.FromLocation?.Name ?? m.Trip?.TripStops.Where(stop => stop.Action == TripStopAction.Pickup).Select(stop => stop.Location.Name).FirstOrDefault(),
             CancelReason = m.Status == MissionStatus.Cancelled ? history.LastOrDefault(h => h.ToStatus == MissionStatus.Cancelled)?.Reason : null,
             LastFailNote = failedAt is null ? null : m.FailNote, EverFailed = m.FailCount > 0 || failedAt is not null,
@@ -182,15 +186,15 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
     private static bool IsValid(TaskListQuery q) => Validator.TryValidateObject(q, new ValidationContext(q), null, true) && (!q.From.HasValue || !q.To.HasValue || q.From <= q.To);
     private static bool IsWaiting(Mission m) => m.Status is MissionStatus.Pending or MissionStatus.Rescheduled;
 
-    // isLate() of engine.js: one minute of tolerance, measured at the arrival of the robot.
-    private static bool IsLate(Mission m, DateTime now)
+    // isLate() of engine.js: some minutes of tolerance (a setting), measured at the arrival of the robot.
+    private static bool IsLate(Mission m, int lateAfter, DateTime now)
     {
         if (m.DeadlineAt is not { } deadline || m.Status is MissionStatus.Cancelled or MissionStatus.DeliveryFailed) return false;
         var arrived = m.Trip?.TripStops.FirstOrDefault(stop => stop.Action == TripStopAction.Drop && stop.LocationId == m.ToLocationId)?.ArrivedAt;
-        return (m.CompletedAt ?? arrived ?? now) >= deadline.AddMinutes(1);
+        return (m.CompletedAt ?? arrived ?? now) >= deadline.AddSeconds(lateAfter);
     }
 
-    private static TaskResponse ToTask(Mission m, QueuePrioritySettings settings, DateTime now)
+    private static TaskResponse ToTask(Mission m, QueuePrioritySettings settings, int lateAfter, DateTime now)
     {
         var waiting = IsWaiting(m);
         var failed = m.Status == MissionStatus.DeliveryFailed;
@@ -201,7 +205,7 @@ public sealed class TaskReadService(RobotMissionDbContext db, TimeProvider? time
             MaxQtyPerSlot = m.Item?.MaxQtyPerSlot, WeightKg = m.WeightKgSnapshot, Note = m.Note, Department = m.ToLocation?.Code,
             DepartmentName = m.ToLocation?.Name, Floor = m.Zone.Code, Priority = DatabaseNames.Of(m.Priority), DeadlineAt = m.DeadlineAt,
             DeadlineText = m.DeadlineAt is { } deadline ? VietnamTime.Due(deadline, now) : null,
-            IsLate = IsLate(m, now), WaitedSeconds = Math.Max(0, (long)Math.Round((now - m.CreatedAt).TotalSeconds)),
+            IsLate = IsLate(m, lateAfter, now), WaitedSeconds = Math.Max(0, (long)Math.Round((now - m.CreatedAt).TotalSeconds)),
             Score = waiting ? QueuePriority.Parts(m, settings, now) : null, Status = DatabaseNames.Of(m.Status),
             RobotCode = waiting ? null : m.Trip?.Robot.RobotCode, SlotNo = waiting ? null : m.SlotNo, FailNote = failed ? m.FailNote : null,
             FailCount = m.FailCount, IsOnboard = m.OnboardSince is not null,

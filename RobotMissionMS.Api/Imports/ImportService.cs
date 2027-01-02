@@ -31,7 +31,7 @@ public interface IImportService
 
 /// <summary>Drafts keep what was typed; every read checks the rows again because a deadline may have passed in the meantime.</summary>
 public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser parser, IRequestCatalogRepository catalog, MissionWriter writer,
-    TimeProvider clock, IPlanCommandService plans, IMissionRealtimePublisher missionRealtime, IActivityRealtimePublisher activityRealtime,
+    TimeProvider clock, IDispatchSignal dispatch, IMissionRealtimePublisher missionRealtime, IActivityRealtimePublisher activityRealtime,
     IOperationsRealtimePublisher realtime, HospitalFileFloors fileFloors) : IImportService
 {
     public const long MaximumUploadBytes = 10 * 1024 * 1024;
@@ -161,7 +161,7 @@ public sealed class ImportService(RobotMissionDbContext db, IExcelImportParser p
                 + (skipped > 0 ? $", bỏ {skipped} dòng đã nhập trước đó" : string.Empty) });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await plans.IncludeNewMissionsAsync(floor, "Tự soạn vì có đơn mới từ file Excel", cancellationToken);
+        dispatch.Wake(floor);
 
         await missionRealtime.PublishQueueChangedAsync(floor, await db.CountWaitingAsync(zoneId, cancellationToken), cancellationToken);
         await activityRealtime.PublishAsync(floor, new ActivityRealtimeEvent(now, "IMPORT_COMMITTED", target, userId), cancellationToken);

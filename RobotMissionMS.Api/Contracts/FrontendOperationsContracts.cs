@@ -8,62 +8,46 @@ namespace RobotMissionMS.Api.Contracts;
 /// <summary>Compatibility projections for the existing dispatch, trips and incidents React screens.</summary>
 public static class FrontendOperationsContracts
 {
-    /// <summary>planDto of the mock. Battery and robot state come from the live robots of the floor.</summary>
-    public static object ToFrontendPlan(this PlanDetailResponse plan, IReadOnlyDictionary<string, FrontendRobot> robots)
+    /// <summary>The dispatch screen. Battery and robot state come from the live robots of the floor.</summary>
+    public static object ToFrontend(this DispatchBoardResponse board, IReadOnlyDictionary<string, FrontendRobot> robots, DateTime now) => new
     {
-        var tasks = plan.Tasks.Where(task => task.Status == "ASSIGNED").ToList();
-        return new
+        floor = board.Floor, paused = board.PausedAt is not null, pausedBy = board.PausedBy, pausedAt = ClockOrNull(board.PausedAt), maintenance = board.Maintenance, source = board.Source,
+        gatherSeconds = board.GatherSeconds, earlyMinutes = board.EarlyMinutes, lateMinutes = board.LateMinutes,
+        robots = board.Robots.Select(robot =>
         {
-            version = new PlanVersion(plan.PlanCode, plan.Version).ToString(),
-            createdAt = Clock(plan.CreatedAt), auto = (plan.Reason ?? string.Empty).StartsWith("Tự", StringComparison.Ordinal), why = plan.Reason ?? string.Empty,
-            source = plan.Source, adjust = plan.ManualEditCount, tasksCount = plan.AssignedTaskCount, lateCount = plan.EstimatedLateTaskCount,
-            baseLateCount = plan.BaselineLateTaskCount, late = Math.Round(plan.LateMinutes ?? 0, 1), baseLate = Math.Round(plan.BaselineLateMinutes ?? 0, 1),
-            distance = Math.Round(plan.EstimatedDistanceM ?? 0), baseDistance = Math.Round(plan.BaselineDistanceM ?? 0), finish = Clock(plan.FinishAt),
-            baseFinish = ClockOrNull(plan.BaselineFinishAt), duration = plan.EstimatedDurationSec, baseDuration = plan.BaselineDurationSec,
-            stopSeconds = plan.StopSeconds,
-            trips = plan.Trips.Select(trip => new
+            var live = robots.GetValueOrDefault(robot.Code);
+            return new
             {
-                robotId = trip.RobotCode, robotType = trip.RobotType, color = FrontendRobotMapper.Color(trip.RobotType), floor = plan.Floor,
-                battery = robots.TryGetValue(trip.RobotCode, out var robot) ? robot.Battery : trip.Battery, slots = trip.Slots,
-                weightKg = Math.Round(trip.WeightKg, 2), payloadKg = trip.PayloadKg ?? 0, distance = Math.Round(trip.EstimatedDistanceM ?? 0),
-                back = Clock(trip.EstimatedEndAt), pickupName = trip.PickupName ?? trip.PickupLocation ?? string.Empty, homeName = trip.HomeName ?? string.Empty,
-                moveTargets = trip.MoveTargets,
-                tasks = tasks.Where(task => task.RobotCode == trip.RobotCode).Select(PlanTask).ToList()
-            }).ToList(),
-            waiting = plan.Tasks.Where(task => task.Status == "WAITING").Select(task => new
-            {
-                id = task.MissionCode, departmentName = task.DepartmentName ?? string.Empty, priority = task.Priority, note = Note(task),
-                itemText = ItemText(task.ItemName, task.Quantity, task.Unit), weightKg = task.WeightKg, deadline = ClockOrNull(task.DeadlineAt), deadlineText = task.DeadlineText,
-                eta = Clock(task.EstimatedDeliveryAt), due = Due(task.Due), targets = task.Targets
-            }).ToList(),
-            lateRows = plan.Tasks.Where(task => task.LateReason is not null).OrderBy(task => task.MissionCode, StringComparer.Ordinal).Select(task => new
-            {
-                id = task.MissionCode, departmentName = task.DepartmentName ?? string.Empty, priority = task.Priority, deadline = ClockOrNull(task.DeadlineAt), deadlineText = task.DeadlineText,
-                eta = Clock(task.EstimatedDeliveryAt), lateMinutes = task.LateMinutes ?? 0, why = task.LateReason
-            }).ToList(),
-            busy = plan.Busy.Select(busy =>
-            {
-                var live = robots.GetValueOrDefault(busy.RobotCode);
-                return new
-                {
-                    id = busy.RobotCode, type = busy.RobotType, color = FrontendRobotMapper.Color(busy.RobotType), stateLabel = live?.StateLabel ?? string.Empty,
-                    stateTone = live?.StateTone ?? "muted", availableAt = ClockOrNull(busy.AvailableAt)
-                };
-            }).ToList()
-        };
-    }
+                id = robot.Code, type = robot.Type, color = FrontendRobotMapper.Color(robot.Type), state = robot.State, stateLabel = live?.StateLabel ?? string.Empty, stateTone = live?.StateTone ?? "muted",
+                battery = live?.Battery, availableAt = robot.AvailableAt, availableText = ClockOrNull(robot.AvailableAt)
+            };
+        }).ToList(),
+        next = board.Next.Select(trip => new
+        {
+            robotId = trip.RobotCode, robotType = trip.RobotType, color = FrontendRobotMapper.Color(trip.RobotType), battery = robots.GetValueOrDefault(trip.RobotCode)?.Battery, slots = trip.Slots,
+            weightKg = Math.Round(trip.WeightKg, 2), payloadKg = trip.PayloadKg, ready = trip.Ready, leaveAt = trip.LeaveAt, leaveText = Clock(trip.LeaveAt), back = Clock(trip.BackAt), distance = trip.DistanceM,
+            pickupName = trip.PickupName ?? string.Empty, homeName = trip.HomeName ?? string.Empty, tasks = trip.Missions.Select(mission => DispatchTask(mission, now)).ToList()
+        }).ToList(),
+        waiting = board.Waiting.Select(mission => DispatchTask(mission, now)).ToList()
+    };
+
+    private static object DispatchTask(DispatchMissionResponse mission, DateTime now) => new
+    {
+        id = mission.MissionCode, departmentName = mission.DepartmentName ?? string.Empty, priority = mission.Priority, itemText = ItemText(mission.ItemName, mission.Quantity, mission.Unit),
+        weightKg = mission.WeightKg, note = mission.Note ?? string.Empty, waitedSeconds = (long)Math.Max(0, (now - mission.CreatedAt.UtcDateTime).TotalSeconds),
+        deadline = ClockOrNull(mission.DeadlineAt), deadlineText = mission.DeadlineText, eta = ClockOrNull(mission.Eta), late = mission.Late, lateReason = mission.LateReason,
+        robotId = mission.RobotCode, chosenRobot = mission.ChosenRobot, reason = mission.Reason, again = mission.Again, targets = mission.Targets
+    };
 
     public static object ToFrontendPlanHistory(this PagedResponse<PlanSummaryResponse> plans) => new { items = plans.Items.Select(ToFrontendBatch).ToList() };
 
-    /// <summary>batchDto of the mock: one released plan.</summary>
+    /// <summary>batchDto of the mock: one robot that left. By: "" when the system sent it.</summary>
     public static object ToFrontendBatch(this PlanSummaryResponse plan) => new
     {
         id = plan.PlanCode, date = VietnamTime.Local((plan.ReleasedAt ?? plan.CreatedAt).UtcDateTime).ToString("dd'/'MM"), time = Clock(plan.ReleasedAt ?? plan.CreatedAt),
-        by = plan.ReleasedBy ?? string.Empty, source = plan.Source,
-        adjust = plan.ManualEditCount, trips = plan.TripCount, tasks = plan.AssignedTaskCount,
-        late = Math.Round(plan.LateMinutes ?? 0, 1), baseLate = Math.Round(plan.BaselineLateMinutes ?? 0, 1), duration = plan.EstimatedDurationSec,
-        baseDuration = plan.BaselineDurationSec, distance = Math.Round(plan.EstimatedDistanceM ?? 0), baseDistance = Math.Round(plan.BaselineDistanceM ?? 0),
-        result = plan.Result ?? string.Empty
+        by = plan.ReleasedBy ?? string.Empty, source = plan.Source, robots = plan.RobotCodes, adjust = plan.ManualEditCount, trips = plan.TripCount, tasks = plan.AssignedTaskCount,
+        late = Math.Round(plan.LateMinutes ?? 0, 1), baseLate = Math.Round(plan.BaselineLateMinutes ?? 0, 1), avg = plan.AverageDeliverySec, baseAvg = plan.BaselineAverageDeliverySec,
+        distance = Math.Round(plan.EstimatedDistanceM ?? 0), result = plan.Result ?? string.Empty
     };
 
     /// <summary>GET /trips of the mock (trips.js): running trips with stops and compartments, and the last finished ones.</summary>
@@ -128,22 +112,6 @@ public static class FrontendOperationsContracts
         };
     }
 
-    private static object PlanTask(PlanTaskResponse task) => new
-    {
-        id = task.MissionCode, departmentName = task.DepartmentName ?? string.Empty, priority = task.Priority, note = Note(task),
-        itemText = ItemText(task.ItemName, task.Quantity, task.Unit), weightKg = task.WeightKg, deadline = ClockOrNull(task.DeadlineAt), deadlineText = task.DeadlineText,
-        eta = Clock(task.EstimatedDeliveryAt), due = Due(task.Due)
-    };
-
-    // note of taskDto: item and quantity, then the note of the Operator.
-    private static string Note(PlanTaskResponse task)
-    {
-        var item = ItemText(task.ItemName, task.Quantity, task.Unit);
-        var note = task.Note ?? string.Empty;
-        return item.Length == 0 ? note : note.Length > 0 ? $"{item} · {note}" : item;
-    }
-
-    private static object? Due(PlanDueResponse? due) => due is null ? null : new { late = due.Late, minutes = due.Minutes };
     // tItem() of engine.js.
     internal static string ItemText(string? name, int? quantity, string? unit) => name is null ? string.Empty : $"{name} × {quantity} {unit}".Trim();
     internal static string StopKind(string action) => action switch { "PICKUP" => "pickup", "DROP" => "drop", "RETURN" => "return", _ => "visit" };

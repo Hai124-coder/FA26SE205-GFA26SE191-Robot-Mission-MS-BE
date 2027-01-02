@@ -209,8 +209,6 @@ public enum MissionPriority
 {
     [PgName("NORMAL")]
     Normal,
-    [PgName("HIGH")]
-    High,
     [PgName("URGENT")]
     Urgent,
 }

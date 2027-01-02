@@ -10,7 +10,7 @@ namespace RobotMissionMS.Seeder;
 /// <summary>
 /// Operational data of the mock at start-up (seed() and warm() in engine.js). Times are shifted so that the
 /// mock clock 09:12 equals the moment of the run. No RobotCommandOutbox row is written: no robot receives a command.
-/// Nothing is left running: every trip is finished and NV-0110 waits for a plan, so the robots match a freshly started Webots.
+/// Nothing is left running: every trip is finished and NV-0110 waits for its appointment, so the robots match a freshly started Webots.
 /// </summary>
 public sealed class DemoDataSeeder(RobotMissionDbContext db)
 {
@@ -27,21 +27,21 @@ public sealed class DemoDataSeeder(RobotMissionDbContext db)
     private static readonly MissionSpec[] Deliveries =
     [
         new("NV-0101", "MEDICINE_DELIVERY", "F2-WARD-A", MissionPriority.Normal, "CH-01", "NH-001", 27000, 27060, 27720, null, "TH-PARA", 20, 1),
-        new("NV-0102", "MEDICINE_DELIVERY", "F2-PEDS", MissionPriority.High, "CH-01", "NH-001", 27000, 27060, 28260, "07:55", "TH-AMOX", 15, 2),
+        new("NV-0102", "MEDICINE_DELIVERY", "F2-PEDS", MissionPriority.Normal, "CH-01", "NH-001", 27000, 27060, 28260, "07:55", "TH-AMOX", 15, 2),
         new("NV-0103", "MEDICINE_DELIVERY", "F2-ICU", MissionPriority.Urgent, "CH-02", "NH-001", 27000, 27060, 27480, "07:45", "TH-NORA", 20, 1),
         new("NV-0104", "SUPPLY_DELIVERY", "F2-SURG", MissionPriority.Normal, "CH-03", "NH-001", 27000, 27060, 28100, null, "VT-TBANG", 10, 1),
         new("NV-0105", "SUPPLY_DELIVERY", "F2-RESP", MissionPriority.Normal, "CH-03", "NH-001", 27000, 27060, 28300, "07:50", "VT-GAC", 40, 2),
         new("NV-0106", "MEDICINE_DELIVERY", "F3-OBS", MissionPriority.Normal, "CH-04", "NH-002", 29700, 29760, 30500, null, "TH-NACL", 8, 1),
-        new("NV-0107", "MEDICINE_DELIVERY", "F3-SURG-A", MissionPriority.High, "CH-04", "NH-002", 29700, 29760, 30300, "08:30", "TH-CEFT", 30, 2),
-        new("NV-0108", "SUPPLY_DELIVERY", "F3-OR", MissionPriority.High, "CH-05", "NH-002", 29700, 29760, 30600, "08:45", "VT-TBANG", 15, 1),
+        new("NV-0107", "MEDICINE_DELIVERY", "F3-SURG-A", MissionPriority.Normal, "CH-04", "NH-002", 29700, 29760, 30300, "08:30", "TH-CEFT", 30, 2),
+        new("NV-0108", "SUPPLY_DELIVERY", "F3-OR", MissionPriority.Normal, "CH-05", "NH-002", 29700, 29760, 30600, "08:45", "VT-TBANG", 15, 1),
         new("NV-0109", "SUPPLY_DELIVERY", "F3-ENDO", MissionPriority.Normal, "CH-05", "NH-002", 29700, 29760, null, null, "VT-GANG-M", 11, 2),
-        new("NV-0110", "MEDICINE_DELIVERY", "F3-ORTHO", MissionPriority.High, "", "", MockNow - 120, MockNow, null, "09:50", "TH-PARA", 30, 1)
+        new("NV-0110", "MEDICINE_DELIVERY", "F3-ORTHO", MissionPriority.Normal, "", "", MockNow - 120, MockNow, null, "09:50", "TH-PARA", 30, 1)
     ];
 
     private static readonly (string Code, string Robot, string Plan, int Start, int End)[] Trips =
     [
-        ("CH-01", "MED-01", "L-001", 27060, 28260), ("CH-02", "MED-02", "L-001", 27060, 27480), ("CH-03", "SUP-01", "L-001", 27060, 28300),
-        ("CH-04", "MED-03", "L-002", 29760, 30500), ("CH-05", "SUP-02", "L-002", 29760, 31000)
+        ("CH-01", "MED-01", "L-001", 27060, 28260), ("CH-02", "MED-02", "L-002", 27060, 27480), ("CH-03", "SUP-01", "L-003", 27060, 28300),
+        ("CH-04", "MED-03", "L-004", 29760, 30500), ("CH-05", "SUP-02", "L-005", 29760, 31000)
     ];
 
     private static readonly (string Code, string Type, string Floor, string Time, int[] Days)[] Schedules =
@@ -103,14 +103,19 @@ public sealed class DemoDataSeeder(RobotMissionDbContext db)
         foreach (var (code, file, floor, at, count) in new[] { ("NH-001", "nhu-cau-dot-7h20.xlsx", "F2", 26880, 5), ("NH-002", "nhu-cau-dot-8h10.xlsx", "F3", 29640, 4) })
             db.Batches.Add(batches[code] = new Batch { Id = Guid.NewGuid(), BatchCode = code, ZoneId = zones[floor].Id, FileName = file, TotalRows = count,
                 AcceptedRows = count, GeneratedMissions = count, Source = BatchSource.Import, Status = BatchStatus.Committed, CreatedByUserId = By(floor),
-                CommittedByUserId = By(floor), CreatedAt = T(at), UpdatedAt = T(at), CommittedAt = T(at), TemplateVersion = "RMMS-YC v3" });
+                CommittedByUserId = By(floor), CreatedAt = T(at), UpdatedAt = T(at), CommittedAt = T(at), TemplateVersion = "RMMS-YC v4" });
 
         // Released plans, requests, trips and missions.
         var plans = new Dictionary<string, DispatchPlan>();
-        foreach (var (code, floor, at, edits, distance, baseline) in new[] { ("L-001", "F2", 27060, 0, 212m, 286m), ("L-002", "F3", 29760, 1, 164m, 198m) })
+        // One entry per robot that left. The average of its floor at that moment, and the same with first come, first served.
+        foreach (var (code, floor, at, chosen, distance, average, firstCome) in new[]
+                 {
+                     ("L-001", "F2", 27060, 0, 118m, 702, 861), ("L-002", "F2", 27060, 0, 61m, 702, 861), ("L-003", "F2", 27060, 0, 143m, 702, 861),
+                     ("L-004", "F3", 29760, 0, 97m, 690, 744), ("L-005", "F3", 29760, 1, 124m, 690, 744)
+                 })
             db.DispatchPlans.Add(plans[code] = new DispatchPlan { Id = Guid.NewGuid(), PlanCode = code, ZoneId = zones[floor].Id, Status = DispatchPlanStatus.Released,
-                Source = DispatchPlanSource.Ai, CreatedByUserId = By(floor), CreatedAt = T(at), ReleasedByUserId = By(floor), ReleasedAt = T(at), ManualEditCount = edits,
-                EstimatedDistanceM = distance, BaselineDistanceM = baseline, Version = 1 });
+                Source = DispatchPlanSource.Ai, Reason = "Robot sẵn sàng thì tự đi", CreatedAt = T(at), ReleasedAt = T(at), ManualEditCount = chosen,
+                EstimatedDistanceM = distance, LateMinutes = 0, BaselineLateMinutes = 0, AverageDeliverySec = average, BaselineAverageDeliverySec = firstCome, Version = 1 });
 
         var missions = new Dictionary<string, Mission>();
         var tripRows = new Dictionary<string, Trip>();
@@ -142,7 +147,8 @@ public sealed class DemoDataSeeder(RobotMissionDbContext db)
                 CreatedByUserId = by, CreatedAt = T(m.Created), CompletedAt = m.Done is { } done ? T(done) : null,
                 StartedAt = planned ? T(m.Released) : null, PickedUpAt = planned ? T(m.Released + 60) : null,
                 ItemCodeSnapshot = item.Code, ItemNameSnapshot = item.Name, UnitSnapshot = item.Unit, PackagingSnapshot = item.Packaging,
-                KgPerUnitSnapshot = item.KgPerUnit, WeightKgSnapshot = weight, Note = m.Code == "NV-0110" ? "Giảm đau sau mổ" : null };
+                KgPerUnitSnapshot = item.KgPerUnit, WeightKgSnapshot = weight,
+                Note = m.Code == "NV-0110" ? "Giảm đau sau mổ" : m.Priority == MissionPriority.Urgent ? "BS trực ICU yêu cầu: tụt huyết áp" : null };
             if (failed)
             {
                 mission.FailReason = MissionFailReason.NoRecipient;
@@ -156,7 +162,7 @@ public sealed class DemoDataSeeder(RobotMissionDbContext db)
             History(mission, null, MissionStatus.Pending, m.Created, by);
             if (planned)
             {
-                History(mission, MissionStatus.Pending, MissionStatus.Assigned, m.Released, by);
+                History(mission, MissionStatus.Pending, MissionStatus.Assigned, m.Released, null);
                 History(mission, MissionStatus.Assigned, MissionStatus.InProgress, m.Released + 60, null);
                 History(mission, MissionStatus.InProgress, mission.Status, m.Done ?? 31000, null, mission.FailNote);
                 var timeout = types[m.Type].WaitTimeoutSec;
@@ -292,14 +298,14 @@ public sealed class DemoDataSeeder(RobotMissionDbContext db)
             {
                 ("06:55", null, "SYSTEM_STARTED", "Khởi động", "Máy chủ RMMS và MQTT broker sẵn sàng", null),
                 ("07:00", null, "SCHEDULE_RUN_MISSION_CREATED", "Chạy lịch định kỳ", "LD-01 · WASTE-01 · 6 điểm", "F2"),
-                ("07:30", "Operator1", "IMPORT_COMMITTED", "Nhập lô", "L-001 · 5 dòng hợp lệ → 5 đơn", "F2"),
-                ("07:31", "Operator1", "PLAN_RELEASED", "Phát lệnh", "L-001 · 3 chuyến", "F2"),
+                ("07:30", "Operator1", "IMPORT_COMMITTED", "Nhập lô", "NH-001 · 5 dòng hợp lệ → 5 đơn", "F2"),
+                ("07:31", null, "TRIP_DISPATCHED", "Robot nhận chuyến", "MED-01, MED-02, SUP-01 tự nhận 3 chuyến", "F2"),
                 ("07:46", null, "INCIDENT_DETECTED", "Sự cố", "SC-002 MED-01 mất kết nối", "F2"),
                 ("07:46", null, "INCIDENT_AUTO_RESOLVED", "Đóng sự cố", "SC-002 robot kết nối lại", "F2"),
                 ("08:10", "Operator2", "INCIDENT_RESOLVED", "Xử lý sự cố", "SC-001 gửi SUP-02 đi sạc", "F3"),
-                ("08:15", "Operator2", "IMPORT_COMMITTED", "Nhập lô", "L-002 · 4 dòng hợp lệ → 4 đơn", "F3"),
-                ("08:16", "Operator2", "PLAN_PRIORITY_CHANGED", "Chỉnh kế hoạch", "L-002 · đổi ưu tiên NV-0108 → Cao", "F3"),
-                ("08:16", "Operator2", "PLAN_RELEASED", "Phát lệnh", "L-002 · 2 chuyến", "F3"),
+                ("08:15", "Operator2", "IMPORT_COMMITTED", "Nhập lô", "NH-002 · 4 dòng hợp lệ → 4 đơn", "F3"),
+                ("08:15", "Operator2", "TASK_ROBOT_CHOSEN", "Chọn robot cho đơn", "NV-0108 → SUP-02", "F3"),
+                ("08:16", null, "TRIP_DISPATCHED", "Robot nhận chuyến", "MED-03, SUP-02 tự nhận 2 chuyến", "F3"),
                 ("08:20", "Supervisor1", "LOGIN", "Đăng nhập", "Supervisor1", null),
                 ("08:38", "Admin12345", "LOGIN", "Đăng nhập", "Admin12345", null),
                 ("08:39", null, "MISSION_DELIVERY_FAILED", "Giao không thành công", "NV-0109 · Khoa Nội soi · ngăn 2 vẫn còn hàng sau 300 s", "F3"),
@@ -327,23 +333,23 @@ public sealed class DemoDataSeeder(RobotMissionDbContext db)
     [
         ("FILE-1", 0, "Khoa Dược & Kho vật tư", "yeu-cau-dot-9h12.xlsx",
         [
-            ("YC-0031", "F2-ICU", "TH-NORA", 30, "URGENT", 60, "Thuốc vận mạch"), ("YC-0032", "F2-SURG", "TH-CEFT", 40, "HIGH", 90, "Kháng sinh trước mổ"),
-            ("YC-0033", "F2-CARD", "TH-PARA", 20, "HIGH", 45, "Đơn thuốc mới giường 12"), ("YC-0034", "F2-WARD-B", "TH-INSU", 30, "HIGH", 120, "Insulin trước ăn"),
-            ("YC-0035", "F2-RESP", "TH-SALB", 15, "NORMAL", 120, "Thuốc khí dung"), ("YC-0036", "F2-PEDS", "TH-PARA", 45, "NORMAL", 150, "Hạ sốt"),
-            ("YC-0037", "F2-ICU", "TH-NACL", 12, "NORMAL", 120, "Dịch truyền"), ("YC-0038", "F2-WARD-A", "TH-AMOX", 20, "NORMAL", null, "Theo y lệnh"),
-            ("YC-0032", "F2-SURG", "VT-TBANG", 25, "HIGH", 90, "Thay băng sau mổ"), ("YC-0038", "F2-WARD-A", "VT-GAC", 60, "NORMAL", 180, ""),
-            ("YC-0036", "F2-PEDS", "VT-GANG-S", 10, "NORMAL", null, ""), ("YC-0031", "F2-ICU", "VT-GANG-M", 12, "NORMAL", 120, ""),
-            ("YC-0039", "F2-WARD-Z", "TH-PARA", 10, "NORMAL", null, "Gõ sai mã khoa"), ("YC-0040", "F2-CARD", "MAY-THO", 1, "URGENT", null, "Máy thở (thiết bị lớn)")
+            ("YC-0031", "F2-ICU", "TH-NORA", 30, "URGENT", null, "BS trực ICU yêu cầu: tụt huyết áp"), ("YC-0032", "F2-SURG", "TH-CEFT", 40, "NORMAL", 20, "Kháng sinh trước mổ"),
+            ("YC-0033", "F2-CARD", "TH-PARA", 20, "NORMAL", null, "Đơn thuốc mới giường 12"), ("YC-0034", "F2-WARD-B", "TH-INSU", 30, "NORMAL", 40, "Insulin trước ăn"),
+            ("YC-0035", "F2-RESP", "TH-SALB", 15, "NORMAL", null, "Thuốc khí dung"), ("YC-0036", "F2-PEDS", "TH-PARA", 45, "NORMAL", null, "Hạ sốt"),
+            ("YC-0037", "F2-ICU", "TH-NACL", 12, "NORMAL", null, "Dịch truyền"), ("YC-0038", "F2-WARD-A", "TH-AMOX", 20, "NORMAL", null, "Theo y lệnh"),
+            ("YC-0032", "F2-SURG", "VT-TBANG", 25, "NORMAL", null, "Thay băng sau mổ"), ("YC-0038", "F2-WARD-A", "VT-GAC", 60, "NORMAL", null, ""),
+            ("YC-0036", "F2-PEDS", "VT-GANG-S", 10, "NORMAL", null, ""), ("YC-0031", "F2-ICU", "VT-GANG-M", 12, "NORMAL", null, ""),
+            ("YC-0039", "F2-WARD-Z", "TH-PARA", 10, "NORMAL", null, "Gõ sai mã khoa"), ("YC-0040", "F2-CARD", "MAY-THO", 1, "NORMAL", null, "Máy thở (thiết bị lớn)")
         ]),
         ("FILE-2", 7, "Phòng lấy mẫu", "mau-xet-nghiem-9h19.xlsx",
         [
-            ("YC-0041", "F2-LAB", "XN-KHIMAU", 2, "URGENT", 60, "Khí máu ICU"), ("YC-0042", "F2-LAB", "XN-MAU", 55, "HIGH", 240, "Mẫu sinh hoá các khoa")
+            ("YC-0041", "F2-LAB", "XN-KHIMAU", 2, "URGENT", null, "BS trực ICU yêu cầu: khí máu động mạch"), ("YC-0042", "F2-LAB", "XN-MAU", 55, "NORMAL", null, "Mẫu sinh hoá các khoa")
         ]),
         ("FILE-3", 14, "Khoa Dược & Kho vật tư", "yeu-cau-tang-3.xlsx",
         [
-            ("YC-0043", "F3-SURG-A", "TH-CEFT", 20, "URGENT", 90, "Kháng sinh dự phòng"), ("YC-0044", "F3-OBS", "TH-NACL", 10, "HIGH", 120, "Dịch truyền"),
-            ("YC-0045", "F3-ENT", "TH-SALB", 6, "NORMAL", null, ""), ("YC-0046", "F3-RECOV", "TH-PARA", 30, "HIGH", 150, "Giảm đau sau mổ"),
-            ("YC-0047", "F3-OR", "VT-TBANG", 12, "HIGH", 180, "Bộ dụng cụ phẫu thuật")
+            ("YC-0043", "F3-SURG-A", "TH-CEFT", 20, "URGENT", null, "BS phẫu thuật yêu cầu: kháng sinh trước ca mổ gấp"), ("YC-0044", "F3-OBS", "TH-NACL", 10, "NORMAL", null, "Dịch truyền"),
+            ("YC-0045", "F3-ENT", "TH-SALB", 6, "NORMAL", null, ""), ("YC-0046", "F3-RECOV", "TH-PARA", 30, "NORMAL", 25, "Giảm đau sau mổ"),
+            ("YC-0047", "F3-OR", "VT-TBANG", 12, "NORMAL", null, "Bộ dụng cụ phẫu thuật")
         ])
     ];
 
@@ -362,7 +368,7 @@ public sealed class DemoDataSeeder(RobotMissionDbContext db)
         }
         workbook.Worksheets.Add("DanhMuc");
         var meta = workbook.Worksheets.Add("_RMMS");
-        meta.Cell(1, 1).Value = "templateVersion"; meta.Cell(1, 2).Value = "RMMS-YC v3";
+        meta.Cell(1, 1).Value = "templateVersion"; meta.Cell(1, 2).Value = "RMMS-YC v4";
         meta.Cell(2, 1).Value = "maxRows"; meta.Cell(2, 2).Value = 600;
         using var output = new MemoryStream();
         workbook.SaveAs(output);

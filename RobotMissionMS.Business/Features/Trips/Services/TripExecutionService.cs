@@ -13,7 +13,7 @@ using RobotMissionMS.DataAccess.Persistence;
 namespace RobotMissionMS.Business.Features.Trips.Services;
 
 public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtimePublisher? realtime = null, IMissionRealtimePublisher? missionRealtime = null,
-    IActivityRealtimePublisher? activityRealtime = null, IPlanCommandService? plans = null, IChargingSessionService? charging = null,
+    IActivityRealtimePublisher? activityRealtime = null, IDispatchSignal? dispatch = null, IChargingSessionService? charging = null,
     IToastPublisher? toasts = null) : ITripExecutionService
 {
     /// <summary>How long the robot waits at the pickup for the cargo to be taken back before it goes home anyway.</summary>
@@ -58,7 +58,7 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
             .Where(entry => entry.Property(value => value.Status).IsModified)
             .Select(entry => new MissionRealtimeUpdate(entry.Entity.Id, DatabaseName(entry.Entity.Status), trip.RobotId, entry.Entity.SlotNo, MissionReason(input.Type)))
             .ToList();
-        var events = stateChanged ? TripEvents.Describe(input, trip, at, arrivedBefore, onboard).ToList() : [];
+        var events = stateChanged ? TripEvents.Describe(input, trip, at, arrivedBefore, onboard, await db.LateAfterSecondsAsync(cancellationToken)).ToList() : [];
         if (stateChanged)
         {
             AddActivity(input, trip, at);
@@ -78,8 +78,8 @@ public sealed class TripExecutionService(RobotMissionDbContext db, ITripRealtime
             await activityRealtime.PublishAsync(trip.Zone.Code, activity ?? new ActivityRealtimeEvent(at, $"TRIP_{DatabaseName(input.Type)}", $"Trip:{trip.Id:D}", null), cancellationToken);
         if (transaction is not null && toasts is not null && events.Any(log => log.Action == TripEvents.StopsCompleted))
             await toasts.ToastAsync(trip.Zone.Code, TripEvents.Finished(trip), screen: "SC-17", cancellationToken: cancellationToken);
-        if (transaction is not null && plans is not null && previousTripStatus != TripStatus.Completed && trip.Status == TripStatus.Completed && trip.Robot.State == RobotState.Available)
-            await plans.AutoDraftAsync(trip.RobotId, cancellationToken);
+        // Nothing left to deliver: the next trip is chosen while the robot drives home. Back home it may leave again.
+        if (stateChanged && (trip.Status == TripStatus.Completed || trip.TripStops.All(IsPassed))) dispatch?.Wake(trip.Zone.Code);
         return result;
     }
 

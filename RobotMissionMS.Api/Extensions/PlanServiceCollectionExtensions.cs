@@ -1,4 +1,5 @@
 using RobotMissionMS.Api.Ai;
+using RobotMissionMS.Api.Dispatch;
 using RobotMissionMS.Business.Features.Plans.Services;
 using RobotMissionMS.Business.Features.Trips.Services;
 
@@ -12,7 +13,11 @@ public static class PlanServiceCollectionExtensions
         services.AddHttpClient<IAiScheduler, HttpAiScheduler>(client => client.Timeout = Timeout.InfiniteTimeSpan);
         services.AddScoped<IAiDownReporter, AiDownReporter>();
         services.AddScoped<IPlanReadService, PlanReadService>();
-        services.AddScoped<IPlanCommandService, PlanCommandService>();
+        services.AddSingleton<DispatchBoard>();
+        services.AddSingleton<IDispatchSignal>(provider => provider.GetRequiredService<DispatchBoard>());
+        services.AddScoped<IDispatchService, DispatchService>();
+        services.AddScoped<IDispatchReadService, DispatchReadService>();
+        services.AddHostedService<DispatchWorker>();
         services.AddScoped<ITripExecutionService, TripExecutionService>();
         return services;
     }

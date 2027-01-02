@@ -35,7 +35,7 @@ public static class ImportTemplateBuilder
             requests.Range(2, 2, LastInputRow, 2).CreateDataValidation().List(lists.Range(departmentHeader + 1, 1, departmentHeader + departments.Count, 1));
         if (items.Count > 0)
             requests.Range(2, 3, LastInputRow, 3).CreateDataValidation().List(lists.Range(2, 1, items.Count + 1, 1));
-        requests.Range(2, 5, LastInputRow, 5).CreateDataValidation().List("\"Thường,Cao,Khẩn\"", true);
+        requests.Range(2, 5, LastInputRow, 5).CreateDataValidation().List("\"Thường,Khẩn\"", true);
 
         workbook.Worksheets.Add("_RMMS").Cell(1, 1).Value = ExcelImportParser.CurrentTemplateVersion;
         workbook.Worksheet("_RMMS").Visibility = XLWorksheetVisibility.Hidden;

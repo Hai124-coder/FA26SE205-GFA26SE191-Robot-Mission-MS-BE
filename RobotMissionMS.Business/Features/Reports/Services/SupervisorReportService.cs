@@ -29,9 +29,11 @@ public sealed class SupervisorReportService(RobotMissionDbContext db) : ISupervi
         var types = await db.MissionTypes.AsNoTracking().OrderBy(type => type.SortOrder).ThenBy(type => type.Code)
             .Select(type => new MissionTypeName(type.Code, type.Name)).ToListAsync(cancellationToken);
         var nowHour = VietnamTime.Local(now).Hour;
-        var byHour = Enumerable.Range(DayStartHour, Math.Min(23, Math.Max(12, nowHour)) - DayStartHour + 1).Select(hour => new DashboardHour(hour,
-            done.Where(mission => mission.CompletedAt is { } at && at >= dayStart && VietnamTime.Local(at).Hour == hour)
-                .GroupBy(mission => mission.Type).ToDictionary(group => group.Key, group => group.Count()))).ToList();
+        var doneToday = done.Where(mission => mission.CompletedAt is { } at && at >= dayStart).ToLookup(mission => VietnamTime.Local(mission.CompletedAt!.Value).Hour);
+        // The chart starts at 06:00, or earlier when something was finished at night
+        var firstHour = doneToday.Select(group => group.Key).Append(DayStartHour).Min();
+        var byHour = Enumerable.Range(firstHour, Math.Min(23, Math.Max(12, nowHour)) - firstHour + 1)
+            .Select(hour => new DashboardHour(hour, doneToday[hour].GroupBy(mission => mission.Type).ToDictionary(group => group.Key, group => group.Count()))).ToList();
         var trips = await db.Trips.AsNoTracking().Where(trip => (trip.Status == TripStatus.Dispatched || trip.Status == TripStatus.InProgress) && trip.Robot.DecommissionedAt == null)
             .Select(trip => new
             {
@@ -64,8 +66,7 @@ public sealed class SupervisorReportService(RobotMissionDbContext db) : ISupervi
                 && (floor == null || plan.Zone.Code == floor))
             .Select(plan => new
             {
-                ReleasedAt = plan.ReleasedAt!.Value, plan.Source, plan.ManualEditCount, plan.EstimatedDistanceM, plan.BaselineDistanceM, plan.EstimatedDurationSec,
-                plan.BaselineDurationSec, plan.LateMinutes, plan.BaselineLateMinutes
+                ReleasedAt = plan.ReleasedAt!.Value, plan.Source, plan.ManualEditCount, plan.AverageDeliverySec, plan.BaselineAverageDeliverySec, plan.LateMinutes, plan.BaselineLateMinutes
             })
             .ToListAsync(cancellationToken);
         var alerts = await db.Alerts.AsNoTracking().Where(alert => alert.CreatedAt >= start && alert.CreatedAt < end
@@ -82,17 +83,13 @@ public sealed class SupervisorReportService(RobotMissionDbContext db) : ISupervi
         {
             var mine = missions.Where(mission => Day(mission.CreatedAt) == date).ToList();
             var (done, failed) = (mine.Count(mission => mission.Done), mine.Count(mission => mission.Failed));
-            var delivered = mine.Where(mission => mission.Delivery && mission.Done).ToList();
             var withDeadline = mine.Where(mission => mission.Done && mission.DeadlineAt is not null).ToList();
             var batches = plans.Where(plan => Day(plan.ReleasedAt) == date).ToList();
-            var timed = batches.Where(plan => plan.EstimatedDurationSec is not null && plan.BaselineDurationSec is not null).ToList();
-            var comparison = new PlanComparison(timed.Sum(plan => plan.EstimatedDurationSec!.Value), timed.Sum(plan => plan.BaselineDurationSec!.Value),
-                Math.Round(batches.Sum(plan => (double)(plan.LateMinutes ?? 0)), 1), Math.Round(batches.Sum(plan => (double)(plan.BaselineLateMinutes ?? plan.LateMinutes ?? 0)), 1),
-                Math.Round(batches.Sum(plan => (double)(plan.EstimatedDistanceM ?? 0))),
-                Math.Round(batches.Sum(plan => (double)(plan.BaselineDistanceM ?? plan.EstimatedDistanceM ?? 0))));
+            var comparison = PlanComparison.Of(batches.Where(plan => plan.AverageDeliverySec is not null && plan.BaselineAverageDeliverySec is not null)
+                .Select(plan => new PlanComparison(1, plan.AverageDeliverySec!.Value, plan.BaselineAverageDeliverySec!.Value, (double)(plan.LateMinutes ?? 0), (double)(plan.BaselineLateMinutes ?? 0))).ToList());
             return new OperationsDay(date, mine.Count, mine.Count(mission => mission.Delivery), batches.Count, batches.Count(plan => plan.Source == DispatchPlanSource.Fallback),
                 batches.Sum(plan => plan.ManualEditCount), batches.Count(plan => plan.ManualEditCount > 0), comparison, OperationsMetrics.Ratio(done, done + failed),
-                delivered.Count == 0 ? null : delivered.Average(mission => (mission.DeliveredAt!.Value - mission.CreatedAt).TotalMinutes),
+                AverageMinutes(mine),
                 withDeadline.Count, withDeadline.Count(mission => mission.IsLate(now)),
                 closed.Count(alert => Day(alert.CreatedAt) == date) + alerts.Count(alert => alert.Open && Day(alert.CreatedAt) == date),
                 alerts.Count(alert => alert.Open && Day(alert.CreatedAt) == date));
@@ -125,10 +122,9 @@ public sealed class SupervisorReportService(RobotMissionDbContext db) : ISupervi
             return total == 0 ? null : known.Sum(day => value(day)!.Value * weight(day)) / total;
         }
         var (batchCount, deadlineCount, lateCount) = (days.Sum(day => day.Batches), days.Sum(day => day.DeadlineCount), days.Sum(day => day.LateCount));
-        var plansTotal = new PlanComparison(days.Sum(day => day.Plans.Seconds), days.Sum(day => day.Plans.BaselineSeconds), Math.Round(days.Sum(day => day.Plans.Late), 1),
-            Math.Round(days.Sum(day => day.Plans.BaselineLate), 1), days.Sum(day => day.Plans.Distance), days.Sum(day => day.Plans.BaselineDistance));
+        var plansTotal = PlanComparison.Of(days.Select(day => day.Plans).ToList());
         var totals = new OperationsTotals(days.Sum(day => day.Tasks), days.Sum(day => day.Deliveries), batchCount, days.Sum(day => day.Fallback), days.Sum(day => day.Adjustments),
-            days.Sum(day => day.AdjustedBatches), plansTotal, Weighted(day => day.Completion, day => day.Tasks), Weighted(day => day.AverageMinutes, day => day.Deliveries),
+            days.Sum(day => day.AdjustedBatches), plansTotal, Weighted(day => day.Completion, day => day.Tasks), AverageMinutes(missions),
             deadlineCount, lateCount, deadlineCount == 0 ? null : 1 - (double)lateCount / deadlineCount,
             OperationsMetrics.Ratio(days.Sum(day => day.Fallback), batchCount), OperationsMetrics.Ratio(days.Sum(day => day.AdjustedBatches), batchCount),
             days.Sum(day => day.Incidents), days.Sum(day => day.IncidentsOpen));
@@ -210,6 +206,11 @@ public sealed class SupervisorReportService(RobotMissionDbContext db) : ISupervi
         }
         return result;
     }
+
+    /// <summary>From the request to the department. A mission with an appointment waits for its time on purpose, so it says nothing about the speed.</summary>
+    private static double? AverageMinutes(IEnumerable<MissionFact> missions) =>
+        missions.Where(mission => mission.Delivery && mission.Done && mission.DeadlineAt is null)
+            .Average(mission => (double?)(mission.DeliveredAt!.Value - mission.CreatedAt).TotalMinutes);
 
     private const int DayStartHour = 6;
     private static DateOnly Day(DateTime utc) => DateOnly.FromDateTime(VietnamTime.Local(utc).DateTime);

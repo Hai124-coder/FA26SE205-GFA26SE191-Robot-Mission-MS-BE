@@ -91,8 +91,7 @@ public sealed class DatabaseRecoveryTests(ApiFixture api) : IAsyncLifetime
     private async Task<Trip> TripBackAtStationAsync()
     {
         Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "NORMAL" })).Status);
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await api.DispatchAsync();
         var trip = await api.DbAsync(db => db.Trips.Include(value => value.Missions).OrderByDescending(value => value.CreatedAt).FirstAsync());
         foreach (var (type, stop, mission) in new (TripExecutionEventType, int?, Guid?)[]
                  {

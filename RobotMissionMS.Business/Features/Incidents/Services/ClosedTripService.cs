@@ -12,7 +12,7 @@ using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Business.Features.Incidents.Services;
 
-public sealed class ClosedTripService(RobotMissionDbContext db, IIncidentCommandService incidents, TimeProvider? timeProvider = null, IPlanCommandService? plans = null,
+public sealed class ClosedTripService(RobotMissionDbContext db, IIncidentCommandService incidents, TimeProvider? timeProvider = null, IDispatchSignal? dispatch = null,
     IMissionRealtimePublisher? missionRealtime = null, IActivityRealtimePublisher? activityRealtime = null) : IClosedTripService
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -61,8 +61,7 @@ public sealed class ClosedTripService(RobotMissionDbContext db, IIncidentCommand
         }
         if (done.Count > 0 && activityRealtime is not null)
             await activityRealtime.PublishAsync(floor, new ActivityRealtimeEvent(log.Timestamp, log.Action, log.TargetObject, null), cancellationToken);
-        if (plans is not null)
-            foreach (var id in waited) await plans.RefreshDraftAsync(null, floor, "Lập lại vì có đơn rời hàng chờ", id, cancellationToken);
+        if (waited.Count > 0) dispatch?.Wake(floor);
         if (again.Count > 0)
             await WarnAsync(robotId, again, $"{trip.Robot.RobotCode} vẫn chạy chuyến {trip.TripCode} trong lúc mất kết nối và đã giao {Codes(again)}, "
                 + $"trong khi {Robots(again)} đang chạy lại: báo kho và khoa để không giao hai lần", cancellationToken);

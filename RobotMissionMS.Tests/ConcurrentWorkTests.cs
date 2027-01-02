@@ -39,39 +39,31 @@ public sealed class ConcurrentWorkTests(ApiFixture api) : IAsyncLifetime
     private static void Accepted(IEnumerable<ApiReply> replies) =>
         Assert.All(replies, reply => Assert.True(reply.Status is 200 or 201, $"{reply.Status} {reply.Text("type")}"));
 
-    private Task<List<string>> DraftFloorsAsync() => api.DbAsync(db => db.DispatchPlans.Where(plan => plan.Status == DispatchPlanStatus.Draft)
-        .Select(plan => plan.Zone.Code).OrderBy(code => code).ToListAsync());
-
     [Fact]
-    public async Task Two_floors_plan_at_the_same_moment_and_both_get_their_plan()
+    public async Task Two_floors_choose_at_the_same_moment_and_both_send_their_robot()
     {
-        await AddAsync(floor2, "F2-ICU");
-        await AddAsync(floor3, "F3-ENT");
-        for (var round = 0; round < Rounds; round++)
-            Accepted(await TogetherAsync(() => floor2.PostAsync("/plans"), () => floor3.PostAsync("/plans")));
-        Assert.Equal(["F2", "F3"], await DraftFloorsAsync());
-    }
-
-    [Fact]
-    public async Task The_same_floor_planned_twice_at_once_keeps_one_draft()
-    {
-        await AddAsync(floor2, "F2-ICU");
         for (var round = 0; round < Rounds; round++)
         {
-            Accepted(await TogetherAsync(() => floor2.PostAsync("/plans"), () => floor2.PostAsync("/plans")));
-            Assert.Equal(["F2"], await DraftFloorsAsync());
+            await api.ClearOperationsAsync();
+            await AddAsync(floor2, "F2-ICU");
+            await AddAsync(floor3, "F3-ENT");
+            await Task.WhenAll(Task.Run(() => api.DispatchAsync("F2")), Task.Run(() => api.DispatchAsync("F3")));
+            Assert.Equal(["F2", "F3"], await api.DbAsync(db => db.Trips.Select(trip => trip.Zone.Code).OrderBy(code => code).ToListAsync()));
         }
     }
 
     [Fact]
-    public async Task Orders_are_changed_and_an_incident_is_handled_while_the_other_floor_plans()
+    public async Task Orders_are_changed_and_an_incident_is_handled_while_the_floors_choose()
     {
         var (order, other) = (await AddAsync(floor2, "F2-ICU"), await AddAsync(floor3, "F3-ENT"));
+        // Paused: what is chosen stays in the queue, so the orders can be changed in every round.
+        foreach (var floor in new[] { floor2, floor3 }) await floor.PostAsync("/dispatch/pause");
         var zone = await api.DbAsync(db => db.Zones.Where(value => value.Code == "F2").Select(value => value.Id).SingleAsync());
         for (var round = 0; round < Rounds; round++)
         {
             var note = $"lần {round}";
-            var replies = await TogetherAsync(() => floor3.PostAsync("/plans"),
+            var looks = Task.WhenAll(Task.Run(() => api.DispatchAsync("F2")), Task.Run(() => api.DispatchAsync("F3")));
+            var replies = await TogetherAsync(
                 () => floor2.PutAsync($"/tasks/{order}", new { quantity = "2", priority = "NORMAL", note }),
                 () => floor3.PutAsync($"/tasks/{other}", new { quantity = "2", priority = "NORMAL", note }),
                 async () =>
@@ -81,6 +73,7 @@ public sealed class ConcurrentWorkTests(ApiFixture api) : IAsyncLifetime
                     return await floor2.PostAsync($"/incidents/{raised.Code}/actions", new { action = "ACCEPT" });
                 });
             Accepted(replies);
+            await looks;
         }
         // Everything was done once: one incident per round, closed, and the last change of both orders is there.
         Assert.Equal((Rounds, Rounds), await api.DbAsync(async db => (await db.Alerts.CountAsync(), await db.Alerts.CountAsync(alert => alert.Status == AlertStatus.Resolved))));

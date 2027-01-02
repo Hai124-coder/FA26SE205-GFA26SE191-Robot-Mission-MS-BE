@@ -70,13 +70,13 @@ public sealed record FrontendAwait(string Department, string DepartmentName, int
 public sealed record FrontendAwaitCell(int Slot, string? TaskId, bool Empty);
 public sealed record FrontendRoom(double X, double Y, double W, double H);
 public sealed record FrontendConfig(int StopProd, int LowBat, int SchedWait, int Timeout, IReadOnlyDictionary<string, int> Levels,
-    IReadOnlyDictionary<string, decimal> W, decimal Beta, IReadOnlyDictionary<string, string> Priorities);
+    IReadOnlyDictionary<string, decimal> W, decimal Beta, IReadOnlyDictionary<string, string> Priorities, int Early, decimal Late, int Gather);
 
 public static class FrontendLiveContractMapper
 {
     public static readonly IReadOnlyDictionary<string, string> PriorityLabels = new Dictionary<string, string>
     {
-        ["NORMAL"] = "Thường", ["HIGH"] = "Cao", ["URGENT"] = "Khẩn"
+        ["NORMAL"] = "Thường", ["URGENT"] = "Khẩn"
     };
 
     public static FrontendItemsResponse ToFrontendItems(this IReadOnlyList<ItemResponse> items, string templateVersion) => new(
@@ -160,13 +160,13 @@ public static class FrontendLiveContractMapper
         config.WarningBatteryPercent, config.ScheduleMaxWaitMinutes, config.HeartbeatTimeoutSeconds,
         new Dictionary<string, int>
         {
-            ["NORMAL"] = config.NormalPriorityPoints, ["HIGH"] = config.HighPriorityPoints, ["URGENT"] = config.UrgentPriorityPoints
+            ["NORMAL"] = config.NormalPriorityPoints, ["URGENT"] = config.UrgentPriorityPoints
         },
         new Dictionary<string, decimal>
         {
-            ["NORMAL"] = config.SchedulerNormalWeight, ["HIGH"] = config.SchedulerHighWeight, ["URGENT"] = config.SchedulerUrgentWeight
+            ["NORMAL"] = config.SchedulerNormalWeight, ["URGENT"] = config.SchedulerUrgentWeight
         },
-        config.SchedulerDistanceBeta, PriorityLabels);
+        config.SchedulerDistanceBeta, PriorityLabels, config.SchedulerEarlyMinutes, config.SchedulerGraceSeconds / 60m, config.SchedulerGatherSeconds);
 
     private static string? LimitReason(string? reason) => reason switch
     {

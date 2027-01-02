@@ -56,30 +56,18 @@ public sealed class ConnectionRecoveryTests(ApiFixture api)
     }
 
     [Fact]
-    public async Task A_plan_whose_session_the_server_ended_during_a_stall_is_made_on_a_new_connection()
+    public async Task A_robot_whose_session_the_server_ended_during_a_stall_is_sent_once()
     {
         var oper = await OperatorWithRequestAsync();
-        // The client is held 5 s between FOR UPDATE of the floor and the next statement; the fixture's idle timeout is 4 s.
+        await oper.PostAsync("/dispatch/pause");
+        var chosen = await api.DispatchAsync();
+        // The client is held 5 s between FOR UPDATE of the robot and the next statement; the fixture's idle timeout is 4 s.
+        // docs/06 3.11: that statement received 25P03.
         api.Stall.Arm("\"SystemSettings\"", TimeSpan.FromSeconds(5));
 
-        var created = await oper.PostAsync("/plans");
+        var sent = await oper.PostAsync("/dispatch/robots/MED-01/go", new { taskIds = chosen.Trips.Single().Missions.Select(mission => mission.Code) });
 
-        Assert.Equal(201, created.Status);
-        Assert.Equal(0, api.Stall.Left);
-        Assert.Equal(1, await api.DbAsync(db => db.DispatchPlans.CountAsync(plan => plan.Status == DataAccess.Enums.DispatchPlanStatus.Draft)));
-    }
-
-    [Fact]
-    public async Task A_release_whose_session_the_server_ended_during_a_stall_is_sent_once()
-    {
-        var oper = await OperatorWithRequestAsync();
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        // docs/06 3.11: the statement after locking the draft received 25P03.
-        api.Stall.Arm("FROM \"Zones\"", TimeSpan.FromSeconds(5));
-
-        var released = await oper.PostAsync("/plans/current/release");
-
-        Assert.Equal(200, released.Status);
+        Assert.Equal(200, sent.Status);
         Assert.Equal(0, api.Stall.Left);
         Assert.Equal(1, await api.DbAsync(db => db.Trips.CountAsync()));
         Assert.Equal(1, await api.DbAsync(db => db.RobotCommandOutbox.CountAsync(command => command.CommandType == "DISPATCH_TRIP")));
@@ -99,7 +87,7 @@ public sealed class ConnectionRecoveryTests(ApiFixture api)
     {
         await api.ClearOperationsAsync();
         var oper = await api.LoginAsync("Operator1");
-        Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "URGENT" })).Status);
+        Assert.Equal(201, (await oper.PostAsync("/requests", new { department = "F2-ICU", itemCode = "TH-NORA", quantity = "5", priority = "URGENT", note = "BS trực yêu cầu" })).Status);
         return oper;
     }
 

@@ -59,7 +59,7 @@ public static class FrontendProblems
     public static readonly FrontendProblem OperatorFloorNotConfigured = new(409, "OPERATOR_FLOOR_NOT_CONFIGURED", "Tài khoản Operator chưa được gán tầng hoặc tầng đã ngừng dùng");
     public static readonly FrontendProblem NotFound = new(404, "NOT_FOUND", "Không tìm thấy");
     public static readonly FrontendProblem RequestNotFound = new(404, "NOT_FOUND", "Không có yêu cầu này");
-    public static readonly FrontendProblem BatchNotFound = new(404, "NOT_FOUND", "Không có lô điều phối này");
+    public static readonly FrontendProblem BatchNotFound = new(404, "NOT_FOUND", "Không có lượt điều phối này");
     public static readonly FrontendProblem TaskNotFound = new(404, "NOT_FOUND", "Nhiệm vụ không còn");
     public static readonly FrontendProblem HospitalFileNotFound = new(404, "NOT_FOUND", "File này không còn trong hộp thư");
     public static readonly FrontendProblem ImportNoFile = new(400, "IMPORT_NO_FILE", "Chưa chọn file");
@@ -134,9 +134,6 @@ public static class FrontendProblems
         _ => throw new ArgumentOutOfRangeException(nameof(error))
     };
 
-    public static readonly FrontendProblem PlanNotFound = new(404, "PLAN_NOT_FOUND", "Chưa có kế hoạch nháp");
-    public static readonly FrontendProblem PlanChanged = new(409, "PLAN_CHANGED", "Kế hoạch vừa thay đổi sau khi bạn mở. Hãy xem lại bản mới rồi bấm lại.");
-    public static readonly FrontendProblem PlanStale = new(409, "PLAN_STALE", "Có robot không còn sẵn sàng. Hệ thống đã lập lại kế hoạch, hãy xem lại trước khi phát lệnh.");
 
     public static FrontendProblem From(PlanReadError error) => error switch
     {
@@ -146,31 +143,22 @@ public static class FrontendProblems
         _ => throw new ArgumentOutOfRangeException(nameof(error))
     };
 
-    /// <summary>Codes and sentences of plans.js and moveTask() of engine.js. A wrong robot type is told together with BR-10, as in the mock.</summary>
-    public static FrontendProblem From(PlanCommandResult result) => result.Error switch
+    /// <summary>What the Operator does on the dispatch screen.</summary>
+    public static FrontendProblem From(DispatchError error) => error switch
     {
-        PlanCommandError.InvalidRequest => Validation,
-        PlanCommandError.FloorNotFound => FloorNotFound,
-        PlanCommandError.FloorInactive => new(409, "FLOOR_INACTIVE", "Tầng này đang ngừng hoạt động"),
-        PlanCommandError.QueueConfigurationInvalid => new(409, "CONFIG_INVALID", "Cấu hình điều phối chưa đủ. Báo Administrator kiểm tra màn Luật hệ thống."),
-        PlanCommandError.NoCurrentPlan => PlanNotFound,
-        PlanCommandError.TaskNotFound => TaskNotFound,
-        PlanCommandError.TripNotFound => new(404, "NOT_FOUND", "Chuyến này không còn trong kế hoạch"),
-        PlanCommandError.PriorityInvalid => new(400, "VALIDATION", "Ưu tiên không hợp lệ"),
-        PlanCommandError.NoPendingTasks => new(409, "NO_PENDING_TASKS", "Không có nhiệm vụ chờ điều phối"),
-        PlanCommandError.RobotNotInPlan => new(409, "PLAN_ROBOT_NOT_IN_PLAN", $"{result.RobotCode} không có trong kế hoạch này"),
-        PlanCommandError.SlotFull => new(409, "BR-11_SLOT_FULL", $"{result.RobotCode} đã đầy {result.Slots} ngăn (BR-11)"),
-        PlanCommandError.PickupMismatch => new(409, "BR-10_PICKUP_MISMATCH", $"{result.RobotCode} đang chở hàng từ điểm lấy khác (BR-10) hoặc sai loại robot (BR-13)"),
-        PlanCommandError.BatteryShort => new(409, "BR-12_BATTERY_SHORT",
-            $"{result.RobotCode} còn {result.Battery}% pin, chuyến này cần ít nhất {result.BatteryNeeded}% để giao hết và về tới trạm (BR-12)"),
-        PlanCommandError.MapNotPublished => MapNotPublished,
-        PlanCommandError.VersionConflict => PlanChanged,
-        PlanCommandError.PlanStale => PlanStale,
-        PlanCommandError.NoAssignedTasks => new(409, "PLAN_EMPTY", "Kế hoạch chưa có chuyến nào"),
-        PlanCommandError.FloorMaintenance => FloorMaintenance,
-        PlanCommandError.PlanningPaused => FloorMaintenance with { Detail = "Tầng đang bảo trì, chưa lập kế hoạch được. Nhiệm vụ vẫn nằm ở Hàng chờ." },
-        PlanCommandError.NoRoute => NoRoute,
-        _ => throw new ArgumentOutOfRangeException(nameof(result))
+        DispatchError.FloorNotFound => FloorNotFound,
+        DispatchError.TaskNotFound => TaskNotFound,
+        DispatchError.NotWaiting => new(409, "TASK_NOT_PENDING", "Nhiệm vụ đã lên robot, không đổi được nữa (C4)"),
+        DispatchError.RobotNotOfFloor => new(404, "NOT_FOUND", "Không có robot này trên tầng của bạn"),
+        DispatchError.RobotTypeMismatch => new(409, "BR-13_ROBOT_TYPE", "Robot này không chở được loại hàng đó (BR-13)"),
+        DispatchError.RobotNotWorking => new(409, "ROBOTS_NOT_AVAILABLE", "Robot này đang không nhận việc (mất kết nối, lỗi, tạm ngưng hoặc pin yếu)"),
+        DispatchError.RobotFull => new(409, "BR-11_SLOT_FULL", "Robot này đã đủ đơn cho một chuyến (BR-11)"),
+        DispatchError.RobotNotReady => new(409, "ROBOTS_NOT_READY", "Robot chưa sẵn sàng đi: đang trên đường, đang sạc hoặc vừa đổi trạng thái"),
+        DispatchError.TripChanged => new(409, "DISPATCH_CHANGED", "Danh sách đơn của robot vừa thay đổi. Xem lại rồi bấm lại."),
+        DispatchError.Paused => new(409, "DISPATCH_PAUSED", "Tầng đang tạm dừng tự động"),
+        DispatchError.FloorMaintenance => FloorMaintenance,
+        DispatchError.NoRoute => NoRoute,
+        _ => throw new ArgumentOutOfRangeException(nameof(error), error, null)
     };
 
     /// <summary>Sending a robot to charge (A11).</summary>
@@ -211,15 +199,16 @@ public static class FrontendProblems
     {
         TaskCommandError.NotFound => TaskNotFound,
         TaskCommandError.FloorForbidden => FloorForbidden,
-        TaskCommandError.NotPending => new(409, "TASK_NOT_PENDING", "Nhiệm vụ đã phát lệnh, không sửa được (C4)"),
+        TaskCommandError.NotPending => new(409, "TASK_NOT_PENDING", "Nhiệm vụ đã lên robot, không sửa được (C4)"),
         TaskCommandError.NotCancellable => new(409, "TASK_NOT_CANCELLABLE", "Không huỷ được nhiệm vụ này (C4)"),
         TaskCommandError.NotFailed => new(409, "TASK_NOT_FAILED", "Chỉ giao lại được đơn giao không thành công"),
         TaskCommandError.CargoOnRobot => new(409, "CARGO_ON_ROBOT", "Hàng còn trên robot, chờ robot mang về điểm lấy"),
         TaskCommandError.QuantityInvalid => new(400, "VALIDATION",
             $"Số lượng từ 1 đến {result.MaxQuantity} {result.Unit} (một ngăn). Cần nhiều hơn thì tạo thêm nhiệm vụ."),
         TaskCommandError.PriorityInvalid => new(400, "VALIDATION", "Ưu tiên không hợp lệ"),
-        TaskCommandError.DeadlineInvalid => new(400, "VALIDATION", "Hạn giao phải có dạng HH:MM"),
-        TaskCommandError.DeadlinePassed => new(400, "VALIDATION", "Hạn giao đã qua"),
+        TaskCommandError.DeadlineInvalid => new(400, "VALIDATION", "Giờ hẹn phải có dạng HH:MM"),
+        TaskCommandError.DeadlinePassed => new(400, "VALIDATION", "Giờ hẹn đã qua"),
+        TaskCommandError.UrgentReasonMissing => new(400, "VALIDATION", "Đơn Khẩn phải ghi ai yêu cầu và lý do ở ô Ghi chú"),
         TaskCommandError.NoteTooLong => new(400, "VALIDATION", $"Ghi chú tối đa {RequestRowRules.MaxNoteLength} ký tự"),
         _ => throw new ArgumentOutOfRangeException(nameof(result))
     };
@@ -249,7 +238,7 @@ public static class FrontendProblems
         $"Đơn giống hệt vừa được tạo lúc {VietnamTime.Clock(similar.CreatedAt)} ({similar.RequestCode}). Nếu khoa cần thêm thật thì bấm “Vẫn tạo đơn mới”.");
 
     public static readonly FrontendProblem FloorMaintenance = new(409, "FLOOR_MAINTENANCE", "Tầng đang bảo trì, chưa phát chuyến mới");
-    public static readonly FrontendProblem NoRoute = new(409, "MAP_NO_ROUTE", "Không còn đường tới một điểm dừng vì có đoạn đường đang khoá. Hãy lập lại kế hoạch.");
+    public static readonly FrontendProblem NoRoute = new(409, "MAP_NO_ROUTE", "Không còn đường tới một điểm dừng vì có đoạn đường đang khoá. Nhiệm vụ vẫn nằm ở Hàng chờ.");
 
     /// <summary>saveFloor(), floorDelDo() and the background upload of engine.js.</summary>
     public static FrontendProblem From<T>(FloorWriteResult<T> result) where T : class => result.Error switch
@@ -366,7 +355,6 @@ public static class FrontendProblems
             RobotError.TypeSpeedInvalid => new(400, "VALIDATION", "Tốc độ phải từ 0,1 đến 3 m/s"),
             RobotError.TypeSlotsInvalid => new(400, "VALIDATION", "Số ngăn phải là số nguyên từ 1 đến 12"),
             RobotError.TypeSlotsInUse => new(409, "ROBOT_TYPES_SLOTS_IN_USE", $"{Arg(0)} đang chở hàng ở {Arg(1)} ngăn, lớn hơn {Arg(2)} ngăn. Đợi chuyến xong rồi giảm."),
-            RobotError.TypePlanOverSlots => new(409, "ROBOT_TYPES_SLOTS_IN_USE", "Kế hoạch đang chờ phát lệnh có chuyến vượt số ngăn mới. Phát lệnh hoặc lập lại kế hoạch trước."),
             RobotError.TypePayloadInvalid => new(400, "VALIDATION", "Tải trọng phải từ 1 đến 200"),
             RobotError.TypeSlotKgInvalid => new(400, "VALIDATION", "Tải mỗi ngăn phải từ 0,5 đến 50 kg"),
             RobotError.TypePayloadExceeded => new(400, "ROBOT_TYPES_PAYLOAD_EXCEEDED",
@@ -408,9 +396,9 @@ public static class FrontendProblems
             CatalogError.TypeActiveWork => new(409, "MISSION_TYPES_ACTIVE_WORK_EXISTS", $"Chưa tắt được “{Arg(0)}”: còn {Arg(1)} nhiệm vụ chưa xong"),
             CatalogError.ConfigRange => new(400, "CONFIG_INVALID_REQUEST", $"{Arg(0)} phải là số nguyên từ {Arg(1)} đến {Arg(2)}"),
             CatalogError.ConfigLevelsRange => new(400, "CONFIG_INVALID_REQUEST", "Điểm mức ưu tiên phải là số nguyên từ 0 đến 200"),
-            CatalogError.ConfigLevelsOrder => new(400, "CONFIG_INVALID_REQUEST", "Điểm phải tăng dần: Thường < Cao < Khẩn"),
+            CatalogError.ConfigLevelsOrder => new(400, "CONFIG_INVALID_REQUEST", "Điểm phải tăng dần: Thường < Khẩn"),
             CatalogError.ConfigWeightsRange => new(400, "CONFIG_INVALID_REQUEST", "Trọng số AI phải là số nguyên từ 1 đến 50"),
-            CatalogError.ConfigWeightsOrder => new(400, "CONFIG_INVALID_REQUEST", "Trọng số AI phải không giảm: Thường ≤ Cao ≤ Khẩn"),
+            CatalogError.ConfigWeightsOrder => new(400, "CONFIG_INVALID_REQUEST", "Trọng số AI phải không giảm: Thường ≤ Khẩn"),
             CatalogError.ConfigBetaRange => new(400, "CONFIG_INVALID_REQUEST", "β phải từ 0 đến 1"),
             _ => throw new ArgumentOutOfRangeException(nameof(result))
         };

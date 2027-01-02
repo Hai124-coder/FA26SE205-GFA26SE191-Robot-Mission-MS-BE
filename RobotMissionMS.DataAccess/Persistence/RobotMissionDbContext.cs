@@ -94,7 +94,7 @@ public partial class RobotMissionDbContext : DbContext
             .HasPostgresEnum("map_version_status", new[] { "DRAFT", "PUBLISHED", "ARCHIVED" })
             .HasPostgresEnum("mission_fail_reason", new[] { "NO_RECIPIENT", "LOCATION_CLOSED", "OTHER" })
             .HasPostgresEnum("mission_mode", new[] { "BATCH", "SCHEDULE" })
-            .HasPostgresEnum("mission_priority", new[] { "NORMAL", "HIGH", "URGENT" })
+            .HasPostgresEnum("mission_priority", new[] { "NORMAL", "URGENT" })
             .HasPostgresEnum("mission_status", new[] { "PENDING", "ASSIGNED", "IN_PROGRESS", "DELIVERY_FAILED", "COMPLETED", "COMPLETED_BY_HUMAN", "RESCHEDULED", "CANCELLED" })
             .HasPostgresEnum("node_type", new[] { "WAYPOINT", "STOP", "CHARGER" })
             .HasPostgresEnum("robot_state", new[] { "INACTIVE", "AVAILABLE", "ON_TRIP", "CHARGING", "ERROR", "MAINTENANCE" })

@@ -12,7 +12,7 @@ RMMS (Robot Mission Management System) quản lý đội robot giao thuốc, v�
 
 ## 1. Mục đích và phạm vi
 
-RMMS nhận tổng nhu cầu hàng của các khoa từ file Excel bệnh viện gửi xuống, tự chia thành đơn theo ngăn robot, lập kế hoạch chuyến cho từng robot, phát lệnh qua MQTT tới robot trong Webots, theo dõi robot chạy và xử lý sự cố. Bên cạnh giao hàng theo yêu cầu, hệ thống còn chạy việc định kỳ là gom rác và lau hành lang.
+RMMS nhận tổng nhu cầu hàng của các khoa từ file Excel bệnh viện gửi xuống, tự chia thành đơn theo ngăn robot, chọn chuyến kế cho từng robot, gửi lệnh qua MQTT tới robot trong Webots, theo dõi robot chạy và xử lý sự cố. Bên cạnh giao hàng theo yêu cầu, hệ thống còn chạy việc định kỳ là gom rác và lau hành lang.
 
 Mô hình dự án: backend .NET, frontend ReactJS, robot mô phỏng trong Webots, giao tiếp robot qua MQTT.
 
@@ -22,7 +22,7 @@ Mô hình dự án: backend .NET, frontend ReactJS, robot mô phỏng trong Webo
 - 5 loại việc: giao thuốc, giao vật tư, chở mẫu xét nghiệm (theo lô), gom rác và lau hành lang (theo lịch).
 - 4 loại robot, mỗi robot chỉ chạy trong tầng của mình.
 - Import file Excel theo mẫu, kiểm tra từng dòng, tự tách đơn theo sức chứa ngăn.
-- Lập kế hoạch bằng AI tối ưu, có thuật toán dự phòng khi AI không phản hồi.
+- Điều phối liên tục: AI chọn chuyến kế cho robot sắp rảnh, robot sẵn sàng thì tự đi; có thuật toán dự phòng khi AI không phản hồi.
 - Xác nhận giao hàng tự động bằng cảm biến ngăn; hết giờ thì ghi giao không thành công.
 - Xử lý cảnh báo và sự cố theo tài liệu “Sự cố và luồng xử lý” 05/11/2026.
 - Sạc pin tự động, báo cáo vận hành, hiệu suất robot, nhật ký.
@@ -39,7 +39,7 @@ Có 3 vai trò và 21 màn hình (SC-xx). Operator làm việc hằng ngày, Sup
 
 | Vai trò | Làm gì | Màn hình (theo menu) | Màn mở đầu |
 | --- | --- | --- | --- |
-| Operator | Tạo nhiệm vụ (đơn lẻ, import Excel), điều phối và phát lệnh, theo dõi chuyến, xử lý cảnh báo và sự cố, quản lý lịch định kỳ | Vận hành: SC-13 Bản đồ trực tiếp, SC-10 Tạo nhiệm vụ, SC-12 Hàng chờ, SC-11 Điều phối, SC-17 Chuyến đang chạy, SC-16 Cảnh báo & sự cố. Kế hoạch: SC-15 Lịch định kỳ, SC-19 Lịch sử nhiệm vụ, SC-18 Trạm sạc (chỉ xem) | SC-13 |
+| Operator | Tạo nhiệm vụ (đơn lẻ, import Excel), theo dõi điều phối và can thiệp khi cần, theo dõi chuyến, xử lý cảnh báo và sự cố, quản lý lịch định kỳ | Vận hành: SC-13 Bản đồ trực tiếp, SC-10 Tạo nhiệm vụ, SC-12 Hàng chờ, SC-11 Điều phối, SC-17 Chuyến đang chạy, SC-16 Cảnh báo & sự cố. Kế hoạch: SC-15 Lịch định kỳ, SC-19 Lịch sử nhiệm vụ, SC-18 Trạm sạc (chỉ xem) | SC-13 |
 | Supervisor | Xem tổng quan, báo cáo, lịch sử điều phối, hiệu suất robot. Xem mọi màn vận hành ở chế độ chỉ xem | Giám sát: SC-20 Tổng quan, SC-13, SC-17, SC-12, SC-16, SC-15, SC-18. Phân tích: SC-23 Hiệu suất robot, SC-21 Báo cáo vận hành, SC-22 Lịch sử điều phối, SC-19. Hệ thống: SC-07 Nhật ký | SC-20 |
 | Administrator | Quản lý người dùng, tầng, bản đồ, điểm dừng, robot và loại robot, danh mục hàng, loại nhiệm vụ và luật | Thiết lập: SC-03 Tầng & bản đồ, SC-04 Vị trí & điểm dừng, SC-05 Robot, SC-08 Danh mục hàng, SC-06 Loại nhiệm vụ & luật. Theo dõi: SC-18 Trạm sạc (sửa số cổng). Hệ thống: SC-02 Người dùng & vai trò, SC-07 Nhật ký | SC-03 |
 
@@ -48,14 +48,14 @@ Màn SC-14 Chi tiết robot mở khi bấm vào một robot. Màn SC-00 Bản đ
 Nội dung chính của các màn Operator:
 
 - SC-10 Tạo nhiệm vụ: 2 tab. “Tạo đơn lẻ” nhập tay một món cho một khoa. “Import file Excel” kéo thả file .xlsx, xem bảng kiểm tra từng dòng, bấm Lưu; có hộp thư file bệnh viện gửi và lịch sử import trong ngày.
-- SC-12 Hàng chờ: nhiệm vụ chờ phát lệnh, điểm ưu tiên, Sửa/Huỷ khi còn PENDING, Giao lại/Huỷ cho đơn DELIVERY_FAILED đã về kho.
-- SC-11 Điều phối: bấm Lập kế hoạch để xem các chuyến đề xuất; kéo đơn giữa robot, đổi ưu tiên, bỏ một chuyến; một thanh nút duy nhất Bỏ kế hoạch / Lập lại / Phát lệnh N chuyến.
+- SC-12 Hàng chờ: nhiệm vụ chưa lên robot, điểm ưu tiên, Sửa/Huỷ khi còn PENDING, Giao lại/Huỷ cho đơn DELIVERY_FAILED đã về kho.
+- SC-11 Điều phối: bảng năm cột Chờ xếp, Sắp đi, Đang giao, Cần người xử lý, Đã xong. Robot tự đi; Operator giữ một đơn lại, chọn robot cho một đơn, cho robot đi ngay, hoặc tạm dừng tự động rồi cho từng robot đi.
 - SC-17 Chuyến đang chạy: từng chuyến, điểm dừng, ngăn nào đã lấy.
 - SC-16 Cảnh báo & sự cố: xem tài liệu “RMMS v8 – Xử lý cảnh báo và sự cố”.
 - SC-19 Lịch sử nhiệm vụ: tra theo mã nhiệm vụ hoặc mã yêu cầu, xem dòng thời gian từng nhiệm vụ.
 ## 3. Luồng hoạt động
 
-Một yêu cầu đi qua 8 bước từ file bệnh viện tới lúc khoa lấy hàng. Operator chỉ thao tác ở bước 2 (bấm Lưu) và bước 6 (bấm Phát lệnh); các bước còn lại hệ thống và robot tự làm.
+Một yêu cầu đi qua 8 bước từ file bệnh viện tới lúc khoa lấy hàng. Operator chỉ thao tác ở bước 2 (bấm Lưu); các bước còn lại hệ thống và robot tự làm, Operator can thiệp khi cần.
 
 ### Luồng 8 bước (chuyển từ sơ đồ trong DOCX sang văn bản)
 
@@ -63,12 +63,12 @@ Một yêu cầu đi qua 8 bước từ file bệnh viện tới lúc khoa lấy
 2. **Import, kiểm tra:** Operator bấm Lưu, kiểm tra từng dòng và các lỗi C1, C3.
 3. **Chia theo ngăn:** Hệ thống tách đơn theo sức chứa, sinh mã YC-xxxx.
 4. **Hàng chờ:** Nhiệm vụ PENDING được tính điểm ưu tiên tăng theo thời gian.
-5. **Lập kế hoạch:** AI tối ưu; nếu không phản hồi thì dùng thuật toán dự phòng.
-6. **Phát lệnh:** Operator duyệt và gửi order qua MQTT.
+5. **Chọn chuyến kế:** robot sắp rảnh thì AI chọn nó chở đơn nào; nếu không phản hồi thì dùng thuật toán dự phòng.
+6. **Robot đi:** robot sẵn sàng thì hệ thống gửi order qua MQTT, không chờ ai bấm.
 7. **Robot lấy hàng:** Robot nạp hàng trong 60 giây, chuyển ASSIGNED → IN_PROGRESS.
 8. **Giao tại khoa:** Cảm biến xác nhận ngăn trống → COMPLETED.
 
-**Nhánh sự cố:** Robot gặp sự cố dọc đường → xử lý B1/B2 theo tài liệu sự cố, giao tay hoặc giao lại. Nếu hết giờ khoa không nhận → DELIVERY_FAILED, hàng về kho; Operator có thể Giao lại → RESCHEDULED → quay lại lập kế hoạch tại bước 4.
+**Nhánh sự cố:** Robot gặp sự cố dọc đường → xử lý B1/B2 theo tài liệu sự cố, giao tay hoặc giao lại. Nếu hết giờ khoa không nhận → DELIVERY_FAILED, hàng về kho; Operator có thể Giao lại → RESCHEDULED → về hàng chờ ở bước 4.
 
 Hai nhánh lỗi: robot gặp sự cố dọc đường thì xử lý ở màn Cảnh báo & sự cố; khoa không lấy hàng thì đơn thành DELIVERY_FAILED, hàng về kho, và đơn Giao lại quay về bước 4 với trạng thái RESCHEDULED.
 
@@ -91,13 +91,13 @@ Các ngăn đầy trước, ngăn cuối chứa phần lẻ. Tất cả đơn t�
 | Khoa Nội A cần Gạc vô khuẩn × 100 gói | 80 gói | 2 đơn: 80 + 20 |
 | Hồi sức cần Noradrenalin × 30 ống | 50 ống | 1 đơn: 30 |
 
-Cách chọn sức chứa: lấy theo thể tích hoặc khối lượng, cái nào chạm trước, hoặc theo khay chuyên dụng (khay 60 lọ, giá 40 ống máu). Luôn có cap × khối lượng một đơn vị ≤ tải mỗi ngăn của robot. Vì số ngăn × tải mỗi ngăn ≤ tải trọng robot, lúc lập kế hoạch chỉ cần đếm ngăn, không cần cộng khối lượng (BR-11).
+Cách chọn sức chứa: lấy theo thể tích hoặc khối lượng, cái nào chạm trước, hoặc theo khay chuyên dụng (khay 60 lọ, giá 40 ống máu). Luôn có cap × khối lượng một đơn vị ≤ tải mỗi ngăn của robot. Vì số ngăn × tải mỗi ngăn ≤ tải trọng robot, lúc xếp chuyến chỉ cần đếm ngăn, không cần cộng khối lượng (BR-11).
 
 Giới hạn khác khi import: mỗi dòng tối đa 600 đơn vị (hơn thì tách thành nhiều dòng); món không có trong danh mục thì không tạo nhiệm vụ (C3); tầng của khoa phải có điểm lấy cho loại việc đó (BR-04).
 
 ### File import
 
-File là Excel .xlsx theo mẫu “RMMS-YC v3”, không dùng CSV. Lý do: kho và khoa đã quen Excel; mẫu khoá cột, có danh sách chọn cho mã khoa, mã hàng, ưu tiên nên ít gõ sai; giữ được tiếng Việt và định dạng giờ mà CSV hay làm hỏng; có sheet ẩn _RMMS ghi phiên bản mẫu để hệ thống cảnh báo khi dùng mẫu cũ.
+File là Excel .xlsx theo mẫu “RMMS-YC v4”, không dùng CSV. Lý do: kho và khoa đã quen Excel; mẫu khoá cột, có danh sách chọn cho mã khoa, mã hàng, ưu tiên nên ít gõ sai; giữ được tiếng Việt và định dạng giờ mà CSV hay làm hỏng; có sheet ẩn _RMMS ghi phiên bản mẫu để hệ thống cảnh báo khi dùng mẫu cũ.
 
 | Cột | Tên cột trong file | Bắt buộc | Ví dụ |
 | --- | --- | --- | --- |
@@ -105,9 +105,9 @@ File là Excel .xlsx theo mẫu “RMMS-YC v3”, không dùng CSV. Lý do: kho 
 | Khoa nhận | department | Có | F2-ICU |
 | Mã hàng | item_code | Có | TH-NACL |
 | Số lượng | quantity | Có, số nguyên 1–600 | 20 |
-| Ưu tiên | priority | Có: Thường / Cao / Khẩn | Cao |
-| Hạn giao | deadline | Không, dạng HH:MM | 10:30 |
-| Ghi chú | note | Không | Dịch truyền |
+| Ưu tiên | priority | Có: Thường / Khẩn | Thường |
+| Giờ hẹn | deadline | Không, dạng HH:MM (mẫu cũ ghi “Hạn giao”, vẫn đọc được) | 10:30 |
+| Ghi chú | note | Bắt buộc với đơn Khẩn: ai yêu cầu và lý do | Dịch truyền |
 
 ## 5. Các loại robot
 
@@ -172,9 +172,14 @@ Có 5 loại nhiệm vụ. Ba loại “theo lô” đến từ file Excel hoặ
 
 Món không có trong danh mục (thiết bị lớn như máy thở, đồ vải bẩn) thì không chở bằng robot; kho cho người vận chuyển.
 
-## 7. Lập kế hoạch và phát lệnh
+## 7. Điều phối liên tục
 
-Hệ thống đề xuất, Operator quyết: robot chỉ chạy sau khi Operator bấm Phát lệnh. Kế hoạch tính riêng từng tầng, chỉ dùng robot đang rảnh, còn kết nối, không tạm ngưng, pin từ 20%.
+Đơn nằm chung một hàng chờ, chưa thuộc về robot nào. Robot sắp rảnh (đang về trạm, đang sạc) thì hệ thống chọn chuyến kế cho nó; robot sẵn sàng thì tự đi. Chọn muộn như vậy để đơn Khẩn tới sau vẫn kịp chen vào. Mỗi tầng chọn riêng, chỉ dùng robot còn kết nối, không tạm ngưng, pin từ 20%.
+
+- Robot rảnh chờ 15 giây kể từ đơn đầu tiên để gom thêm đơn, rồi đi. Chuyến có đơn Khẩn thì đi ngay.
+- Robot đã rời trạm thì chuyến bị khoá (BR-14): đơn Khẩn tới sau chờ robot kế.
+- **Đơn hẹn giờ:** hẹn 10:00 là khoa cần có hàng quanh 10:00. Robot tới sớm nhất 10 phút trước, trễ nhất 5 phút sau; trước đó robot cứ làm đơn khác. Chỉ khi nhiều đơn gấp dồn lại mới trễ, và Operator được báo trước.
+- Ba con số trên (15 giây, 10 phút, 5 phút) đổi được ở màn Loại nhiệm vụ & luật.
 
 ### Luật ghép đơn vào một chuyến
 
@@ -190,29 +195,32 @@ Một chuyến: robot tới điểm lấy, dừng 60 giây để kho nạp hàng
 
 Mục tiêu, theo thứ tự ưu tiên:
 
-- Ít trễ hạn nhất: tổng số phút trễ so với hạn giao (cho 60 giây ân hạn), nhân trọng số ưu tiên: Thường 1, Cao 3, Khẩn 6.
-- Nếu bằng nhau: xong sớm nhất = tổng thời gian hoàn thành có trọng số + β × quãng đường (β = 0,005 phút cho mỗi mét).
-Cách tính: xếp đơn theo hạn giao rồi theo ưu tiên, lần lượt thử đưa từng đơn vào mỗi robot hợp lệ và giữ phương án tốt nhất; sau đó thử đổi chỗ đơn giữa các robot tối đa 30 vòng; mỗi chuyến chọn thứ tự ghé khoa tốt nhất. Màn Điều phối so kết quả với cách xếp đơn giản (theo thứ tự nhập, lấp robot lần lượt) và giải thích đơn nào dự kiến trễ, vì sao.
+- Không để lại đơn phải đi: đơn Khẩn, và đơn Operator đã chọn robot.
+- Nếu bằng nhau: ít trễ nhất = tổng số phút trễ so với giờ hẹn (cho 5 phút ân hạn), nhân trọng số ưu tiên: Thường 1, Khẩn 6.
+- Nếu bằng nhau: giao sớm nhất = tổng thời gian tới lúc giao có trọng số + β × quãng đường (β = 0,005 phút cho mỗi mét).
+Cách tính: đơn phải đi trước, rồi giờ hẹn sớm trước; lần lượt thử đưa từng đơn vào mỗi robot hợp lệ và giữ phương án tốt nhất; sau đó thử đổi chỗ đơn giữa các robot tối đa 30 vòng; mỗi chuyến chọn thứ tự ghé khoa tốt nhất. Mỗi lần robot rời trạm, hệ thống ghi lại cách chọn này giao trung bình sau bao lâu, so với cách ai đặt trước đi trước trên cùng hàng chờ. Đơn nào dự kiến trễ thì nói rõ vì sao.
 
 ### Thuật toán dự phòng (khi AI không phản hồi, E3)
 
-Gom đơn theo điểm lấy, xếp theo điểm ưu tiên giảm dần, giao cho robot rảnh gần điểm lấy nhất, lấp ngăn theo thứ tự (BR-15).
+Đơn Khẩn trước, rồi theo điểm ưu tiên giảm dần; mỗi robot một đơn, robot rảnh sớm nhất và gần điểm lấy nhất nhận trước (BR-15). Robot vẫn tự đi.
 
 ### Điểm ưu tiên trong hàng chờ
 
 | Thành phần | Cách tính |
 | --- | --- |
-| Mức ưu tiên | Thường 10, Cao 30, Khẩn 60 |
-| Hạn giao | Còn ≤ 30 phút: +25; ≤ 60 phút: +15; ≤ 120 phút: +5 |
+| Mức ưu tiên | Thường 10, Khẩn 60. Đơn Khẩn luôn đứng trên mọi đơn Thường (BR-09) |
+| Giờ hẹn | Còn ≤ 30 phút: +25; ≤ 60 phút: +15; ≤ 120 phút: +5 |
 | Thời gian chờ | +1 mỗi 3 phút, tối đa +20 |
 | Đơn giao lại (RESCHEDULED) | +15 |
 
 ### Thao tác của Operator trên màn Điều phối
 
-- Lập kế hoạch: xem các chuyến đề xuất, đơn còn phải chờ và lý do.
-- Chuyển đơn sang robot khác (hệ thống kiểm tra lại 4 luật trên), đổi ưu tiên, Bỏ chuyến này.
-- Phát lệnh N chuyến: hệ thống kiểm tra lại robot ngay lúc phát; robot nào không còn sẵn sàng thì tự lập lại kế hoạch và báo Operator xem lại. Sau khi phát, kế hoạch chỉ đổi được qua xử lý sự cố (BR-14).
-- Tự soạn: khi một robot vừa rảnh mà còn đơn chờ đúng loại, hệ thống tự soạn kế hoạch; Operator chỉ cần bấm Phát lệnh. Nếu kế hoạch đang có chỉnh tay thì chỉ nhắc, không ghi đè.
+Không bắt buộc thao tác nào. Khi muốn can thiệp:
+
+- Ô chọn trên từng đơn: để hệ thống chọn, giao cho một robot (hệ thống kiểm tra loại robot và số ngăn), hoặc giữ lại chưa giao.
+- Cho một robot đi ngay, không chờ hết 15 giây gom đơn.
+- Tạm dừng tự động: robot về trạm thì đứng chờ, Operator bấm Cho đi từng robot. Bật lại thì robot tự đi tiếp.
+- Đơn sửa, huỷ, giữ, đổi robot được tới lúc robot rời trạm. Sau đó chuyến chỉ đổi được qua xử lý sự cố (BR-14).
 ## 8. Giao hàng bằng cảm biến và trạng thái nhiệm vụ
 
 Không có ai xác nhận trên web: robot tự xác nhận bằng cảm biến ngăn, hoặc tự ghi giao không thành công khi hết thời gian chờ.
@@ -232,16 +240,16 @@ Giờ giao tính từ lúc robot tới khoa, nên thời gian khoa ra lấy hàn
 
 | Trạng thái | Nghĩa | Sang trạng thái tiếp |
 | --- | --- | --- |
-| PENDING | Mới tạo, nằm trong hàng chờ | ASSIGNED khi phát lệnh; CANCELLED nếu Operator huỷ |
+| PENDING | Mới tạo, nằm trong hàng chờ | ASSIGNED khi robot nhận đơn; CANCELLED nếu Operator huỷ |
 | RESCHEDULED | Về lại hàng chờ sau sự cố hoặc sau khi Giao lại, được +15 điểm ưu tiên | Như PENDING |
-| ASSIGNED | Đã phát lệnh, robot đang tới điểm lấy | IN_PROGRESS khi hàng lên robot |
+| ASSIGNED | Robot đã nhận đơn, đang tới điểm lấy | IN_PROGRESS khi hàng lên robot |
 | IN_PROGRESS | Hàng đã trong ngăn, robot đang đi giao | COMPLETED, COMPLETED_BY_HUMAN hoặc DELIVERY_FAILED |
 | COMPLETED | Cảm biến báo ngăn trống | Kết thúc |
 | COMPLETED_BY_HUMAN | Người giao tay sau sự cố (B1, B2, A4) | Kết thúc |
 | DELIVERY_FAILED | Hết giờ ngăn còn hàng, hàng mang về kho | RESCHEDULED (Giao lại) hoặc CANCELLED (Huỷ) |
 | CANCELLED | Đã huỷ | Kết thúc |
 
-Nhiệm vụ đã phát lệnh không huỷ được. Chỉ huỷ được khi còn PENDING (C4) hoặc khi đã DELIVERY_FAILED và hàng đã về kho (A1). Chi tiết từng sự cố xem tài liệu RMMS v8 – Xử lý cảnh báo và sự cố.
+Nhiệm vụ đã lên robot không huỷ được. Chỉ huỷ được khi còn PENDING (C4) hoặc khi đã DELIVERY_FAILED và hàng đã về kho (A1). Chi tiết từng sự cố xem tài liệu RMMS v8 – Xử lý cảnh báo và sự cố.
 
 ## 9. Pin, trạm sạc và lịch định kỳ
 
@@ -336,6 +344,6 @@ Các số liệu dưới đây do prototype tự đặt để chạy được. C
 - [ ] Thời gian dừng ở điểm lấy 60 giây để nạp hàng.
 - [ ] Hao pin 0,72%/phút, sạc 3%/phút, ngưỡng 20% và 90%, số cổng mỗi trạm sạc.
 - [ ] Trọng số ưu tiên (1/3/6), β = 0,005, bảng điểm ưu tiên hàng chờ (mục 7).
-- [ ] File import dùng Excel .xlsx theo mẫu “RMMS-YC v3” thay CSV; mỗi dòng tối đa 600 đơn vị.
+- [ ] File import dùng Excel .xlsx theo mẫu “RMMS-YC v4” thay CSV; mỗi dòng tối đa 600 đơn vị.
 - [ ] Robot không đi liên tầng; tầng 3 không chở mẫu xét nghiệm.
 - [ ] Các điểm sự cố còn mở (A1, A4, A5, B4–B7, C5, D5, E1–E4): xem mục 7 của tài liệu xử lý sự cố.

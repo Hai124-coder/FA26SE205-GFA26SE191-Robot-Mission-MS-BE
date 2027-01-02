@@ -12,7 +12,7 @@ using RobotMissionMS.DataAccess.Repositories.Interfaces;
 namespace RobotMissionMS.Business.Features.Requests.Services;
 
 public sealed class RequestService(RobotMissionDbContext db, IRequestCatalogRepository catalog, MissionWriter writer, TimeProvider clock,
-    IPlanCommandService plans, IMissionRealtimePublisher? realtime = null, IActivityRealtimePublisher? activityRealtime = null) : IRequestService
+    IDispatchSignal dispatch, IMissionRealtimePublisher? realtime = null, IActivityRealtimePublisher? activityRealtime = null) : IRequestService
 {
     /// <summary>The same goods for the same department again within this time is asked about first.</summary>
     private static readonly TimeSpan SimilarWithin = TimeSpan.FromMinutes(2);
@@ -57,8 +57,7 @@ public sealed class RequestService(RobotMissionDbContext db, IRequestCatalogRepo
             EventKind = "info", DisplayText = $"Operator tạo {missions.Count} nhiệm vụ ({code}): {row.Item!.Name} × {row.Parts.Sum()} {row.Item.Unit} → {row.Department.Name}" });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        // After the commit: the plan may ask the AI over HTTP, which must not hold a lock.
-        await plans.IncludeNewMissionsAsync(floor, "Tự soạn vì có đơn mới vào hàng chờ", cancellationToken);
+        dispatch.Wake(floor);
 
         if (realtime is not null) await realtime.PublishQueueChangedAsync(floor, await db.CountWaitingAsync(zoneId, cancellationToken), cancellationToken);
         if (activityRealtime is not null)

@@ -7,31 +7,29 @@ using RobotMissionMS.DataAccess.Persistence;
 
 namespace RobotMissionMS.Business.Features.Reports.Services;
 
-/// <summary>One mission as the statistics of engine.js see it: delivered at the arrival at the department, released at the first dispatch.</summary>
+/// <summary>One mission as the statistics of engine.js see it: delivered at the arrival at the department, released when its robot first left for it.</summary>
 public sealed record MissionFact(Guid Id, string Code, string Type, bool Delivery, MissionStatus Status, string Floor, Guid? RobotId,
     string? DestinationCode, string? DestinationName, string? DestinationFloor, DateTime CreatedAt, DateTime? CompletedAt, DateTime? ArrivedAt,
-    DateTime? ReleasedAt, DateTime? DeadlineAt, bool HadIncident, bool WaitedForRobot)
+    DateTime? ReleasedAt, DateTime? DeadlineAt, bool HadIncident, int GraceSeconds)
 {
     public bool Done => OperationsMetrics.IsDone(Status);
     public bool Failed => Status == MissionStatus.DeliveryFailed;
     public bool Closed => Done || Status == MissionStatus.Cancelled;
     public DateTime? DeliveredAt => Done ? ArrivedAt ?? CompletedAt : null;
 
-    /// <summary>isLate of engine.js: 60 seconds of grace after the deadline; a failed or cancelled mission is not late.</summary>
+    /// <summary>isLate of engine.js: the minutes of grace after the appointment are a setting; a failed or cancelled mission is not late.</summary>
     public bool IsLate(DateTime now)
     {
         if (DeadlineAt is not { } deadline || Status == MissionStatus.Cancelled || Failed) return false;
-        return (Done ? DeliveredAt ?? now : ArrivedAt ?? now) >= deadline.AddSeconds(OperationsMetrics.GraceSeconds);
+        return (Done ? DeliveredAt ?? now : ArrivedAt ?? now) >= deadline.AddSeconds(GraceSeconds);
     }
 
-    /// <summary>lateCause of engine.js, in its order.</summary>
+    /// <summary>An incident, or the longer part: waiting for a robot in the queue, or the way.</summary>
     public string LateCause(DateTime now)
     {
         if (HadIncident) return "INCIDENT";
-        if (WaitedForRobot) return "WAIT_ROBOT";
-        if (ReleasedAt is null && !Done && !Failed) return "WAIT_PLAN";
-        var released = ReleasedAt ?? CreatedAt;
-        return released - CreatedAt > (DeliveredAt ?? now) - released ? "WAIT_PLAN" : "TRANSIT";
+        var released = ReleasedAt ?? now;
+        return released - CreatedAt > (DeliveredAt ?? now) - released ? "WAIT_ROBOT" : "TRANSIT";
     }
 }
 
@@ -60,10 +58,9 @@ public sealed record RobotAvailability(double ObservedSeconds, double LostSecond
 /// <summary>Statistics of engine.js (PERF_W, GOAL, isLate, lateCause, mkScore, robotStats) over the database.</summary>
 public static class OperationsMetrics
 {
-    public const int GraceSeconds = 60;
     public const int MaxReportDays = 93;
     public static readonly TimeSpan DayStart = TimeSpan.FromHours(6);
-    public static readonly IReadOnlyList<string> LateCauses = ["INCIDENT", "WAIT_ROBOT", "WAIT_PLAN", "TRANSIT"];
+    public static readonly IReadOnlyList<string> LateCauses = ["INCIDENT", "WAIT_ROBOT", "TRANSIT"];
 
     public static bool IsDone(MissionStatus status) => status is MissionStatus.Completed or MissionStatus.CompletedByHuman;
     public static double? Ratio(double part, double whole) => whole > 0 ? part / whole : null;
@@ -86,6 +83,7 @@ public static class OperationsMetrics
 
     public static async Task<List<MissionFact>> MissionsAsync(RobotMissionDbContext db, Expression<Func<Mission, bool>> filter, CancellationToken ct)
     {
+        var grace = await db.LateAfterSecondsAsync(ct);
         var rows = await db.Missions.AsNoTracking().Where(filter).Select(mission => new
         {
             mission.Id, mission.MissionCode, Type = mission.MissionType.Code, mission.MissionType.Mode, mission.Status, Floor = mission.Zone.Code,
@@ -94,13 +92,12 @@ public static class OperationsMetrics
             DestinationFloor = mission.ToLocation == null ? null : mission.ToLocation.Zone.Code, mission.CreatedAt, mission.CompletedAt, mission.DeadlineAt,
             Arrived = mission.DeliveryAttempts.OrderByDescending(attempt => attempt.AttemptNo).Select(attempt => attempt.ArrivedAt).FirstOrDefault(),
             Released = mission.DeliveryAttempts.Min(attempt => attempt.ReleasedAt),
-            Incident = mission.Alerts.Any() || mission.AlertMissions.Any() || (mission.Trip != null && mission.Trip.Alerts.Any()),
-            Waited = db.DispatchPlanTasks.Any(task => task.MissionId == mission.Id && task.Status == DispatchPlanTaskStatus.Waiting)
+            Incident = mission.Alerts.Any() || mission.AlertMissions.Any() || (mission.Trip != null && mission.Trip.Alerts.Any())
         }).ToListAsync(ct);
         return rows.Select(row => new MissionFact(row.Id, row.MissionCode, row.Type, row.Mode == MissionMode.Batch, row.Status, row.Floor, row.RobotId,
             row.DestinationCode, row.DestinationName, row.DestinationFloor, row.CreatedAt, row.CompletedAt,
             row.Status is MissionStatus.InProgress || IsDone(row.Status) ? row.Arrived : null, row.Released ?? row.Dispatched, row.DeadlineAt,
-            row.Incident, row.Waited)).ToList();
+            row.Incident, grace)).ToList();
     }
 
     /// <summary>

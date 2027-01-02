@@ -20,8 +20,8 @@ internal static class TripEvents
         return $"Người nhận vắng: chờ {Minutes((int)(at - (arrived ?? at)).TotalSeconds)} mà cảm biến ngăn {mission.SlotNo} vẫn báo còn hàng";
     }
 
-    /// <summary>onboard: missions whose cargo was on the robot before the event was applied.</summary>
-    public static IEnumerable<ActivityLog> Describe(TripExecutionEvent input, Trip trip, DateTime at, bool arrivedBefore, IReadOnlyList<Mission> onboard)
+    /// <summary>onboard: missions whose cargo was on the robot before the event was applied. lateAfter: seconds after an appointment that still count as in time.</summary>
+    public static IEnumerable<ActivityLog> Describe(TripExecutionEvent input, Trip trip, DateTime at, bool arrivedBefore, IReadOnlyList<Mission> onboard, int lateAfter)
     {
         var robot = trip.Robot.RobotCode;
         var stop = trip.TripStops.SingleOrDefault(value => value.Seq == input.StopSequence);
@@ -41,9 +41,9 @@ internal static class TripEvents
                         + $"{loaded.Sum(value => value.WeightKgSnapshot ?? 0).ToString("0.##", Vietnamese)} kg");
                 break;
             case TripExecutionEventType.CompartmentEmpty when mission is not null:
-                var late = mission.DeadlineAt is { } deadline && at >= deadline.AddMinutes(1);
+                var late = mission.DeadlineAt is { } deadline && at >= deadline.AddSeconds(lateAfter);
                 yield return Event("MISSION_DELIVERED", late ? "crit" : "ok", $"{robot} đã giao {mission.ToLocation?.Name} ({mission.MissionCode}): cảm biến ngăn {mission.SlotNo} báo ngăn trống"
-                    + (mission.DeadlineAt is not { } due ? "" : late ? $", TRỄ {Math.Ceiling((at - due).TotalMinutes)} phút" : ", đúng hạn"));
+                    + (mission.DeadlineAt is not { } due ? "" : late ? $", TRỄ {Math.Ceiling((at - due).TotalMinutes)} phút" : ", đúng giờ hẹn"));
                 break;
             case TripExecutionEventType.DeliveryFailed when mission is { OnboardSince: not null }:
                 yield return Event("MISSION_DELIVERY_FAILED", "crit", $"{mission.ToLocation?.Name}: {mission.MissionCode} giao không thành công (người nhận vắng). "

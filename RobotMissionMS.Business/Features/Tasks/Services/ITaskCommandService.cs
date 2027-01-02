@@ -19,5 +19,5 @@ public sealed record TaskCommandResult(bool Changed, TaskCommandError? Error = n
 public enum TaskCommandError
 {
     NotFound, FloorForbidden, NotPending, NotCancellable, NotFailed, CargoOnRobot,
-    QuantityInvalid, PriorityInvalid, DeadlineInvalid, DeadlinePassed, NoteTooLong
+    QuantityInvalid, PriorityInvalid, DeadlineInvalid, DeadlinePassed, NoteTooLong, UrgentReasonMissing
 }

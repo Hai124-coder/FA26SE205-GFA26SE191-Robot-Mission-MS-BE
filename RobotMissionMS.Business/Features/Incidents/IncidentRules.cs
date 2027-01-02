@@ -131,7 +131,7 @@ public static class IncidentRules
         _ => action switch
         {
             IncidentAction.Reassign => "Giao lại cả chuyến cho robot thay thế",
-            IncidentAction.Requeue => "Đưa về hàng đợi (ưu tiên cao, RESCHEDULED)",
+            IncidentAction.Requeue => "Đưa về hàng chờ, robot khác tự nhận (RESCHEDULED)",
             IncidentAction.Fail => "Đánh dấu thất bại (ghi lý do)",
             IncidentAction.Charge => "Gửi robot về sạc",
             IncidentAction.Maintenance => "Gửi robot đi bảo trì",

@@ -3,7 +3,6 @@ using RobotMissionMS.DataAccess.Enums;
 
 namespace RobotMissionMS.Business.Features.Plans.DTOs;
 
-public sealed class PlanCurrentQuery { [StringLength(50)] public string? Floor { get; init; } }
 public sealed class PlanListQuery
 {
     [Range(1, int.MaxValue)] public int Page { get; init; } = 1;
@@ -28,119 +27,33 @@ public sealed class TripListQuery
     public DateTime? To { get; init; }
 }
 
-public class PlanSummaryResponse
+/// <summary>One choice that left: a robot with the missions it took. ReleasedBy null: the system sent it.</summary>
+public sealed class PlanSummaryResponse
 {
     public required Guid Id { get; init; }
     public required string PlanCode { get; init; }
-    public string? ReleasedBy { get; init; }
-    public decimal? LateMinutes { get; init; }
-    public decimal? BaselineLateMinutes { get; init; }
-    public int BaselineLateTaskCount { get; init; }
-    /// <summary>When the last robot is back at its station.</summary>
-    public DateTimeOffset? FinishAt { get; init; }
-    /// <summary>The same for the missions of this plan sent one after the other in the order they came in.</summary>
-    public DateTimeOffset? BaselineFinishAt { get; init; }
-    /// <summary>Released plans: "Đang chạy" while a trip runs, then "2/3 hoàn thành · 1 người giao tay · 1 không thành công" (batch result of engine.js).</summary>
-    public string? Result { get; init; }
     public required string Floor { get; init; }
     public required string Status { get; init; }
     public required string Source { get; init; }
     public string? Reason { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset? ReleasedAt { get; init; }
+    public string? ReleasedBy { get; init; }
+    /// <summary>Missions whose robot the Operator chose.</summary>
     public int ManualEditCount { get; init; }
-    public long Version { get; init; }
     public int TripCount { get; init; }
+    public IReadOnlyList<string> RobotCodes { get; init; } = [];
     public int AssignedTaskCount { get; init; }
-    public int WaitingTaskCount { get; init; }
-    public int EstimatedLateTaskCount { get; init; }
     public decimal? EstimatedDistanceM { get; init; }
-    public decimal? BaselineDistanceM { get; init; }
-    public int? EstimatedDurationSec { get; init; }
-    public int? BaselineDurationSec { get; init; }
+    /// <summary>Weighted late minutes of the queue at that moment, as planned, and with first come, first served.</summary>
+    public decimal? LateMinutes { get; init; }
+    public decimal? BaselineLateMinutes { get; init; }
+    /// <summary>Average seconds until the queue of that moment is delivered, as planned, and with first come, first served. Null: stored before script 031.</summary>
+    public int? AverageDeliverySec { get; init; }
+    public int? BaselineAverageDeliverySec { get; init; }
+    /// <summary>"Đang chạy" while a trip runs, then "2/3 hoàn thành · 1 người giao tay · 1 không thành công" (batch result of engine.js).</summary>
+    public string? Result { get; init; }
 }
-
-public sealed class PlanDetailResponse : PlanSummaryResponse
-{
-    public int StopSeconds { get; init; }
-    /// <summary>A delivery counts as late from this many seconds after its deadline.</summary>
-    public int GraceSeconds { get; init; }
-    public IReadOnlyList<PlanTripResponse> Trips { get; init; } = [];
-    public IReadOnlyList<PlanTaskResponse> Tasks { get; init; } = [];
-    /// <summary>Robots that are not free now but could take waiting missions of their type later.</summary>
-    public IReadOnlyList<PlanBusyRobotResponse> Busy { get; init; } = [];
-}
-
-public sealed class PlanBusyRobotResponse
-{
-    public required string RobotCode { get; init; }
-    public required string RobotType { get; init; }
-    public DateTimeOffset? AvailableAt { get; init; }
-}
-
-public sealed class PlanTripResponse
-{
-    public required Guid Id { get; init; }
-    public required int Sequence { get; init; }
-    public required Guid RobotId { get; init; }
-    public required string RobotCode { get; init; }
-    public required string RobotType { get; init; }
-    public int Battery { get; init; }
-    public int Slots { get; init; }
-    public decimal WeightKg { get; init; }
-    public decimal? PayloadKg { get; init; }
-    public string? HomeName { get; init; }
-    public string? PickupName { get; init; }
-    /// <summary>Robots of the draft with the same type: a mission of this trip may be moved to them.</summary>
-    public IReadOnlyList<string> MoveTargets { get; init; } = [];
-    public string? PickupLocation { get; init; }
-    public DateTimeOffset? EstimatedStartAt { get; init; }
-    public DateTimeOffset? EstimatedEndAt { get; init; }
-    public decimal? EstimatedDistanceM { get; init; }
-    public IReadOnlyList<PlanStopResponse> Stops { get; init; } = [];
-}
-
-public sealed class PlanStopResponse
-{
-    public required Guid Id { get; init; }
-    public required int Sequence { get; init; }
-    public required string Location { get; init; }
-    public required string Action { get; init; }
-    public DateTimeOffset? EstimatedArrivedAt { get; init; }
-    public DateTimeOffset? EstimatedDepartedAt { get; init; }
-    public decimal? CumulativeDistanceM { get; init; }
-}
-
-public sealed class PlanTaskResponse
-{
-    public required Guid Id { get; init; }
-    public required Guid MissionId { get; init; }
-    public required string MissionCode { get; init; }
-    public required string Status { get; init; }
-    public required string Priority { get; init; }
-    public string? DepartmentName { get; init; }
-    public DateTimeOffset? DeadlineAt { get; init; }
-    /// <summary>The deadline as people read it, with its day when that is not today.</summary>
-    public string? DeadlineText { get; init; }
-    public string? RobotCode { get; init; }
-    public int? SlotNo { get; init; }
-    public int? DeliveryStopSequence { get; init; }
-    public DateTimeOffset? EstimatedDeliveryAt { get; init; }
-    public string? WaitReason { get; init; }
-    public string? LateReason { get; init; }
-    public int? LateMinutes { get; init; }
-    public string? Note { get; init; }
-    public string? ItemName { get; init; }
-    public int? Quantity { get; init; }
-    public string? Unit { get; init; }
-    public decimal WeightKg { get; init; }
-    /// <summary>Null without a deadline. Late: minutes after the deadline; on time: minutes to spare.</summary>
-    public PlanDueResponse? Due { get; init; }
-    /// <summary>Robots of the draft a waiting mission may be given to.</summary>
-    public IReadOnlyList<string> Targets { get; init; } = [];
-}
-
-public sealed record PlanDueResponse(bool Late, int Minutes);
 
 public class TripListItemResponse
 {

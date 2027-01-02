@@ -40,8 +40,7 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
 
     private async Task<Trip> ReleaseAsync()
     {
-        Assert.Equal(201, (await oper.PostAsync("/plans")).Status);
-        Assert.Equal(200, (await oper.PostAsync("/plans/current/release")).Status);
+        await api.DispatchAsync();
         return await api.DbAsync(db => db.Trips.Include(trip => trip.Missions).OrderByDescending(trip => trip.CreatedAt).FirstAsync());
     }
 
@@ -173,25 +172,6 @@ public sealed class TripTests(ApiFixture api) : IAsyncLifetime
         var done = await DbAsync(db => db.Trips.Include(value => value.Robot).SingleAsync(value => value.Id == trip.Id));
         Assert.Equal((TripStatus.Completed, RobotState.Available), (done.Status, done.Robot.State));
         Assert.Equal("0/1 hoàn thành · 1 không thành công", (await oper.GetAsync("/plans")).Body!["items"]![0]!["result"]!.ToString());
-    }
-
-    [Fact]
-    public async Task A_robot_back_from_a_trip_drafts_a_plan_for_waiting_missions()
-    {
-        await AddAsync(priority: "URGENT");
-        var waiting = await AddAsync();
-        await api.DbAsync(db => db.Robots.Where(robot => robot.RobotCode == "MED-02").ExecuteUpdateAsync(set => set.SetProperty(robot => robot.IsConnected, false)));
-        var trip = await ReleaseAsync();
-        foreach (var (type, stop) in new (TripExecutionEventType, int?)[] { (TripExecutionEventType.PickupCompleted, 1), (TripExecutionEventType.StopCompleted, 1), (TripExecutionEventType.Arrived, 2) })
-            await ApplyAsync(trip, type, stop);
-        await ApplyAsync(trip, TripExecutionEventType.CompartmentEmpty, 2, trip.Missions.Single().Id);
-        await ApplyAsync(trip, TripExecutionEventType.StopCompleted, 2);
-        Assert.Equal(204, (await oper.GetAsync("/plans/current")).Status);
-        await ApplyAsync(trip, TripExecutionEventType.Completed);
-
-        var plan = (await oper.GetAsync("/plans/current")).Body!;
-        Assert.Equal(("Tự soạn vì MED-01 vừa rảnh", true), (plan["why"]!.ToString(), (bool)plan["auto"]!));
-        Assert.Equal(waiting, plan["trips"]![0]!["tasks"]![0]!["id"]!.ToString());
     }
 
     [Fact]
